@@ -8,6 +8,7 @@
 #include "RNDawnContext.h"
 #include "RNDawnUtils.h"
 #include "RNSkGpuActivity.h"
+#include "RNSkGpuPurge.h"
 #include "utils/RNSkLog.h"
 
 #ifdef __APPLE__
@@ -161,6 +162,7 @@ void RNSkWindowSurface::detachNow() {
 }
 
 void RNSkWindowSurface::releaseWindow() {
+  const bool releasesSurface = static_cast<bool>(_surface);
   // The surface goes before the window it draws into, and with it the frame
   // it held. The next window has presented nothing yet.
   _surface = nullptr;
@@ -179,6 +181,9 @@ void RNSkWindowSurface::releaseWindow() {
   _releaser = nullptr;
   _nativeHandle = nullptr;
   _showsFrame = false;
+  if (releasesSurface) {
+    RNSkGpuPurge::requestWhenIdle();
+  }
 }
 
 void RNSkWindowSurface::abandon() {

@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "RNDawnContext.h"
+#include "RNSkGpuPurge.h"
 
 #include "include/gpu/graphite/GraphiteTypes.h"
 #include "include/gpu/graphite/Recorder.h"
@@ -26,8 +27,10 @@ namespace RNSkia {
  * surface owns its recorder, and whichever thread uses the surface uses the
  * recorder: one thread at a time, as for the surface itself.
  *
- * The recorder must outlive the surface (see SurfaceAndRecorder). One made
- * for a GPU device lost since submits nothing (see DawnContext::generation).
+ * The recorder must outlive the surface (see SurfaceAndRecorder); once it
+ * goes, Dawn is asked for what it held (see RNSkGpuPurge::requestWhenIdle).
+ * One made for a GPU device lost since submits nothing (see
+ * DawnContext::generation).
  */
 class RNSkSurfaceRecorder {
 public:
@@ -41,6 +44,11 @@ public:
         budgetFor(width, height), &generation);
     return std::shared_ptr<RNSkSurfaceRecorder>(
         new RNSkSurfaceRecorder(std::move(recorder), generation));
+  }
+
+  ~RNSkSurfaceRecorder() {
+    _recorder = nullptr;
+    RNSkGpuPurge::requestWhenIdle();
   }
 
   skgpu::graphite::Recorder *get() const { return _recorder.get(); }

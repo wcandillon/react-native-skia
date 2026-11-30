@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "RNDawnContext.h"
+#include "RNSkGpuPurge.h"
 #include "RNSkGraphiteTarget.h"
 #include "RNSkThreadPool.h"
 #include "api/recorder/DrawingCtx.h"
@@ -38,7 +39,9 @@ constexpr std::chrono::milliseconds kBusyThreadTrimAge =
  or textures the image cache let go of. A thread that ran no job for
  RNSkThreadPool::kIdleDelay purges its recorders (see
  DawnContext::purgeThreadRecorders); one still recording trims them (see
- DawnContext::trimThreadRecorders).
+ DawnContext::trimThreadRecorders). Either then asks Dawn for the memory its
+ recorders handed it and the views gone left (see
+ RNSkGpuPurge::requestWhenIdle).
  */
 RNSkThreadPool &renderPool() {
   static RNSkThreadPool &pool = []() -> RNSkThreadPool & {
@@ -49,6 +52,7 @@ RNSkThreadPool &renderPool() {
       } else {
         DawnContext::trimThreadRecorders(kBusyThreadTrimAge);
       }
+      RNSkGpuPurge::requestWhenIdle();
     });
     ImageProvider::setReleaseListener(
         []() { RNSkThreadPool::getInstance().requestIdleTask(); });

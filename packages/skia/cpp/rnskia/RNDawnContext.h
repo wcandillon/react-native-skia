@@ -26,6 +26,7 @@
 #include "RNDawnUtils.h"
 #include "RNImageProvider.h"
 #include "RNSkGpuActivity.h"
+#include "RNSkGpuPurge.h"
 #include "RNSkPipelineWarmup.h"
 #include "RNSkThreadPool.h"
 #include "rnwgpu/DawnBlobCache.h"
@@ -1062,7 +1063,8 @@ private:
 
   /**
    The recorder of one thread, with the generation it was made for (see
-   currentRecorder). Forgotten when the thread ends.
+   currentRecorder). Forgotten when the thread ends, and Dawn asked for what
+   it held (see RNSkGpuPurge::requestWhenIdle).
    */
   struct ThreadRecorder {
     std::unique_ptr<skgpu::graphite::Recorder> recorder;
@@ -1076,6 +1078,8 @@ private:
       if (auto *instance = tryGetInstance()) {
         instance->forgetRecorder(recorder.get());
       }
+      recorder = nullptr;
+      RNSkGpuPurge::requestWhenIdle();
     }
   };
 
