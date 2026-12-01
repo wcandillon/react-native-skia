@@ -176,6 +176,16 @@ int main() {
     return fail("the release listener was told of a release that did not "
                 "happen");
   }
+  // The budget JS sets (Skia.setGpuBudgets): lowering it on an empty cache
+  // releases nothing.
+  if (ImageProvider::budget() != ImageProvider::kDefaultBudgetInBytes) {
+    return fail("the cache does not start with the default budget");
+  }
+  ImageProvider::setBudget(0);
+  if (ImageProvider::budget() != 0 || releases != 0) {
+    return fail("setting the budget of an empty cache misbehaves");
+  }
+  ImageProvider::setBudget(ImageProvider::kDefaultBudgetInBytes);
   ImageProvider::setReleaseListener(nullptr);
   std::printf("ImageProviderTest: passed\n");
   return 0;

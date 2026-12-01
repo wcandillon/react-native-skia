@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "RNDawnContext.h"
+#include "RNSkGpuBudgets.h"
 
 #include "include/gpu/graphite/GraphiteTypes.h"
 #include "include/gpu/graphite/Recorder.h"
@@ -37,10 +38,10 @@ public:
    */
   static std::shared_ptr<RNSkSurfaceRecorder> Make(int width, int height) {
     uint64_t generation = 0;
-    auto recorder = DawnContext::getInstance().makeRecorder(
-        budgetFor(width, height), &generation);
+    const auto limit = budgetFor(width, height);
+    auto recorder = DawnContext::getInstance().makeRecorder(limit, &generation);
     return std::shared_ptr<RNSkSurfaceRecorder>(
-        new RNSkSurfaceRecorder(std::move(recorder), generation));
+        new RNSkSurfaceRecorder(std::move(recorder), generation, limit));
   }
 
   skgpu::graphite::Recorder *get() const { return _recorder.get(); }
@@ -98,18 +99,23 @@ private:
       _lastTrim = now;
       _recorder->performDeferredCleanup(DawnContext::kThreadTrimDelay);
     }
+    _budget.update(*_recorder);
     DawnContext::trimThreadIfDue();
   }
 
   RNSkSurfaceRecorder(std::unique_ptr<skgpu::graphite::Recorder> recorder,
-                      uint64_t generation)
-      : _recorder(std::move(recorder)), _generation(generation) {}
+                      uint64_t generation, size_t limit)
+      : _recorder(std::move(recorder)), _generation(generation),
+        _budget(limit) {
+    _budget.update(*_recorder);
+  }
 
   /**
    The GPU budget of the recorder: what it may keep cached for reuse. The
    layers and blurs of a surface take textures of its size, several at once,
    hence 8 times its pixels, and no less than 32 MB. Graphite's default (256
-   MB, made for a thread's whole content) is the most it gets.
+   MB, made for a thread's whole content) is the most it gets, and the
+   recorder budget JS set too (see RNSkGpuBudgets).
    */
   static size_t budgetFor(int width, int height) {
     constexpr uint64_t kMin = 32 * 1024 * 1024;
@@ -124,6 +130,8 @@ private:
   std::unique_ptr<skgpu::graphite::Recorder> _recorder;
   // The GPU device the recorder was made for (see DawnContext::generation).
   uint64_t _generation;
+  // Applied and published after each flush (see trimIfDue).
+  RNSkRecorderBudget _budget;
   // Whether something was drawn and not submitted. A new surface is dirty:
   // its initial clear is yet to be submitted.
   bool _dirty = true;

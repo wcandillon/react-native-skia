@@ -142,6 +142,12 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
   },
   // CanvasKit manages the memory of its WebGL contexts itself.
   purgeGpuResources: () => {},
+  setGpuBudgets: () => {},
+  getGpuMemory: () => ({
+    context: { bytes: 0, budget: 0 },
+    recorders: { bytes: 0, budget: 0 },
+    imageCache: { bytes: 0, budget: 0 },
+  }),
   getNativeDevice: () => {
     return throwNotImplementedOnRNWeb<bigint>();
   },
