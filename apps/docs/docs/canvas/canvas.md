@@ -133,6 +133,36 @@ On the Web, the drawing is recorded into a picture on the JS thread and painted 
 
 If you need to produce the frames yourself, from the thread of your choice, use the [Graphite View](/docs/canvas/graphite).
 
+## Waiting for a frame
+
+Because frames are produced off the JS thread, a calm JS or UI thread does not mean that the canvas has drawn what it was given.
+`whenFrameReady()` on the canvas ref returns a promise that resolves once the canvas has a frame of its current content ready to show: its children and the current values of its animation values have been recorded, and the GPU pipelines the frame needs are compiled.
+Use it to reveal a screen, or to hide a splash screen, only once the canvas can show its content.
+
+```tsx twoslash
+import {useEffect} from "react";
+import {Canvas, useCanvasRef, Circle} from "react-native-skia";
+
+declare const hideSplashScreen: () => void;
+
+export const Demo = () => {
+  const ref = useCanvasRef();
+  useEffect(() => {
+    ref.current?.whenFrameReady().then(hideSplashScreen, hideSplashScreen);
+  }, [ref]);
+  return (
+    <Canvas style={{ flex: 1 }} ref={ref}>
+      <Circle r={128} cx={128} cy={128} color="red" />
+    </Canvas>
+  );
+};
+```
+
+The promise is for the content the canvas holds when the method is called, or newer content: call it after the commit that draws what you wait for (in an effect, or once an image has loaded).
+Called before the canvas has any content, it waits for its first content.
+It does not wait for the frame to be on screen. On Android, a canvas only gets its surface once its window draws, which a splash screen holds back: the frame is recorded all the same, and shown as soon as the surface is there.
+The promise is rejected if the canvas unmounts first, and stays pending while the GPU is unavailable (see [the GPU device](/docs/webgpu#the-gpu-device)).
+
 ## High refresh rate displays
 
 The view presents at the rate of the display it is on, 120 Hz on a ProMotion iPhone or iPad.

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "RNSkAsync.h"
 #include "RNSkGraphiteProducer.h"
 #include "RNSkGraphiteTarget.h"
 #include "RNSkPlatformContext.h"
@@ -29,6 +30,9 @@ using RNSkViewInfo = struct RNSkViewInfo {
   RNSkViewInfo() { view = nullptr; }
   std::shared_ptr<RNSkView> view;
   std::unordered_map<std::string, RNJsi::ViewProperty> props;
+  // The waits for a frame made before the view registered (see
+  // RNSkJsiViewApi::whenFrameReady), handed to it when it does.
+  std::vector<std::function<void()>> frameReadyWaits;
 };
 
 class ViewRegistry {
@@ -268,6 +272,67 @@ public:
     return jsi::Value::undefined();
   }
 
+  /**
+   A promise of a frame of the view's content: (nativeId). It resolves once
+   the content the view holds now, or newer content, was recorded with its
+   pipelines compiled (see RNSkGraphiteProducer::whenFrameReady); it does
+   not wait for the present, which needs a surface. A wait made before the
+   view registered is kept with its registry entry and handed to the view
+   when it does. Rejected when the view goes away first: the wait is
+   dropped, with the view's producer or with its registry entry.
+   */
+  JSI_HOST_FUNCTION(whenFrameReady) {
+    if (count != 1 || !arguments[0].isNumber()) {
+      throw jsi::JSError(runtime, "whenFrameReady: expected (nativeId)");
+    }
+    auto nativeId = static_cast<size_t>(arguments[0].asNumber());
+    return RNSkAsync::run(
+        runtime, getContext(), [nativeId](RNSkAsync::Complete complete) {
+          // Settles once: with a frame, or when the last copy of the wait is
+          // dropped without one.
+          struct Wait {
+            explicit Wait(RNSkAsync::Complete complete)
+                : complete(std::move(complete)) {}
+            ~Wait() { settle(false); }
+            void settle(bool ready) {
+              if (settled.exchange(true, std::memory_order_acq_rel)) {
+                return;
+              }
+              complete([ready](jsi::Runtime &, RNSkAsync::Promise &promise) {
+                if (ready) {
+                  promise.resolve(jsi::Value::undefined());
+                } else {
+                  promise.reject(
+                      std::string("whenFrameReady: the canvas was unmounted "
+                                  "before a frame of it was ready."));
+                }
+              });
+            }
+            RNSkAsync::Complete complete;
+            std::atomic<bool> settled{false};
+          };
+          auto wait = std::make_shared<Wait>(std::move(complete));
+          std::function<void()> callback = [wait]() { wait->settle(true); };
+          wait = nullptr;
+          std::shared_ptr<RNSkView> view;
+          // A view that unregistered gets a transient entry, dropped with
+          // the wait as this returns.
+          ViewRegistry::getInstance().withViewInfo(
+              nativeId, [&](std::shared_ptr<RNSkViewInfo> info) {
+                if (info->view != nullptr) {
+                  view = info->view;
+                } else {
+                  info->frameReadyWaits.push_back(callback);
+                }
+                return nullptr;
+              });
+          // Outside the registry lock: the callback may run right here.
+          if (view != nullptr) {
+            view->whenFrameReady(std::move(callback));
+          }
+        });
+  }
+
   JSI_HOST_FUNCTION(makeImageSnapshot) {
     if (count < 1) {
       _platformContext->raiseError(
@@ -396,6 +461,8 @@ public:
                       &RNSkJsiViewApi::requestRedraw);
     installHostMethod(runtime, prototype, "applyUpdates",
                       &RNSkJsiViewApi::applyUpdates);
+    installHostMethod(runtime, prototype, "whenFrameReady",
+                      &RNSkJsiViewApi::whenFrameReady);
 
     installHostMethod(runtime, prototype, "makeImageSnapshot",
                       &RNSkJsiViewApi::makeImageSnapshot);
@@ -420,6 +487,7 @@ public:
    * @param view View to register
    */
   void registerSkiaView(size_t nativeId, std::shared_ptr<RNSkView> view) {
+    std::vector<std::function<void()>> frameReadyWaits;
     ViewRegistry::getInstance().withViewInfo(
         nativeId,
         [&](std::shared_ptr<RNSkViewInfo> info) {
@@ -428,10 +496,16 @@ public:
 
           info->view->setJsiProperties(info->props);
           info->props.clear();
+          frameReadyWaits = std::exchange(info->frameReadyWaits, {});
 
           return nullptr;
         },
         /* revive= */ true);
+    // The waits made before the view registered, outside the registry lock:
+    // one whose frame is recorded already is called back right here.
+    for (auto &wait : frameReadyWaits) {
+      view->whenFrameReady(std::move(wait));
+    }
   }
 
   /**

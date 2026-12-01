@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -7,6 +8,7 @@
 
 #include <jsi/jsi.h>
 
+#include "RNSkFrameReadiness.h"
 #include "rnsurface/FrameScheduler.h"
 
 #include "include/core/SkRefCnt.h"
@@ -123,6 +125,17 @@ public:
    */
   bool requestFrame();
 
+  /**
+   Calls back once a frame of the content the view holds now (its commands
+   and its animated values), or of newer content, was recorded for its
+   target: see RNSkFrameReadiness. On the calling thread when there is one
+   already, on the render thread that records it otherwise. The frame is
+   recorded even when the view's pipeline is full (a view without a surface
+   presents nothing, see Scheduler::onRecordingForced). The callback is
+   dropped, uncalled, when the producer goes away first. Any thread.
+   */
+  void whenFrameReady(std::function<void()> callback);
+
   // Pacing -------------------------------------------------------------------
 
   /**
@@ -197,6 +210,12 @@ private:
    a target to record it into. Under the lock.
    */
   void requestRecordingLocked();
+  /**
+   Starts the recording somebody waits for (see whenFrameReady) when the
+   scheduler has not: there is no room for it, and none is in flight. Under
+   the lock.
+   */
+  void forceRecordingLocked();
   /** Does what the scheduler's record side asks for. Under the lock. */
   void applyLocked(const Scheduler::Actions &actions);
   /**
@@ -218,6 +237,9 @@ private:
   std::shared_ptr<Recorder> _recorder;
   sk_sp<SkPicture> _picture;
   bool _dirty = false;
+  // The revision of the content, and who waits for a frame of it (see
+  // whenFrameReady).
+  RNSkFrameReadiness _readiness;
   // When the view's jobs start and its frames go to the window (see the
   // class comment), and the recordings it paces: the one ready on the
   // target, the one that ended before the window took it, and the one the

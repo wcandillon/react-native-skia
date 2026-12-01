@@ -296,6 +296,26 @@ public:
   }
 
   /**
+   Somebody waits for a frame of the content as it is now (see
+   RNSkia::RNSkFrameReadiness), and no recording of it is coming by itself:
+   one starts even when there is no room for it, unless one is in flight
+   (the caller asks again when that one finishes). A view without a surface
+   presents nothing, so the frame behind its ready one would never be
+   recorded, and never be ready. The frame takes the waiting slot when the
+   ready one has not been taken (see onRecordingFinished); a recording that
+   waited there already goes to the queue, behind the ready frame, and is the
+   caller's to queue. The pipeline grows by one frame per wait, then, and
+   only while the window takes none.
+   */
+  Actions onRecordingForced(Nanos now) {
+    Actions actions;
+    if (!_recording) {
+      startRecording(now, &actions);
+    }
+    return actions;
+  }
+
+  /**
    The recording asked for with Actions::startRecording finished, `duration`
    after it started. With `produced`, it made a frame for the view: the
    ready one from now on (Actions::queueRecording), unless the previous
@@ -748,6 +768,10 @@ private:
         (!_twoInFlight && _ready)) {
       return;
     }
+    startRecording(now, actions);
+  }
+
+  void startRecording(Nanos now, Actions *actions) {
     _recordingRequested = false;
     _recording = true;
     _active = true;

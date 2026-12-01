@@ -188,6 +188,15 @@ public:
   }
 
   /**
+   Calls back once a frame of the content the view holds now, or of newer
+   content, was recorded (see RNSkGraphiteProducer::whenFrameReady). Any
+   thread.
+   */
+  void whenFrameReady(std::function<void()> callback) {
+    _producer->whenFrameReady(std::move(callback));
+  }
+
+  /**
    Schedules redraw() on the present thread, once (see RNSkRedrawRequest).
    Any thread: the window surface asks for one as it attaches or resizes, so
    nothing is presented on the spot.

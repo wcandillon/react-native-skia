@@ -104,6 +104,21 @@ global.SkiaViewApi = {
     }
     return view.makeImageSnapshot(rect);
   },
+  whenFrameReady(nativeId: number) {
+    // A web canvas draws what it is given on the spot, or on the next
+    // animation frame: by the one after, its content is on it.
+    return new Promise<void>((resolve, reject) => {
+      if (this.unregisteredViews.has(`${nativeId}`)) {
+        reject(
+          new Error(
+            "whenFrameReady: the canvas was unmounted before a frame of it was ready."
+          )
+        );
+        return;
+      }
+      requestAnimationFrame(() => resolve());
+    });
+  },
   makeGraphiteContext(nativeId: number) {
     const view = this.views[`${nativeId}`];
     if (!view) {
