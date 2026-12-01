@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 
-import { processResult } from "../../__tests__/setup";
+import { processResult, decodePNG } from "../../__tests__/setup";
 import type { SkColorFilter } from "../types/ColorFilter/ColorFilter";
 
 import { setupSkia } from "./setup";
@@ -49,11 +49,10 @@ const testColorFilter = async (
   colorFilter: SkColorFilter,
   result: string
 ) => {
-  const image = Skia.Image.MakeFromEncoded(
-    Skia.Data.fromBytes(
-      fs.readFileSync(path.resolve(__dirname, "./assets/zurich.jpg"))
-    )
-  )!;
+  const image = decodePNG(
+    Skia,
+    fs.readFileSync(path.resolve(__dirname, "./assets/zurich.png"))
+  );
   const imgRect = Skia.XYWHRect(0, 0, image.width(), image.height());
   const paint = Skia.Paint();
   paint.setColorFilter(colorFilter);

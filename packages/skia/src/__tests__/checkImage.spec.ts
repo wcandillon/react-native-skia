@@ -9,8 +9,12 @@ import type { SkImage } from "../skia/types";
 import type * as Setup from "./setup";
 
 const png = PNG.sync.write(new PNG({ width: 1, height: 1 }));
+// A transparent pixel: checkImage reads its pixels and encodes them with
+// pngjs, which gives `png`.
 const image = {
-  encodeToBytes: () => Promise.resolve(png),
+  width: () => 1,
+  height: () => 1,
+  readPixels: () => Promise.resolve(new Uint8Array(4)),
 } as unknown as SkImage;
 
 // setup reads CI once, as it loads.

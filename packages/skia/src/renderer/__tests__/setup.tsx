@@ -12,7 +12,7 @@ import { JsiSkApi } from "../../skia/web/JsiSkia";
 import { Group } from "../components";
 import type { SkImage, SkFont, Skia, SkCanvas } from "../../skia/types";
 import { AlphaType, ColorType, isPath } from "../../skia/types";
-import { E2E } from "../../__tests__/setup";
+import { E2E, decodeBase64PNG, decodePNG } from "../../__tests__/setup";
 import { LoadSkiaWeb } from "../../web/LoadSkiaWeb";
 import { SkiaSGRoot } from "../../sksg/Reconciler";
 import type { Node } from "../../sksg/Node";
@@ -218,14 +218,9 @@ export const BirdGIF = resolveFile("skia/__tests__/assets/bird.gif").toString(
   "base64"
 );
 
-export const loadImage = (uri: string) => {
-  const Skia = global.SkiaApi;
-  const image = Skia.Image.MakeFromEncoded(
-    Skia.Data.fromBytes(resolveFile(uri))
-  );
-  expect(image).toBeTruthy();
-  return image!;
-};
+// PNG only (see decodePNG): a JPEG photo is read from its PNG copy.
+export const loadImage = (uri: string) =>
+  decodePNG(global.SkiaApi, resolveFile(uri.replace(/\.jpe?g$/, ".png")));
 
 export const loadFont = (uri: string, ftSize?: number) => {
   const Skia = global.SkiaApi;
@@ -572,11 +567,4 @@ return surface.makeImageSnapshot().encodeToBase64();
 }
 
 // The app sends every image as a base64 PNG.
-const decodeImage = (base64: string) => {
-  const Skia = global.SkiaApi;
-  const image = Skia.Image.MakeFromEncoded(Skia.Data.fromBase64(base64));
-  if (image === null) {
-    throw new Error("Unable to decode image");
-  }
-  return image;
-};
+const decodeImage = (base64: string) => decodeBase64PNG(global.SkiaApi, base64);

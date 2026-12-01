@@ -1,7 +1,7 @@
 /* eslint-disable camelcase */
 import React from "react";
 
-import { checkImage, docPath } from "../../../__tests__/setup";
+import { checkImage, docPath, decodeBase64PNG } from "../../../__tests__/setup";
 import { dataAssets, importSkia, surface } from "../setup";
 import { Blur, Group, Paint, Skottie } from "../../components";
 
@@ -196,9 +196,7 @@ describe("Skottie", () => {
       }
     );
     const { Skia } = importSkia();
-    const rData = Skia.Data.fromBase64(raw);
-    const image = Skia.Image.MakeFromEncoded(rData)!;
-    expect(rData).toBeDefined();
+    const image = decodeBase64PNG(Skia, raw);
     await checkImage(image, docPath("skottie/lego.png"));
   });
   it("Get slot information", async () => {
@@ -377,9 +375,7 @@ describe("Skottie", () => {
       }
     );
     const { Skia } = importSkia();
-    const rData = Skia.Data.fromBase64(raw);
-    const image = Skia.Image.MakeFromEncoded(rData)!;
-    expect(rData).toBeDefined();
+    const image = decodeBase64PNG(Skia, raw);
     await checkImage(image, docPath("skottie/basic_slots.png"));
   });
   it("load skottie with assets and set color slots", async () => {
@@ -410,9 +406,7 @@ describe("Skottie", () => {
       }
     );
     const { Skia } = importSkia();
-    const rData = Skia.Data.fromBase64(raw);
-    const image = Skia.Image.MakeFromEncoded(rData)!;
-    expect(rData).toBeDefined();
+    const image = decodeBase64PNG(Skia, raw);
     await checkImage(image, docPath("skottie/basic_slots-with-colors.png"));
   });
   it("has color props", async () => {
@@ -453,9 +447,7 @@ describe("Skottie", () => {
       }
     );
     const { Skia } = importSkia();
-    const rData = Skia.Data.fromBase64(raw);
-    const image = Skia.Image.MakeFromEncoded(rData)!;
-    expect(rData).toBeDefined();
+    const image = decodeBase64PNG(Skia, raw);
     await checkImage(image, docPath("skottie/fingerprint-color1.png"));
   });
   it("has text props", async () => {
@@ -511,9 +503,7 @@ describe("Skottie", () => {
       }
     );
     const { Skia } = importSkia();
-    const rData = Skia.Data.fromBase64(raw);
-    const image = Skia.Image.MakeFromEncoded(rData)!;
-    expect(rData).toBeDefined();
+    const image = decodeBase64PNG(Skia, raw);
     if (surface.OS === "node" || surface.OS === "web") {
       await checkImage(image, docPath("skottie/text-prop-web.png"));
     } else {

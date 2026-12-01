@@ -48,8 +48,9 @@ describe("Image loading from bundles", () => {
       }
     );
     expect(pixels).toBeDefined();
+    // The top left corner of oslo-mini.png.
     expect(pixels).toEqual([
-      171, 188, 198, 255, 171, 188, 198, 255, 171, 188, 198, 255, 171, 188, 198,
+      171, 187, 200, 255, 171, 187, 200, 255, 171, 187, 200, 255, 171, 187, 200,
       255,
     ]);
   });

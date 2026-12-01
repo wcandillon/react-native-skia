@@ -14,7 +14,7 @@ import {
 import { docPath, checkImage, processResult } from "../../../__tests__/setup";
 import { setupSkia } from "../../../skia/__tests__/setup";
 import { fitRects } from "../../../dom/nodes";
-import { BlendMode } from "../../../skia/types";
+import { BlendMode, FilterMode, MipmapMode } from "../../../skia/types";
 
 const blackAndWhite = [
   0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0,
@@ -108,7 +108,15 @@ describe("Color Filters", () => {
       },
       rect
     );
-    canvas.drawImageRect(oslo, src, dst, paint);
+    // Sampled as <Image> samples, so that only the color filters differ.
+    canvas.drawImageRectOptions(
+      oslo,
+      src,
+      dst,
+      FilterMode.Linear,
+      MipmapMode.None,
+      paint
+    );
     await processResult(ckSurface, docPath("color-filters/simple-lerp.png"));
   });
   it("should use basic linear interpolation", async () => {
@@ -197,7 +205,15 @@ describe("Color Filters", () => {
       },
       rect
     );
-    canvas.drawImageRect(oslo, src, dst, paint);
+    // Sampled as <Image> samples, so that only the color filters differ.
+    canvas.drawImageRectOptions(
+      oslo,
+      src,
+      dst,
+      FilterMode.Linear,
+      MipmapMode.None,
+      paint
+    );
     await processResult(ckSurface, docPath("color-filters/lerp.png"));
   });
   it("should use linear interpolation between two color matrices", async () => {

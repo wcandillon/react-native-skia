@@ -9,7 +9,12 @@ import {
   RuntimeShader,
   Text,
 } from "../../components";
-import { checkImage, docPath, itRunsE2eOnly } from "../../../__tests__/setup";
+import {
+  checkImage,
+  docPath,
+  itRunsE2eOnly,
+  decodeBase64PNG,
+} from "../../../__tests__/setup";
 
 const spiral = `
 uniform float scale;
@@ -106,9 +111,7 @@ half4 main(float2 xy) {
         { width, height }
       );
       const { Skia } = importSkia();
-      const data = Skia.Data.fromBase64(raw);
-      const img = Skia.Image.MakeFromEncoded(data)!;
-      expect(data).toBeDefined();
+      const img = decodeBase64PNG(Skia, raw);
 
       await checkImage(img, "snapshots/runtime-shader/scaled-circle.png");
     }
@@ -148,9 +151,7 @@ half4 main(float2 xy) {
       { width, height }
     );
     const { Skia } = importSkia();
-    const data = Skia.Data.fromBase64(raw);
-    const img = Skia.Image.MakeFromEncoded(data)!;
-    expect(data).toBeDefined();
+    const img = decodeBase64PNG(Skia, raw);
 
     await checkImage(img, "snapshots/runtime-shader/scaled-circle.png", {
       maxPixelDiff: 4,
@@ -188,9 +189,7 @@ half4 main(float2 xy) {
         { width: surface.width, height: surface.height }
       );
       const { Skia } = importSkia();
-      const data = Skia.Data.fromBase64(raw);
-      const img = Skia.Image.MakeFromEncoded(data)!;
-      expect(data).toBeDefined();
+      const img = decodeBase64PNG(Skia, raw);
 
       await checkImage(img, "snapshots/runtime-shader/scaled-circle2.png");
     }
@@ -240,9 +239,7 @@ half4 main(float2 xy) {
         { width: surface.width, height: surface.height }
       );
       const { Skia } = importSkia();
-      const data = Skia.Data.fromBase64(raw);
-      const img = Skia.Image.MakeFromEncoded(data)!;
-      expect(data).toBeDefined();
+      const img = decodeBase64PNG(Skia, raw);
 
       await checkImage(img, "snapshots/runtime-shader/scaled-circle2.png");
     }

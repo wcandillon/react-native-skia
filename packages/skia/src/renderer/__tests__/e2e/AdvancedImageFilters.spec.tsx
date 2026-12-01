@@ -1,4 +1,9 @@
-import { docPath, checkImage, itRunsE2eOnly } from "../../../__tests__/setup";
+import {
+  docPath,
+  checkImage,
+  itRunsE2eOnly,
+  decodeBase64PNG,
+} from "../../../__tests__/setup";
 import {
   BlendMode,
   FilterMode,
@@ -10,9 +15,7 @@ import { surface, importSkia, images } from "../setup";
 
 const checkResult = async (base64: string, path: string) => {
   const { Skia } = importSkia();
-  const rData = Skia.Data.fromBase64(base64);
-  const image = Skia.Image.MakeFromEncoded(rData)!;
-  expect(rData).toBeDefined();
+  const image = decodeBase64PNG(Skia, base64);
   await checkImage(image, docPath(path));
 };
 
