@@ -42,6 +42,13 @@ export class JsiSkSurface
     this.ref.flush();
   }
 
+  flushAsync() {
+    this.assertAlive();
+    // CanvasKit reports no completion: the draws are with the browser.
+    this.ref.flush();
+    return Promise.resolve();
+  }
+
   width() {
     return this.ref.width();
   }
@@ -72,7 +79,10 @@ export class JsiSkSurface
         ? Array.from(JsiSkRect.fromValue(this.CanvasKit, bounds))
         : undefined
     );
-    if (outputImage) {
+    // Typed as non-nullable, but null when Skia cannot make the snapshot
+    // (e.g. bounds outside of the surface): outputImage then keeps its
+    // previous content.
+    if (outputImage && image) {
       outputImage.ref = image;
     }
     return new JsiSkImage(this.CanvasKit, image);

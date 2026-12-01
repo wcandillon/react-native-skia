@@ -84,6 +84,29 @@ useFrameCallback(() => {
 
 Held work does not finish until the app comes back, so `surface.flush(true)`, which waits for the GPU, blocks its thread until then. Check `Skia.gpu.foreground` before calling it.
 
+`surface.flushAsync()` waits for the GPU without blocking: it returns a promise that resolves once the GPU has run the draws.
+The promise rejects when the draws were lost, which `flush()` only logs: Graphite could not record or submit them, the GPU failed to run them, or the device was lost.
+Use it when what comes next needs the draws in the texture, a video encoder for instance.
+
+```tsx twoslash
+import { Skia } from "react-native-skia";
+
+const surface = Skia.Surface.MakeOffscreen(256, 256)!;
+
+const drawFrame = async () => {
+  surface.getCanvas().drawColor(Skia.Color("cyan"));
+  try {
+    await surface.flushAsync();
+    // The texture of the surface holds the frame
+  } catch (e) {
+    // The frame was lost: draw it again, or stop
+  }
+};
+```
+
+The promise covers the draws of this surface: each surface submits its own drawing.
+While the app is in the background, it settles on return.
+
 On Android, `Skia.gpu.foreground` is whether the host activity is resumed; on the web, whether the document is visible.
 
 ### Device loss
@@ -152,11 +175,12 @@ Install React Native WebGPU next to React Native Skia, and follow its [installat
 yarn add react-native-webgpu
 ```
 
-Pick the versions of the two packages from one row of this table; the [React Native WebGPU documentation](https://wcandillon.github.io/react-native-webgpu/docs/integrations/react-native-skia) keeps the reference copy of it.
+Pick the versions of the two packages from one row of this table:
 
 | react-native-skia | react-native-webgpu |
 | --- | --- |
-| 3.10.0 and later | 0.21.3 and later |
+| 3.12.0 and later | 0.24.0 and later |
+| 3.10.0 to 3.11.x | 0.21.3 to 0.23.0 |
 | 3.9.0 to 3.9.2 | 0.20.0 to 0.21.2 |
 | 3.7.0 to 3.8.1 | 0.17.0 to 0.19.2 |
 | 3.4.0 to 3.6.3 | 0.13.1 to 0.16.1, or 0.12.1 |
@@ -164,8 +188,9 @@ Pick the versions of the two packages from one row of this table; the [React Nat
 | 3.0.6 to 3.0.8 | 0.12.1, or 0.13.0 and later with react-native-skia 3.0.8 |
 | 3.0.0 to 3.0.5 | 0.10.0 to 0.11.2 |
 
-From react-native-skia 3.1.0 and react-native-webgpu 0.13.0, both packages depend on the same `react-native-webgpu-dawn` package, which ships the Dawn build they link, so that only one copy of Dawn exists in the app.
-The native build verifies that the two resolve the same version of it and fails with a `Dawn version mismatch` error otherwise: upgrade `react-native-skia` and `react-native-webgpu` together.
+From react-native-skia 3.12.0 and react-native-webgpu 0.24.0, both packages link the Dawn build of the same `binaries-<version>` GitHub release, which each pins in its `binaries.json`, so that only one copy of Dawn exists in the app.
+React Native Skia 3.1.0 to 3.11.x and React Native WebGPU 0.13.0 to 0.23.0 shared it through the `react-native-webgpu-dawn` npm package.
+The native build verifies that the two use the same version of it and fails with a `Dawn version mismatch` error otherwise: upgrade `react-native-skia` and `react-native-webgpu` together.
 The mixed rows work because the older release vendors the same Dawn commit (react-native-skia 3.1.0 accepts a react-native-webgpu 0.12.1 whose `dawnCommit` matches, and react-native-skia 3.0.8 defers to react-native-webgpu's Dawn).
 On Android, react-native-skia 3.0.6 and 3.0.7 cannot pair with react-native-webgpu 0.13.0 and later: they still package their own `libwebgpu_dawn.so` next to the one from the package and the build fails merging the two.
 
@@ -428,90 +453,12 @@ There is one path on both platforms, whatever the format of the frame. It needs 
 
 ### Playing a video
 
-[`createVideoPlayer()`](https://wcandillon.github.io/react-native-webgpu/api/video-player) from React Native WebGPU decodes a video into native buffers, with the playback controls of an `HTMLMediaElement` (`play()`, `pause()`, `currentTime`, `loop`, `volume`).
-`copyLatestFrame()` returns the most recently decoded frame, or `null` when no new frame was decoded since the last call.
-Copy each new frame into a texture, wrap the texture into an image, and publish the image through a shared value:
+Skia has no video player of its own, and the player React Native WebGPU ships is meant for tests and examples.
+To play a video in an app, use a library built on this path, such as [`@azzapp/react-native-skia-video`](https://github.com/AzzappApp/react-native-skia-video): it decodes the video, copies each frame into a texture of the shared device, and its `useVideoPlayer()` hook returns a shared value whose current frame holds a Skia image.
+It also composes and exports videos.
 
-```tsx
-import React, { useEffect } from "react";
-import { useSharedValue } from "react-native-reanimated";
-import type { SkImage } from "react-native-skia";
-import { Canvas, Image, Skia, useCanvasSize } from "react-native-skia";
-import { createVideoPlayer, importDevice } from "react-native-webgpu";
-
-export const Video = ({ url }: { url: string }) => {
-  const { size, onLayout } = useCanvasSize();
-  const image = useSharedValue<SkImage | null>(null);
-
-  useEffect(() => {
-    const device = importDevice(Skia.getNativeDevice());
-    const player = createVideoPlayer(url);
-    let texture: GPUTexture | null = null;
-    let raf = 0;
-    const render = () => {
-      const frame = player.copyLatestFrame();
-      if (frame) {
-        // The frame is upright once rotated; a 90 or 270 degree rotation
-        // swaps its width and height
-        const rotated = player.rotation === 90 || player.rotation === 270;
-        const width = rotated ? frame.height : frame.width;
-        const height = rotated ? frame.width : frame.height;
-        if (!texture || texture.width !== width || texture.height !== height) {
-          const previous = image.value;
-          image.value = null;
-          previous?.dispose();
-          texture?.destroy();
-          texture = device.createTexture({
-            size: [width, height],
-            format: navigator.gpu.getPreferredCanvasFormat(),
-            usage:
-              GPUTextureUsage.RENDER_ATTACHMENT |
-              GPUTextureUsage.TEXTURE_BINDING,
-          });
-        }
-        // Convert and rotate the frame into the texture on the GPU
-        device.queue.copyExternalImageToTexture(
-          { source: frame, rotation: player.rotation },
-          { texture },
-          [width, height]
-        );
-        frame.release();
-        // A new image is what makes the canvas redraw
-        const previous = image.value;
-        image.value = Skia.Image.MakeFromGPUTexture(texture);
-        previous?.dispose();
-      }
-      raf = requestAnimationFrame(render);
-    };
-    player.play();
-    raf = requestAnimationFrame(render);
-    return () => {
-      cancelAnimationFrame(raf);
-      player.release();
-      const last = image.value;
-      image.value = null;
-      last?.dispose();
-      texture?.destroy();
-    };
-  }, [url, image]);
-
-  return (
-    <Canvas onLayout={onLayout} style={{ flex: 1 }}>
-      <Image
-        image={image}
-        x={0}
-        y={0}
-        width={size.width}
-        height={size.height}
-        fit="cover"
-      />
-    </Canvas>
-  );
-};
-```
-
-The result is a regular Skia image: use it in an `Image`, an `ImageShader`, or as the input of an image filter.
-The copy and the Skia drawing are submitted on the same queue, in order, so the image is complete by the time Skia samples it.
+The image is a regular Skia image: use it in an `Image`, an `ImageShader`, or as the input of an image filter.
+To see the path by hand, the [Video example](https://github.com/wcandillon/react-native-skia/blob/main/apps/example/src/Examples/WebGPU/Video.tsx) copies the frames of a test player into a texture and draws them in a canvas.
 
 ### Camera frames
 
@@ -536,13 +483,18 @@ For this case, React Native WebGPU has [`NativeBufferView`](https://wcandillon.g
 Skia draws into the buffer once, through `Skia.Surface.MakeFromGPUTexture()`, and the view keeps showing it.
 It needs React Native WebGPU 0.23.0 or above.
 
-1. `createNativeBuffer()` allocates a buffer of the size of the view, in physical pixels.
+1. `createNativeBuffer()` allocates a buffer of the size of the drawing, in physical pixels.
 2. `importSharedTextureMemory()` imports the buffer on the shared device, and `createTexture()` returns its texture. The device owns the buffer between `beginAccess()` and `endAccess()`.
 3. Skia draws into the texture, as in [drawing into a texture](#drawing-into-a-texture).
-4. `present()` hands the buffer to the view along with what `endAccess()` returned, the fences of the drawing: the view shows the buffer once the GPU is done with it.
+4. `endAccess()` returns the fences of the drawing. `present()` hands the buffer to a view along with them: the view shows the buffer once the GPU is done with it.
+
+The drawing and the views are separate: a buffer is drawn once, and any number of views show it.
+`drawStaticContent()` does the first three steps and returns the buffer with its fences, and `StaticView` presents them:
 
 ```tsx
 import React, { useEffect, useRef } from "react";
+import type { StyleProp, ViewStyle } from "react-native";
+import { PixelRatio } from "react-native";
 import type { SkPicture } from "react-native-skia";
 import { Skia } from "react-native-skia";
 import type { NativeBufferViewRef } from "react-native-webgpu";
@@ -550,61 +502,81 @@ import {
   createNativeBuffer,
   importDevice,
   NativeBufferView,
-  useNativeBufferSize,
 } from "react-native-webgpu";
 
-interface StaticPictureProps {
-  picture: SkPicture;
-  width: number;
-  height: number;
-}
-
-export const StaticPicture = ({ picture, width, height }: StaticPictureProps) => {
-  const ref = useRef<NativeBufferViewRef>(null);
-  // The size of the view in physical pixels
-  const { size, onPixelSizeChange } = useNativeBufferSize();
-
-  useEffect(() => {
-    if (!ref.current || !size || size.width === 0 || size.height === 0) {
-      return;
-    }
-    const device = importDevice(Skia.getNativeDevice());
-    // 1. A buffer of the size of the view
-    const buffer = createNativeBuffer(size.width, size.height);
-    // 2. Its texture on Skia's device
-    const memory = device.importSharedTextureMemory({ source: buffer });
-    const texture = memory.createTexture();
+// Draws a picture of width x height points into a new buffer
+export const drawStaticContent = (
+  picture: SkPicture,
+  width: number,
+  height: number
+) => {
+  const device = importDevice(Skia.getNativeDevice());
+  // 1. A buffer of the size of the drawing, in pixels
+  const pixelWidth = PixelRatio.getPixelSizeForLayoutSize(width);
+  const pixelHeight = PixelRatio.getPixelSizeForLayoutSize(height);
+  const buffer = createNativeBuffer(pixelWidth, pixelHeight);
+  // 2. Its texture on Skia's device
+  const memory = device.importSharedTextureMemory({ source: buffer });
+  const texture = memory.createTexture();
+  let accessing = false;
+  try {
     // false: a new buffer, nothing in it to keep
     memory.beginAccess(texture, false);
+    accessing = true;
     // 3. Draw with Skia. The picture is in points, the buffer in pixels.
     const surface = Skia.Surface.MakeFromGPUTexture(texture);
     const canvas = surface.getCanvas();
     canvas.clear(Skia.Color("transparent"));
-    canvas.scale(size.width / width, size.height / height);
+    canvas.scale(pixelWidth / width, pixelHeight / height);
     canvas.drawPicture(picture);
     surface.flush();
-    // 4. Shown once the GPU is done drawing
-    ref.current.present(buffer, memory.endAccess(texture));
-    // The view keeps its own reference on the buffer
+    // 4. The fences that signal once the GPU is done drawing
+    const done = memory.endAccess(texture);
+    accessing = false;
     surface.dispose();
+    return { buffer, done, width, height };
+  } catch (e) {
+    // Nobody will show this buffer
+    buffer.release();
+    throw e;
+  } finally {
+    // A draw that throws still ends the access
+    if (accessing) {
+      memory.endAccess(texture);
+    }
+    // The buffer outlives its texture and the imported memory
     texture.destroy();
     memory.destroy();
-    buffer.release();
-  }, [picture, width, height, size]);
+  }
+};
 
+export type StaticContent = ReturnType<typeof drawStaticContent>;
+
+interface StaticViewProps {
+  content: StaticContent;
+  style?: StyleProp<ViewStyle>;
+}
+
+export const StaticView = ({ content, style }: StaticViewProps) => {
+  const ref = useRef<NativeBufferViewRef>(null);
+  useEffect(() => {
+    // The view takes its own reference on the buffer and on the fences
+    ref.current?.present(content.buffer, content.done);
+  }, [content]);
   return (
     <NativeBufferView
       ref={ref}
-      onPixelSizeChange={onPixelSizeChange}
-      style={{ width, height }}
+      style={[{ width: content.width, height: content.height }, style]}
     />
   );
 };
 ```
 
-`StaticPicture` is a regular React Native view, and what it shows is a picture: record one with `createPicture()`, or from React elements with `drawAsPicture()`.
+`StaticView` is a regular React Native view, and what it shows is a picture: record one with `createPicture()`, or from React elements with `drawAsPicture()`.
+Draw the content once, and show it in as many views as needed: they all share one buffer.
 
 ```tsx
+import React, { useMemo } from "react";
 import { Skia, createPicture } from "react-native-skia";
 
 const picture = createPicture((canvas) => {
@@ -613,16 +585,31 @@ const picture = createPicture((canvas) => {
   canvas.drawCircle(24, 24, 24, paint);
 });
 
-<StaticPicture picture={picture} width={48} height={48} />;
+export const Dots = () => {
+  // One drawing, one buffer
+  const dot = useMemo(() => drawStaticContent(picture, 48, 48), []);
+  return (
+    <>
+      <StaticView content={dot} />
+      <StaticView content={dot} />
+      <StaticView content={dot} />
+    </>
+  );
+};
 ```
 
 The surface is a regular Skia surface, so anything Skia draws goes into the buffer the same way: a paragraph, or a photo through an image filter.
 A few things to know:
 
-- **A presented buffer is never drawn again.** The system reads it whenever it composites the screen. To update the drawing, draw into a new buffer and present that one, as the effect above does when the picture or the size changes.
-- **The view keeps the buffer.** It holds its own reference on the buffer and on the fences: dispose the surface, destroy the texture and the memory, and release the buffer right after `present()`.
-- **The size is in pixels.** `useNativeBufferSize()` reports the size of the view in physical pixels, and a new size only once a resize has settled. Meanwhile the view scales the buffer it has, according to its [`resizeMode`](https://wcandillon.github.io/react-native-webgpu/api/native-buffer#resize-modes).
+- **A presented buffer is never drawn again.** The system reads it whenever it composites the screen. To update the drawing, draw into a new buffer and present that one: `StaticView` presents again when its `content` changes.
+- **Each view keeps the buffer.** It holds its own reference on the buffer and on the fences, so the same content can be presented to several views, and to a view that mounts later.
+- **Release the content when no other view will show it.** `content.buffer.release()` drops your reference: the views that already show the buffer keep it, but it cannot be presented again. A buffer that is not released is freed when it is garbage collected.
+- **End the access, whatever happens.** The `finally` block ends the access and destroys the texture and the memory when the drawing throws, on a lost device for instance.
+- **The size is in pixels.** A view shows a buffer of its own pixel size 1:1, and scales any other according to its [`resizeMode`](https://wcandillon.github.io/react-native-webgpu/api/native-buffer#resize-modes). When the size of the view comes from the layout, [`useNativeBufferSize()`](https://wcandillon.github.io/react-native-webgpu/api/native-buffer#usenativebuffersize) reports it in physical pixels: draw the content at that size.
 - **Android 8 and 9.** The view copies the pixels of each buffer through the CPU. From Android 10 on, it shows the buffer without a copy.
+
+`drawStaticContent()` runs on the JS thread here, which suits a handful of small drawings.
+Rendering off the JS thread is possible too: Skia and the `RNWebGPU` global are available on worklet runtimes, so the same drawing can run on another runtime, which presents with `RNWebGPU.presentNativeBuffer(viewId, buffer, done)`, where `viewId` is `ref.current.viewId` (see [presenting from a worklet](https://wcandillon.github.io/react-native-webgpu/docs/getting-started/native-buffers#presenting-from-a-worklet)).
 
 The [200 icons example](https://github.com/wcandillon/react-native-webgpu/blob/main/apps/example/src/IconBenchmark/IconBenchmark.tsx) of React Native WebGPU draws each of its icons this way.
 
@@ -861,7 +848,7 @@ Sharing a texture means sharing its lifetime. A few rules apply:
 ## Examples
 
 The [example app](https://github.com/wcandillon/react-native-skia/tree/main/apps/example/src/Examples/WebGPU) contains the complete examples.
-The React Native WebGPU documentation also has a page on [React Native Skia](https://wcandillon.github.io/react-native-webgpu/docs/integrations/react-native-skia), which covers version compatibility between the two packages.
+The React Native WebGPU documentation also has a page on [React Native Skia](https://wcandillon.github.io/react-native-webgpu/docs/integrations/react-native-skia).
 
 
 | Example | Description |

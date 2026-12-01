@@ -105,6 +105,51 @@ export interface SkGpuInfo {
 }
 
 /**
+ * The GPU memory budgets of `Skia.setGpuBudgets()`, in bytes: how much
+ * memory each cache keeps for reuse before it frees what was used least
+ * recently. A budget left out stays as it is. `Infinity` means no limit.
+ */
+export interface SkGpuBudgets {
+  /**
+   * The Graphite context's cache: what the GPU work of every canvas shares.
+   * Graphite's default is 256 MB.
+   */
+  context?: number;
+  /**
+   * The cache of each drawing recorder: its scratch textures, buffers and
+   * glyph atlases. A recorder belongs to a thread that records, such as a
+   * render thread, the JS thread or a worklet runtime; each offscreen surface
+   * has one too, whose budget is sized from its pixels and capped by this
+   * one. Graphite's default is 256 MB.
+   */
+  recorder?: number;
+  /**
+   * The cache of the GPU textures uploaded for CPU images, shared by every
+   * canvas. 128 MB by default.
+   */
+  imageCache?: number;
+}
+
+/**
+ * What a GPU memory cache holds and its budget, in bytes. `bytes` counts
+ * what is in use too (the textures of a live offscreen surface, what the GPU
+ * is still running), so it can exceed the budget: a lowered budget only frees
+ * what nothing uses.
+ */
+export interface SkGpuMemoryUsage {
+  readonly bytes: number;
+  readonly budget: number;
+}
+
+/** What `Skia.getGpuMemory()` returns. */
+export interface SkGpuMemory {
+  readonly context: SkGpuMemoryUsage;
+  /** Summed over the live drawing recorders, budgets included. */
+  readonly recorders: SkGpuMemoryUsage;
+  readonly imageCache: SkGpuMemoryUsage;
+}
+
+/**
  * Declares the interface for the native Skia API
  */
 export interface Skia {
@@ -178,6 +223,40 @@ export interface Skia {
   ParagraphBuilder: ParagraphBuilderFactory;
   Skottie: SkottieFactory;
   Recorder(): JsiRecorder;
+  /**
+   * Returns the GPU memory nothing uses to the system. Most apps should never
+   * call it: Skia reuses the memory of what you dispose of, and purges on its
+   * own when the system is short of memory and, on Android, each time the app
+   * goes to the background.
+   *
+   * It is meant for a one-off peak (a video export) followed by a long
+   * stretch that needs far less GPU memory. Not for a render loop, not after
+   * each `dispose()`, not on unmount: memory Skia would have reused has to be
+   * requested from the system again. What is alive is not affected.
+   *
+   * Returns right away; the memory is freed in the background, or once the
+   * app is active again on iOS. A no-op on the Web.
+   */
+  purgeGpuResources(): void;
+  /**
+   * Sets the GPU memory budgets (see `SkGpuBudgets`). The defaults suit most
+   * apps. This is for an app that manages its own memory: it lowers Skia's
+   * caches as it nears its memory limit and raises them when there is room
+   * again. A lowered budget frees what is over it.
+   *
+   * Each recorder takes a new recorder budget on its own thread: the calling
+   * thread at once, the render threads shortly after, and a worklet runtime
+   * the next time it draws. Throws a TypeError for a budget that is not a
+   * number, and a RangeError for a negative one. A no-op on the Web.
+   */
+  setGpuBudgets(budgets: SkGpuBudgets): void;
+  /**
+   * What the GPU memory caches hold, and their budgets (see
+   * `setGpuBudgets`), to tell Skia's share of the app's memory apart from
+   * the rest. The recorders of other threads are counted as of the last
+   * time each one drew or was trimmed. Zeros on the Web.
+   */
+  getGpuMemory(): SkGpuMemory;
   /**
    * Raw WGPUDevice pointer of Skia's Graphite device, as a BigInt. Pass it to
    * react-native-webgpu's importDevice() to get a GPUDevice sharing Skia's

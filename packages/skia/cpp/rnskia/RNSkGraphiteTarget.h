@@ -14,6 +14,7 @@
 #include "RNDawnContext.h"
 #include "RNDawnUtils.h"
 #include "RNSkGpuActivity.h"
+#include "RNSkGpuBudgets.h"
 #include "RNSkGraphiteTargetInfo.h"
 #include "RNSkPlatformContext.h"
 #include "RNSkWindowSurface.h"
@@ -47,6 +48,8 @@ namespace RNSkia {
 struct RNSkGraphiteRecorder {
   std::unique_ptr<skgpu::graphite::Recorder> recorder;
   uint64_t generation = 0;
+  // Applied and published at each snap (see RNSkGpuBudgets).
+  RNSkRecorderBudget budget;
 };
 
 /**
@@ -249,6 +252,9 @@ public:
     // warmup stays behind (see RNSkGpuActivity).
     RNSkGpuActivity::Scope activity;
     auto recording = recorder->snap();
+    if (owner != nullptr) {
+      owner->budget.update(*recorder);
+    }
     if (recording == nullptr) {
       throw std::runtime_error(
           "SkiaGraphiteView: snapping the recording failed.");

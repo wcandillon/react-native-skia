@@ -15,6 +15,7 @@ import {
 } from "../../../views/__tests__/web-setup";
 import { JsiSkSurfaceFactory } from "../JsiSkSurfaceFactory";
 import { getSharedWebGLContext } from "../SharedWebGLContext";
+import { SkiaSurfaceUnavailableError, isSkiaError } from "../../types/Errors";
 
 // Offscreen surfaces on the shared WebGL context: one context for all of
 // them (a context per surface, never released, used to run into the
@@ -134,5 +135,79 @@ describe("SharedWebGLContext", () => {
     // Trying again gets a context.
     expect(Surface.MakeOffscreen(8, 8)).not.toBeNull();
     expect(registry.size).toBe(1);
+  });
+
+  // Apps fall back to an empty state on these: they are recognized by their
+  // class and name, whatever their message says.
+  const surfaceError = (run: () => unknown) => {
+    try {
+      run();
+    } catch (e) {
+      return e;
+    }
+    throw new Error("expected the call to throw");
+  };
+
+  it("throws a SkiaSurfaceUnavailableError without a WebGL context", () => {
+    const { Surface, CanvasKitMock, registry } = factory();
+    CanvasKitMock.GetWebGLContext.mockImplementationOnce(() => 0);
+    const error = surfaceError(() => Surface.MakeOffscreen(8, 8));
+    expect(error).toBeInstanceOf(SkiaSurfaceUnavailableError);
+    expect((error as SkiaSurfaceUnavailableError).context).toBe("webgl");
+    expect(isSkiaError(error, "SkiaSurfaceUnavailableError")).toBe(true);
+    expect(registry.size).toBe(0);
+  });
+
+  it("throws a SkiaSurfaceUnavailableError without a graphics context", () => {
+    const { Surface, CanvasKitMock, registry } = factory();
+    CanvasKitMock.MakeWebGLContext.mockImplementationOnce(() => null);
+    const error = surfaceError(() => Surface.MakeOffscreen(8, 8));
+    expect(error).toBeInstanceOf(SkiaSurfaceUnavailableError);
+    expect((error as SkiaSurfaceUnavailableError).context).toBe("graphics");
+    expect(registry.size).toBe(0);
+  });
+
+  it("does not report other failures as an unavailable surface", () => {
+    const { Surface, CanvasKitMock } = factory();
+    CanvasKitMock.MakeWebGLContext.mockImplementationOnce(() => {
+      throw new Error("Could not create a WebGL context");
+    });
+    // The same words, from somewhere else: not one of ours.
+    const error = surfaceError(() => Surface.MakeOffscreen(8, 8));
+    expect(error).not.toBeInstanceOf(SkiaSurfaceUnavailableError);
+    expect(isSkiaError(error)).toBe(false);
+  });
+
+  it("reuses the surfaces of many sizes drawn in turn", () => {
+    const { CanvasKitMock } = factory();
+    const shared = getSharedWebGLContext(
+      CanvasKitMock as unknown as CanvasKit
+    )!;
+    // The buffer is at its full size: growing it drops the surfaces.
+    shared.acquireScreen(500, 500);
+    CanvasKitMock.MakeOnScreenGLSurface.mockClear();
+    for (let frame = 0; frame < 3; frame++) {
+      for (let i = 0; i < 20; i++) {
+        shared.acquireScreen(100 + i, 100 + i);
+      }
+    }
+    expect(CanvasKitMock.MakeOnScreenGLSurface).toHaveBeenCalledTimes(20);
+  });
+
+  it("keeps the surface of a size in use while another view is resized", () => {
+    const { CanvasKitMock } = factory();
+    const shared = getSharedWebGLContext(
+      CanvasKitMock as unknown as CanvasKit
+    )!;
+    shared.acquireScreen(1000, 1000);
+    const inUse = shared.acquireScreen(50, 50);
+    for (let i = 0; i < 200; i++) {
+      shared.acquireScreen(100 + i, 100);
+      expect(shared.acquireScreen(50, 50)).toBe(inUse);
+    }
+    // The sizes the resize went through are not kept forever.
+    CanvasKitMock.MakeOnScreenGLSurface.mockClear();
+    shared.acquireScreen(100, 100);
+    expect(CanvasKitMock.MakeOnScreenGLSurface).toHaveBeenCalledTimes(1);
   });
 });

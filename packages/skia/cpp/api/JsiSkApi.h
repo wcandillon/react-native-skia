@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -14,6 +16,10 @@
 #include "rnskia/RNSkRuntimeScheduler.h"
 
 #include "rnskia/RNDawnContext.h"
+#include "rnskia/RNImageProvider.h"
+#include "rnskia/RNSkGpuBudgets.h"
+#include "rnskia/RNSkGpuPurge.h"
+#include "rnskia/RNSkThreadPool.h"
 
 #include "JsiSkAnimatedImage.h"
 #include "JsiSkAnimatedImageFactory.h"
@@ -168,6 +174,68 @@ public:
   JSI_HOST_FUNCTION(Color) {
     return JsiSkColor::createCtor()(runtime, thisValue, arguments, count);
   }
+  JSI_HOST_FUNCTION(purgeGpuResources) {
+    // The recorders of this thread, which only it may touch, then Dawn.
+    DawnContext::purgeThreadRecorders();
+    RNSkGpuPurge::request();
+    return jsi::Value::undefined();
+  }
+  JSI_HOST_FUNCTION(setGpuBudgets) {
+    if (count < 1 || !arguments[0].isObject()) {
+      throw RNJsi::NamedError("TypeError",
+                              "setGpuBudgets expects an object of budgets.");
+    }
+    auto budgets = arguments[0].asObject(runtime);
+    // All are checked before any is applied.
+    auto context = readBudget(runtime, budgets, "context");
+    auto recorder = readBudget(runtime, budgets, "recorder");
+    auto imageCache = readBudget(runtime, budgets, "imageCache");
+    if (context) {
+      RNSkGpuBudgets::setContext(*context);
+      // Before the GPU is first used, the context is made with it.
+      if (auto *dawn = DawnContext::peekInstance()) {
+        dawn->setContextBudget(*context);
+      }
+    }
+    if (recorder) {
+      RNSkGpuBudgets::setRecorder(*recorder);
+      // Each recorder adopts it on its own thread: this one now, the render
+      // threads in their idle task, the others at their next use.
+      DawnContext::updateThreadRecorderBudget();
+      if (DawnContext::peekInstance() != nullptr) {
+        RNSkThreadPool::getInstance().requestIdleTask();
+      }
+    }
+    if (imageCache) {
+      ImageProvider::setBudget(*imageCache);
+    }
+    return jsi::Value::undefined();
+  }
+  JSI_HOST_FUNCTION(getGpuMemory) {
+    // This thread's recorder is read as of now, the others as of their
+    // latest use or trim (see RNSkGpuBudgets).
+    DawnContext::updateThreadRecorderBudget();
+    DawnContext::MemoryUsage context{0, RNSkGpuBudgets::context()};
+    if (auto *dawn = DawnContext::peekInstance()) {
+      context = dawn->contextMemory();
+    }
+    auto usage = [&runtime](size_t bytes, size_t budget) {
+      jsi::Object result(runtime);
+      result.setProperty(runtime, "bytes", static_cast<double>(bytes));
+      result.setProperty(runtime, "budget", static_cast<double>(budget));
+      return result;
+    };
+    jsi::Object result(runtime);
+    result.setProperty(runtime, "context",
+                       usage(context.bytes, context.budget));
+    result.setProperty(runtime, "recorders",
+                       usage(RNSkGpuBudgets::recorderBytes(),
+                             RNSkGpuBudgets::recorderBudgets()));
+    result.setProperty(
+        runtime, "imageCache",
+        usage(ImageProvider::bytesUsed(), ImageProvider::budget()));
+    return result;
+  }
   JSI_HOST_FUNCTION(getNativeDevice) {
     // Raw WGPUDevice pointer of the Graphite device, as a BigInt. Consumed by
     // react-native-webgpu's importDevice(), which AddRefs it; the pointer
@@ -267,6 +335,12 @@ public:
   }
 
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
+    installHostMethod(runtime, prototype, "purgeGpuResources",
+                      &JsiSkApi::purgeGpuResources);
+    installHostMethod(runtime, prototype, "setGpuBudgets",
+                      &JsiSkApi::setGpuBudgets);
+    installHostMethod(runtime, prototype, "getGpuMemory",
+                      &JsiSkApi::getGpuMemory);
     installHostMethod(runtime, prototype, "getNativeDevice",
                       &JsiSkApi::getNativeDevice);
     installGetterWithRuntime(runtime, prototype, "gpu", &JsiSkApi::getGpu);
@@ -324,6 +398,34 @@ public:
   }
 
 private:
+  /**
+   A budget of Skia.setGpuBudgets(), in bytes: none when the property is
+   undefined, which leaves that budget as it is. Throws for anything but a
+   number at least 0; one too large for size_t is capped.
+   */
+  static std::optional<size_t> readBudget(jsi::Runtime &runtime,
+                                          const jsi::Object &budgets,
+                                          const char *name) {
+    auto value = budgets.getProperty(runtime, name);
+    if (value.isUndefined()) {
+      return std::nullopt;
+    }
+    if (!value.isNumber()) {
+      throw RNJsi::NamedError("TypeError", std::string("setGpuBudgets: ") +
+                                               name + " must be a number.");
+    }
+    const double bytes = value.asNumber();
+    // Also false for NaN.
+    if (!(bytes >= 0)) {
+      throw RNJsi::NamedError("RangeError", std::string("setGpuBudgets: ") +
+                                                name + " must be at least 0.");
+    }
+    if (bytes >= static_cast<double>(std::numeric_limits<size_t>::max())) {
+      return std::numeric_limits<size_t>::max();
+    }
+    return static_cast<size_t>(bytes);
+  }
+
   /**
    Skia.gpu.lost: the promise of the loss of the device in use, one per
    device and per runtime (like WebGPU's GPUDevice.lost, the same promise for
