@@ -9292,15 +9292,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"canvaskit-wasm@npm:0.41.1":
-  version: 0.41.1
-  resolution: "canvaskit-wasm@npm:0.41.1"
-  dependencies:
-    "@webgpu/types": 0.1.21
-  checksum: d8d673497e41f07b843766234dd89d73d95d5da3bbc2befa1e67d399c4a54ff2196126391f110b985ac2cadce6928a0a2880b00843c06d61ba747a1b5b8b3b90
-  languageName: node
-  linkType: hard
-
 "cardinal@npm:^2.1.1":
   version: 2.1.1
   resolution: "cardinal@npm:2.1.1"
@@ -13464,6 +13455,7 @@ __metadata:
     ts-jest: ^29.1.1
     ts-node: ^10.9.2
     typescript: ^5.2.2
+    webgpu: 0.6.2
   languageName: unknown
   linkType: soft
 
@@ -20652,7 +20644,8 @@ __metadata:
     "@types/react-dom": ^19.0.0
     "@types/react-reconciler": 0.33.1
     "@types/ws": 8.5.3
-    canvaskit-wasm: 0.41.1
+    "@webgpu/types": 0.1.66
+    esbuild: ~0.28.0
     eslint: 9.36.0
     eslint-config-react-native-wcandillon: 5.0.1
     eslint-plugin-import: 2.32.0
@@ -20674,10 +20667,12 @@ __metadata:
     rimraf: 3.0.2
     semantic-release: ^24.1.0
     semantic-release-yarn: ^3.0.2
+    skia-wasm: 0.3.0
     tar: ^8.0.2
     ts-jest: 29.4.3
     tsx: ^4.21.0
     typescript: ^5.2.2
+    webgpu: 0.6.2
     ws: 8.23.0
   peerDependencies:
     react: ">=19.0"
@@ -20692,7 +20687,7 @@ __metadata:
     react-native-worklets:
       optional: true
   bin:
-    setup-skia-web: scripts/setup-canvaskit.js
+    setup-skia-web: scripts/setup-skia-web.js
   languageName: unknown
   linkType: soft
 
@@ -22344,6 +22339,15 @@ __metadata:
   version: 1.0.5
   resolution: "sisteransi@npm:1.0.5"
   checksum: aba6438f46d2bfcef94cf112c835ab395172c75f67453fe05c340c770d3c402363018ae1ab4172a1026a90c47eaccf3af7b6ff6fa749a680c2929bd7fa2b37a4
+  languageName: node
+  linkType: hard
+
+"skia-wasm@npm:0.3.0":
+  version: 0.3.0
+  resolution: "skia-wasm@npm:0.3.0"
+  dependencies:
+    "@webgpu/types": ^0.1.69
+  checksum: c35dbbedd56e3dd1279c87fc12ef6199bbcaa08c3f45268fbe9fc52b64dade40ce1d2d0307c67367838e7677d26056a54fbd3365145a55214a109ee3023cf05e
   languageName: node
   linkType: hard
 
@@ -24432,6 +24436,16 @@ __metadata:
   version: 1.5.0
   resolution: "web-worker@npm:1.5.0"
   checksum: e092c9a739c19574796b0d8c313080786d6fa4b72cae0a30bdf7d64e16616957793cbe65c2f2608c70bbf638dba3463a2de335977d55d6e74d0a7c89d0283f99
+  languageName: node
+  linkType: hard
+
+"webgpu@npm:0.6.2":
+  version: 0.6.2
+  resolution: "webgpu@npm:0.6.2"
+  dependencies:
+    "@webgpu/types": ^0.1.72
+    debug: ^4.4.0
+  checksum: 2c3ac19f9461103e8442a6c5720de6f08097a31ed99a4627b8d15411619de17e820c6352218c2d0833f5911952f1ab5891704a8bc5c684e0bb571d735517de0c
   languageName: node
   linkType: hard
 

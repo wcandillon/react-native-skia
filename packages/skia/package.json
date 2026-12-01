@@ -5,7 +5,7 @@
     "provenance": true
   },
   "bin": {
-    "setup-skia-web": "scripts/setup-canvaskit.js"
+    "setup-skia-web": "scripts/setup-skia-web.js"
   },
   "title": "React Native Skia",
   "version": "0.0.0",
@@ -15,7 +15,7 @@
   "module": "lib/module/index.js",
   "types": "lib/typescript/index.d.ts",
   "files": [
-    "scripts/setup-canvaskit.js",
+    "scripts/setup-skia-web.js",
     "scripts/apple-binaries-utils.sh",
     "scripts/prepare-apple-binaries.sh",
     "scripts/spm-plugin.js",
@@ -33,6 +33,8 @@
     "jestSetup.js",
     "jestSetup.mjs",
     "jestEnv.js",
+    "jestSkiaWasm.mjs",
+    "jest/esm-to-cjs.js",
     "cpp/**/*.{h,cpp}",
     "apple/**",
     "react-native-skia.podspec",
@@ -127,6 +129,8 @@
     "@types/react-dom": "^19.0.0",
     "@types/react-reconciler": "0.33.1",
     "@types/ws": "8.5.3",
+    "@webgpu/types": "0.1.66",
+    "esbuild": "~0.28.0",
     "eslint": "9.36.0",
     "eslint-config-react-native-wcandillon": "5.0.1",
     "eslint-plugin-import": "2.32.0",
@@ -151,11 +155,12 @@
     "ts-jest": "29.4.3",
     "tsx": "^4.21.0",
     "typescript": "^5.2.2",
+    "webgpu": "0.6.2",
     "ws": "8.23.0"
   },
   "dependencies": {
-    "canvaskit-wasm": "0.41.1",
-    "react-reconciler": "0.33.0"
+    "react-reconciler": "0.33.0",
+    "skia-wasm": "0.3.0"
   },
   "eslintIgnore": [
     "node_modules/",

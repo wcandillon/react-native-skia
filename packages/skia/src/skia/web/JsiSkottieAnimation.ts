@@ -1,62 +1,192 @@
-import type {
-  CanvasKit,
-  ManagedSkottieAnimation,
-  SlottableTextProperty as CKSlottableTextProperty,
-} from "canvaskit-wasm";
+import { readText } from "skia-wasm";
 
 import type {
   SkSkottieAnimation,
   SlotInfo,
   SlottableTextProperty,
 } from "../types/Skottie";
-import type { SkColor, SkPoint, SkRect } from "../types";
+import type { SkCanvas, SkColor, SkPoint, SkRect } from "../types";
 
+import type { WebContext } from "./Host";
 import { HostObject } from "./Host";
 import type { JsiSkCanvas } from "./JsiSkCanvas";
-import { JsiSkTypeface } from "./JsiSkTypeface";
 import { Color } from "./JsiSkColor";
 import { JsiSkRect } from "./JsiSkRect";
+import { JsiSkTypeface } from "./JsiSkTypeface";
 
+// The key lists of sk_skottie_keys(), as rn_skottie.cpp numbers them.
+enum Keys {
+  ColorProps,
+  OpacityProps,
+  TransformProps,
+  TextProps,
+  ColorSlots,
+  ScalarSlots,
+  Vec2Slots,
+  ImageSlots,
+  TextSlots,
+}
+
+// The floats of a text slot (see rn_skottie.cpp).
+const TextFloats = 26;
+
+/**
+ * A Skottie animation: its pointer is a skwasm::SkottieObject (see
+ * rn_skottie.cpp in skia-wasm).
+ */
 export class JsiSkottieAnimation
-  extends HostObject<ManagedSkottieAnimation, "SkottieAnimation">
+  extends HostObject<"SkottieAnimation">
   implements SkSkottieAnimation
 {
-  constructor(CanvasKit: CanvasKit, ref: ManagedSkottieAnimation) {
-    super(CanvasKit, ref, "SkottieAnimation");
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "SkottieAnimation", (p) =>
+      ctx.module._sk_skottie_delete(p)
+    );
   }
-  getOpacityProps() {
-    return this.ref.getOpacityProps();
+
+  private get m() {
+    return this.ctx.module;
   }
-  getTextProps() {
-    return this.ref.getTextProps();
+
+  private get a() {
+    return HostObject.fromValue(this);
   }
+
+  private floats(at: number, count: number) {
+    return this.m.HEAPF32.slice(at >> 2, (at >> 2) + count);
+  }
+
+  private keys(kind: Keys) {
+    const count = this.m._sk_skottie_keys(this.a, kind);
+    const keys: string[] = [];
+    for (let i = 0; i < count; i++) {
+      keys.push(readText(this.m, this.m._sk_skottie_key(i)));
+    }
+    return keys;
+  }
+
+  // ---- Playback.
+
+  duration() {
+    return this.m._sk_skottie_duration(this.a);
+  }
+
+  fps() {
+    return this.m._sk_skottie_fps(this.a);
+  }
+
+  size() {
+    const [width, height] = this.floats(this.m._sk_skottie_size(this.a), 2);
+    return { width, height };
+  }
+
+  version() {
+    return readText(this.m, this.m._sk_skottie_version(this.a));
+  }
+
+  seekFrame(frame: number, damageRect?: SkRect) {
+    const at = this.m._sk_skottie_seek_frame(this.a, frame);
+    if (damageRect instanceof JsiSkRect) {
+      const [x, y, width, height] = this.floats(at, 4);
+      damageRect.setXYWH(x, y, width, height);
+    }
+  }
+
+  render(canvas: SkCanvas, dstRect?: SkRect) {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const rect = dstRect ? scratch.floats(JsiSkRect.fromValue(dstRect)) : 0;
+    // The wrapper of a canvas of the web API: its pointer is the SkCanvas*.
+    const c = HostObject.fromValue(canvas as JsiSkCanvas);
+    this.m._sk_skottie_render(this.a, c, rect);
+  }
+
+  // ---- Properties, by node name.
+
   getColorProps() {
-    return this.ref
-      .getColorProps()
-      .map(({ key, value }) => ({ key, value: Color(value) }));
+    const { scratch } = this.ctx;
+    return this.keys(Keys.ColorProps).map((key) => {
+      scratch.reset();
+      const at = this.m._sk_skottie_get_color(this.a, scratch.text(key));
+      return { key, value: this.floats(at, 4) };
+    });
   }
+
+  getOpacityProps() {
+    const { scratch } = this.ctx;
+    return this.keys(Keys.OpacityProps).map((key) => {
+      scratch.reset();
+      return {
+        key,
+        value: this.m._sk_skottie_get_opacity(this.a, scratch.text(key)),
+      };
+    });
+  }
+
+  getTextProps() {
+    const { scratch } = this.ctx;
+    return this.keys(Keys.TextProps).map((key) => {
+      scratch.reset();
+      const id = scratch.text(key);
+      const text = readText(this.m, this.m._sk_skottie_get_text(this.a, id));
+      const size = this.m._sk_skottie_get_text_size(this.a, id);
+      return { key, value: { text, size } };
+    });
+  }
+
   getTransformProps() {
-    return this.ref.getTransformProps().map(({ key, value }) => ({
-      key,
-      value: {
-        anchor: { x: value.anchor[0], y: value.anchor[1] },
-        position: { x: value.position[0], y: value.position[1] },
-        scale: { x: value.scale[0], y: value.scale[1] },
-        rotation: value.rotation,
-        skew: value.skew,
-        skewAxis: value.skew_axis,
-      },
-    }));
+    const { scratch } = this.ctx;
+    return this.keys(Keys.TransformProps).map((key) => {
+      scratch.reset();
+      const at = this.m._sk_skottie_get_transform(this.a, scratch.text(key));
+      const v = this.floats(at, 9);
+      return {
+        key,
+        value: {
+          anchor: { x: v[0], y: v[1] },
+          position: { x: v[2], y: v[3] },
+          scale: { x: v[4], y: v[5] },
+          rotation: v[6],
+          skew: v[7],
+          skewAxis: v[8],
+        },
+      };
+    });
   }
+
   setColor(key: string, color: SkColor) {
-    return this.ref.setColor(key, color);
+    const { scratch } = this.ctx;
+    scratch.reset();
+    return (
+      this.m._sk_skottie_set_color(
+        this.a,
+        scratch.text(key),
+        scratch.floats(Color(color))
+      ) !== 0
+    );
   }
+
   setText(key: string, text: string, size: number) {
-    return this.ref.setText(key, text, size);
+    const { scratch } = this.ctx;
+    scratch.reset();
+    return (
+      this.m._sk_skottie_set_text(
+        this.a,
+        scratch.text(key),
+        scratch.text(text),
+        size
+      ) !== 0
+    );
   }
+
   setOpacity(key: string, opacity: number) {
-    return this.ref.setOpacity(key, opacity);
+    const { scratch } = this.ctx;
+    scratch.reset();
+    return (
+      this.m._sk_skottie_set_opacity(this.a, scratch.text(key), opacity) !== 0
+    );
   }
+
   setTransform(
     key: string,
     anchor: SkPoint,
@@ -66,191 +196,191 @@ export class JsiSkottieAnimation
     skew: number,
     skewAxis: number
   ) {
-    const a = Float32Array.of(anchor.x, anchor.y);
-    const p = Float32Array.of(position.x, position.y);
-    const s = Float32Array.of(scale.x, scale.y);
-    return this.ref.setTransform(key, a, p, s, rotation, skew, skewAxis);
-  }
-
-  getSlotInfo(): SlotInfo {
-    return this.ref.getSlotInfo();
-  }
-  setColorSlot(key: string, color: SkColor) {
-    return this.ref.setColorSlot(key, color);
-  }
-  setScalarSlot(key: string, scalar: number) {
-    return this.ref.setScalarSlot(key, scalar);
-  }
-  setVec2Slot(key: string, vec2: SkPoint) {
-    return this.ref.setVec2Slot(key, Float32Array.of(vec2.x, vec2.y));
-  }
-  setTextSlot(key: string, text: SlottableTextProperty): boolean {
-    const txt: CKSlottableTextProperty = {
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-expect-error
-      typeface:
-        text.typeface && text.typeface instanceof JsiSkTypeface
-          ? text.typeface.ref
-          : null,
-      text: text.text ?? "",
-      textSize: text.textSize ?? 0,
-      minTextSize: text.minTextSize ?? 0,
-      maxTextSize: text.maxTextSize ?? Number.MAX_VALUE,
-      strokeWidth: text.strokeWidth ?? 0,
-      lineHeight: text.lineHeight ?? 0,
-      lineShift: text.lineShift ?? 0,
-      ascent: text.ascent,
-      maxLines: text.maxLines,
-      // TODO: implement
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      //@ts-expect-error
-      horizAlign: this.CanvasKit.TextAlign.Left,
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      //@ts-expect-error
-      vertAlign: this.CanvasKit.VerticalTextAlign.Top,
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      //@ts-expect-error
-      strokeJoin: this.CanvasKit.StrokeJoin.Miter,
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      //@ts-expect-error
-      direction: this.CanvasKit.TextDirection.LTR,
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-expect-error
-      linebreak: this.CanvasKit.LineBreakType.HardLineBreak,
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-expect-error
-      resize: this.CanvasKit.ResizePolicy.None,
-      boundingBox: text.boundingBox
-        ? this.CanvasKit.XYWHRect(
-            text.boundingBox.x,
-            text.boundingBox.y,
-            text.boundingBox.width,
-            text.boundingBox.height
-          )
-        : [0, 0, 0, 0],
-      fillColor: text.fillColor
-        ? Color(text.fillColor)
-        : this.CanvasKit.TRANSPARENT,
-      strokeColor: text.strokeColor
-        ? Color(text.strokeColor)
-        : this.CanvasKit.TRANSPARENT,
-    };
-    return this.ref.setTextSlot(key, txt);
-  }
-  setImageSlot(key: string, assetName: string) {
-    return this.ref.setImageSlot(key, assetName);
-  }
-  getColorSlot(key: string): SkColor | null {
-    const color = this.ref.getColorSlot(key);
-    return color;
-  }
-  getScalarSlot(key: string) {
-    return this.ref.getScalarSlot(key);
-  }
-  getVec2Slot(key: string): SkPoint | null {
-    const vec2 = this.ref.getVec2Slot(key);
-    if (!vec2) {
-      return null;
-    }
-    return { x: vec2[0], y: vec2[1] };
-  }
-  getTextSlot(key: string): SlottableTextProperty | null {
-    const result = this.ref.getTextSlot(key);
-    const textSlot: SlottableTextProperty = {};
-    if (result) {
-      if (result.typeface) {
-        textSlot.typeface = new JsiSkTypeface(this.CanvasKit, result.typeface);
-      }
-      if (result.text) {
-        textSlot.text = result.text;
-      }
-      if (result.textSize !== undefined) {
-        textSlot.textSize = result.textSize;
-      }
-      if (result.minTextSize !== undefined) {
-        textSlot.minTextSize = result.minTextSize;
-      }
-      if (result.maxTextSize !== undefined) {
-        textSlot.maxTextSize = result.maxTextSize;
-      }
-      if (result.strokeWidth !== undefined) {
-        textSlot.strokeWidth = result.strokeWidth;
-      }
-      if (result.lineHeight !== undefined) {
-        textSlot.lineHeight = result.lineHeight;
-      }
-      if (result.lineShift !== undefined) {
-        textSlot.lineShift = result.lineShift;
-      }
-      if (result.ascent !== undefined) {
-        textSlot.ascent = result.ascent;
-      }
-      if (result.maxLines !== undefined) {
-        textSlot.maxLines = result.maxLines;
-      }
-      // if (result.horizAlign) {
-      //   textSlot.horizAlign = result.horizAlign;
-      // }
-      // if (result.vertAlign) {
-      //   textSlot.vertAlign = result.vertAlign;
-      // }
-      // if (result.strokeJoin) {
-      //   textSlot.strokeJoin = result.strokeJoin;
-      // }
-      // if (result.direction) {
-      //   textSlot.direction = result.direction;
-      // }
-      // if (result.linebreak) {
-      //   textSlot.linebreak = result.linebreak;
-      // }
-      // if (result.resize) {
-      //   textSlot.resize = result.resize;
-      // }
-      // if (result.boundingBox) {
-      //   textSlot.boundingBox = new JsiSkRect(
-      //     this.CanvasKit,
-      //     result.boundingBox
-      //   );
-      // }
-      // if (result.fillColor) {
-      //   textSlot.fillColor = Color(result.fillColor);
-      // }
-      // if (result.strokeColor) {
-      //   textSlot.strokeColor = Color(result.strokeColor);
-      // }
-    }
-    return textSlot;
-  }
-
-  duration() {
-    return this.ref.duration();
-  }
-  fps() {
-    return this.ref.fps();
-  }
-  render(canvas: JsiSkCanvas, dstRect?: SkRect) {
-    const [width, height] = this.ref.size();
-    this.ref.render(
-      canvas.ref,
-      dstRect && dstRect instanceof JsiSkRect
-        ? dstRect.ref
-        : Float32Array.of(0, 0, width, height)
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const values = scratch.floats([
+      anchor.x,
+      anchor.y,
+      position.x,
+      position.y,
+      scale.x,
+      scale.y,
+      rotation,
+      skew,
+      skewAxis,
+    ]);
+    return (
+      this.m._sk_skottie_set_transform(this.a, scratch.text(key), values) !== 0
     );
   }
-  seekFrame(frame: number, damageRect?: JsiSkRect) {
-    const result = this.ref.seekFrame(frame);
-    if (damageRect && damageRect instanceof JsiSkRect) {
-      damageRect.ref[0] = result[0];
-      damageRect.ref[1] = result[1];
-      damageRect.ref[2] = result[2];
-      damageRect.ref[3] = result[3];
+
+  // ---- Slots.
+
+  getSlotInfo(): SlotInfo {
+    return {
+      colorSlotIDs: this.keys(Keys.ColorSlots),
+      scalarSlotIDs: this.keys(Keys.ScalarSlots),
+      vec2SlotIDs: this.keys(Keys.Vec2Slots),
+      imageSlotIDs: this.keys(Keys.ImageSlots),
+      textSlotIDs: this.keys(Keys.TextSlots),
+    };
+  }
+
+  setColorSlot(key: string, color: SkColor) {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    return (
+      this.m._sk_skottie_set_color_slot(
+        this.a,
+        scratch.text(key),
+        scratch.floats(Color(color))
+      ) !== 0
+    );
+  }
+
+  setScalarSlot(key: string, scalar: number) {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    return (
+      this.m._sk_skottie_set_scalar_slot(this.a, scratch.text(key), scalar) !==
+      0
+    );
+  }
+
+  setVec2Slot(key: string, vec2: SkPoint) {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    return (
+      this.m._sk_skottie_set_vec2_slot(
+        this.a,
+        scratch.text(key),
+        vec2.x,
+        vec2.y
+      ) !== 0
+    );
+  }
+
+  /** Updates the fields that `text` gives, keeping the others. */
+  setTextSlot(key: string, text: SlottableTextProperty): boolean {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const values = new Array<number>(TextFloats).fill(NaN);
+    const numbers = [
+      text.textSize,
+      text.minTextSize,
+      text.maxTextSize,
+      text.strokeWidth,
+      text.lineHeight,
+      text.lineShift,
+      text.ascent,
+      text.maxLines,
+      text.horizAlign,
+      text.vertAlign,
+      text.strokeJoin,
+      text.direction,
+      text.linebreak,
+      text.resize,
+    ];
+    numbers.forEach((value, i) => {
+      if (value !== undefined) {
+        values[i] = value;
+      }
+    });
+    if (text.boundingBox) {
+      const { x, y, width, height } = text.boundingBox;
+      values.splice(14, 4, x, y, width, height);
     }
+    if (text.fillColor) {
+      values.splice(18, 4, ...Color(text.fillColor));
+    }
+    if (text.strokeColor) {
+      values.splice(22, 4, ...Color(text.strokeColor));
+    }
+    return (
+      this.m._sk_skottie_set_text_slot(
+        this.a,
+        scratch.text(key),
+        text.typeface ? HostObject.fromValue(text.typeface) : 0,
+        text.text !== undefined ? scratch.text(text.text) : 0,
+        scratch.floats(values)
+      ) !== 0
+    );
   }
-  size() {
-    const [width, height] = this.ref.size();
-    return { width, height };
+
+  setImageSlot(key: string, assetName: string) {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    return (
+      this.m._sk_skottie_set_image_slot(
+        this.a,
+        scratch.text(key),
+        scratch.text(assetName)
+      ) !== 0
+    );
   }
-  version() {
-    return this.ref.version();
+
+  getColorSlot(key: string): SkColor | null {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const id = scratch.text(key);
+    const at = this.m._sk_skottie_get_color_slot(this.a, id);
+    return at === 0 ? null : this.floats(at, 4);
+  }
+
+  getScalarSlot(key: string) {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const id = scratch.text(key);
+    const at = this.m._sk_skottie_get_scalar_slot(this.a, id);
+    return at === 0 ? null : this.m.HEAPF32[at >> 2];
+  }
+
+  getVec2Slot(key: string): SkPoint | null {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const id = scratch.text(key);
+    const at = this.m._sk_skottie_get_vec2_slot(this.a, id);
+    if (at === 0) {
+      return null;
+    }
+    const [x, y] = this.floats(at, 2);
+    return { x, y };
+  }
+
+  getTextSlot(key: string): SlottableTextProperty | null {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const id = scratch.text(key);
+    const at = this.m._sk_skottie_get_text_slot(this.a, id);
+    if (at === 0) {
+      return null;
+    }
+    const v = this.floats(at, TextFloats);
+    const text = this.m._sk_skottie_get_text_slot_text(this.a, id);
+    const slot: SlottableTextProperty = {
+      text: readText(this.m, text),
+      textSize: v[0],
+      minTextSize: v[1],
+      maxTextSize: v[2],
+      strokeWidth: v[3],
+      lineHeight: v[4],
+      lineShift: v[5],
+      ascent: v[6],
+      maxLines: v[7],
+      horizAlign: v[8],
+      vertAlign: v[9],
+      strokeJoin: v[10],
+      direction: v[11],
+      linebreak: v[12],
+      resize: v[13],
+      boundingBox: new JsiSkRect(this.ctx, v[14], v[15], v[16], v[17]),
+      fillColor: v.slice(18, 22),
+      strokeColor: v.slice(22, 26),
+    };
+    const typeface = this.m._sk_skottie_text_slot_typeface(this.a, id);
+    if (typeface !== 0) {
+      slot.typeface = new JsiSkTypeface(this.ctx, typeface);
+    }
+    return slot;
   }
 }

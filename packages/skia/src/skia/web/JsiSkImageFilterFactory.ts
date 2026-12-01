@@ -1,5 +1,3 @@
-import type { CanvasKit, ImageFilter } from "canvaskit-wasm";
-
 import type {
   ColorChannel,
   ImageFilterFactory,
@@ -19,193 +17,100 @@ import type {
   SkPoint3,
 } from "../types";
 
-import { Host, throwNotImplementedOnRNWeb, getEnum } from "./Host";
+import type { WebContext } from "./Host";
+import { Host, HostObject } from "./Host";
 import { JsiSkImageFilter } from "./JsiSkImageFilter";
-import { JsiSkColorFilter } from "./JsiSkColorFilter";
+import { JsiSkMatrix } from "./JsiSkMatrix";
+import { JsiSkRect } from "./JsiSkRect";
+import { JsiSkRuntimeShaderBuilder } from "./JsiSkRuntimeShaderBuilder";
+
+type Input = SkImageFilter | null | undefined;
+
+// Lights of sk_image_filter_lighting.
+const Distant = 0;
+const Point = 1;
+const Spot = 2;
 
 export class JsiSkImageFilterFactory
   extends Host
   implements ImageFilterFactory
 {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
-  }
-  MakeRuntimeShaderWithChildren(
-    _builder: SkRuntimeShaderBuilder,
-    _sampleRadius: number,
-    _childShaderNames: string[],
-    _inputs: Array<SkImageFilter | null>
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeArithmetic(
-    _k1: number,
-    _k2: number,
-    _k3: number,
-    _k4: number,
-    _enforcePMColor: boolean,
-    _background?: SkImageFilter | null,
-    _foreground?: SkImageFilter | null,
-    _cropRect?: SkRect | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeCrop(
-    _rect: SkRect,
-    _tileMode?: TileMode | null,
-    _input?: SkImageFilter | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeEmpty(): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeImage(
-    _image: SkImage,
-    _srcRect?: SkRect | null,
-    _dstRect?: SkRect | null,
-    _filterMode?: FilterMode,
-    _mipmap?: MipmapMode
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeMagnifier(
-    _lensBounds: SkRect,
-    _zoomAmount: number,
-    _inset: number,
-    _filterMode?: FilterMode,
-    _mipmap?: MipmapMode,
-    _input?: SkImageFilter | null,
-    _cropRect?: SkRect | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeMatrixConvolution(
-    _kernelSizeX: number,
-    _kernelSizeY: number,
-    _kernel: number[],
-    _gain: number,
-    _bias: number,
-    _kernelOffsetX: number,
-    _kernelOffsetY: number,
-    _tileMode: TileMode,
-    _convolveAlpha: boolean,
-    _input?: SkImageFilter | null,
-    _cropRect?: SkRect | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeMatrixTransform(
-    _matrix: SkMatrix,
-    _filterMode?: FilterMode,
-    _mipmap?: MipmapMode,
-    _input?: SkImageFilter | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeMerge(
-    _filters: Array<SkImageFilter | null>,
-    _cropRect?: SkRect | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakePicture(_picture: SkPicture, _targetRect?: SkRect | null): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeTile(
-    _src: SkRect,
-    _dst: SkRect,
-    _input?: SkImageFilter | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeDistantLitDiffuse(
-    _direction: SkPoint3,
-    _lightColor: SkColor,
-    _surfaceScale: number,
-    _kd: number,
-    _input?: SkImageFilter | null,
-    _cropRect?: SkRect | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakePointLitDiffuse(
-    _location: SkPoint3,
-    _lightColor: SkColor,
-    _surfaceScale: number,
-    _kd: number,
-    _input?: SkImageFilter | null,
-    _cropRect?: SkRect | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeSpotLitDiffuse(
-    _location: SkPoint3,
-    _target: SkPoint3,
-    _falloffExponent: number,
-    _cutoffAngle: number,
-    _lightColor: SkColor,
-    _surfaceScale: number,
-    _kd: number,
-    _input?: SkImageFilter | null,
-    _cropRect?: SkRect | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeDistantLitSpecular(
-    _direction: SkPoint3,
-    _lightColor: SkColor,
-    _surfaceScale: number,
-    _ks: number,
-    _shininess: number,
-    _input?: SkImageFilter | null,
-    _cropRect?: SkRect | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakePointLitSpecular(
-    _location: SkPoint3,
-    _lightColor: SkColor,
-    _surfaceScale: number,
-    _ks: number,
-    _shininess: number,
-    _input?: SkImageFilter | null,
-    _cropRect?: SkRect | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
-  }
-  MakeSpotLitSpecular(
-    _location: SkPoint3,
-    _target: SkPoint3,
-    _falloffExponent: number,
-    _cutoffAngle: number,
-    _lightColor: SkColor,
-    _surfaceScale: number,
-    _ks: number,
-    _shininess: number,
-    _input?: SkImageFilter | null,
-    _cropRect?: SkRect | null
-  ): SkImageFilter {
-    throw throwNotImplementedOnRNWeb();
+  constructor(ctx: WebContext) {
+    super(ctx);
   }
 
-  MakeOffset(
-    dx: number,
-    dy: number,
-    input?: SkImageFilter | null,
-    cropRect?: SkRect | null
-  ) {
-    const inputFilter =
-      input === null || input === undefined
-        ? null
-        : JsiSkImageFilter.fromValue<ImageFilter>(input);
-    if (cropRect) {
-      console.warn(
-        "cropRect is not supported on React Native Web for MakeOffset"
-      );
+  private get m() {
+    return this.ctx.module;
+  }
+
+  private filter(pointer: number) {
+    return new JsiSkImageFilter(this.ctx, pointer);
+  }
+
+  /** Resets the scratch memory: call it first. */
+  private begin() {
+    this.ctx.scratch.reset();
+  }
+
+  private rect(rect: SkRect) {
+    return this.ctx.scratch.floats(JsiSkRect.fromValue(rect));
+  }
+
+  private crop(rect: SkRect | null | undefined) {
+    return rect ? this.rect(rect) : 0;
+  }
+
+  private color(color: SkColor) {
+    return this.ctx.scratch.floats(color);
+  }
+
+  private builder(builder: SkRuntimeShaderBuilder) {
+    if (!(builder instanceof JsiSkRuntimeShaderBuilder)) {
+      throw new Error("Expected a RuntimeShaderBuilder of the web API.");
     }
-    const filter = this.CanvasKit.ImageFilter.MakeOffset(dx, dy, inputFilter);
-    return new JsiSkImageFilter(this.CanvasKit, filter);
+    return {
+      effect: builder.effectPointer,
+      uniforms: this.ctx.scratch.floats(builder.uniforms),
+    };
+  }
+
+  private lighting(
+    light: number,
+    specular: boolean,
+    geometry: number[],
+    lightColor: SkColor,
+    surfaceScale: number,
+    k: number,
+    shininess: number,
+    input: Input,
+    cropRect: SkRect | null | undefined
+  ) {
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_lighting(
+        light,
+        specular ? 1 : 0,
+        this.ctx.scratch.floats(geometry),
+        this.color(lightColor),
+        surfaceScale,
+        k,
+        shininess,
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
+      )
+    );
+  }
+
+  MakeOffset(dx: number, dy: number, input?: Input, cropRect?: SkRect | null) {
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_offset_rn(
+        dx,
+        dy,
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
+      )
+    );
   }
 
   MakeDisplacementMap(
@@ -213,26 +118,20 @@ export class JsiSkImageFilterFactory
     channelY: ColorChannel,
     scale: number,
     in1: SkImageFilter,
-    input?: SkImageFilter | null,
+    input?: Input,
     cropRect?: SkRect | null
   ): SkImageFilter {
-    const inputFilter =
-      input === null || input === undefined
-        ? null
-        : JsiSkImageFilter.fromValue<ImageFilter>(input);
-    if (cropRect) {
-      console.warn(
-        "cropRect is not supported on React Native Web for MakeDisplacementMap"
-      );
-    }
-    const filter = this.CanvasKit.ImageFilter.MakeDisplacementMap(
-      getEnum(this.CanvasKit, "ColorChannel", channelX),
-      getEnum(this.CanvasKit, "ColorChannel", channelY),
-      scale,
-      JsiSkImageFilter.fromValue(in1),
-      inputFilter
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_displacement_map_rn(
+        channelX,
+        channelY,
+        scale,
+        HostObject.fromValue(in1),
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
+      )
     );
-    return new JsiSkImageFilter(this.CanvasKit, filter);
   }
 
   MakeShader(
@@ -240,74 +139,55 @@ export class JsiSkImageFilterFactory
     dither?: boolean,
     cropRect?: SkRect | null
   ): SkImageFilter {
-    if (dither !== undefined) {
-      console.warn(
-        "dither parameter is not supported on React Native Web for MakeShader"
-      );
-    }
-    if (cropRect) {
-      console.warn(
-        "cropRect is not supported on React Native Web for MakeShader"
-      );
-    }
-    const filter = this.CanvasKit.ImageFilter.MakeShader(
-      JsiSkImageFilter.fromValue(shader)
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_shader_rn(
+        HostObject.fromValue(shader),
+        dither ? 1 : 0,
+        this.crop(cropRect)
+      )
     );
-    return new JsiSkImageFilter(this.CanvasKit, filter);
   }
 
   MakeBlur(
     sigmaX: number,
     sigmaY: number,
     mode: TileMode,
-    input?: SkImageFilter | null,
+    input?: Input,
     cropRect?: SkRect | null
   ) {
-    if (cropRect) {
-      console.warn(
-        "cropRect is not supported on React Native Web for MakeBlur"
-      );
-    }
-    return new JsiSkImageFilter(
-      this.CanvasKit,
-      this.CanvasKit.ImageFilter.MakeBlur(
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_blur_rn(
         sigmaX,
         sigmaY,
-        getEnum(this.CanvasKit, "TileMode", mode),
-        input === null || input === undefined
-          ? null
-          : JsiSkImageFilter.fromValue(input)
+        mode,
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
       )
     );
   }
 
   MakeColorFilter(
     colorFilter: SkColorFilter,
-    input?: SkImageFilter | null,
+    input?: Input,
     cropRect?: SkRect | null
   ) {
-    if (cropRect) {
-      console.warn(
-        "cropRect is not supported on React Native Web for MakeColorFilter"
-      );
-    }
-    return new JsiSkImageFilter(
-      this.CanvasKit,
-      this.CanvasKit.ImageFilter.MakeColorFilter(
-        JsiSkColorFilter.fromValue(colorFilter),
-        input === null || input === undefined
-          ? null
-          : JsiSkImageFilter.fromValue(input)
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_color_filter_rn(
+        HostObject.fromValue(colorFilter),
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
       )
     );
   }
 
   MakeCompose(outer: SkImageFilter | null, inner: SkImageFilter | null) {
-    return new JsiSkImageFilter(
-      this.CanvasKit,
-      this.CanvasKit.ImageFilter.MakeCompose(
-        outer === null ? null : JsiSkImageFilter.fromValue(outer),
-        inner === null ? null : JsiSkImageFilter.fromValue(inner)
+    return this.filter(
+      this.m._sk_image_filter_compose_rn(
+        HostObject.fromValueOrNull(outer),
+        HostObject.fromValueOrNull(inner)
       )
     );
   }
@@ -318,27 +198,22 @@ export class JsiSkImageFilterFactory
     sigmaX: number,
     sigmaY: number,
     color: SkColor,
-    input?: SkImageFilter | null,
+    input?: Input,
     cropRect?: SkRect | null
   ): SkImageFilter {
-    const inputFilter =
-      input === null || input === undefined
-        ? null
-        : JsiSkImageFilter.fromValue<ImageFilter>(input);
-    if (cropRect) {
-      console.warn(
-        "cropRect is not supported on React Native Web for MakeDropShadow"
-      );
-    }
-    const filter = this.CanvasKit.ImageFilter.MakeDropShadow(
-      dx,
-      dy,
-      sigmaX,
-      sigmaY,
-      color,
-      inputFilter
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_drop_shadow_rn(
+        dx,
+        dy,
+        sigmaX,
+        sigmaY,
+        this.color(color),
+        0,
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
+      )
     );
-    return new JsiSkImageFilter(this.CanvasKit, filter);
   }
 
   MakeDropShadowOnly(
@@ -347,95 +222,451 @@ export class JsiSkImageFilterFactory
     sigmaX: number,
     sigmaY: number,
     color: SkColor,
-    input?: SkImageFilter | null,
+    input?: Input,
     cropRect?: SkRect | null
   ): SkImageFilter {
-    const inputFilter =
-      input === null || input === undefined
-        ? null
-        : JsiSkImageFilter.fromValue<ImageFilter>(input);
-    if (cropRect) {
-      console.warn(
-        "cropRect is not supported on React Native Web for MakeDropShadowOnly"
-      );
-    }
-    const filter = this.CanvasKit.ImageFilter.MakeDropShadowOnly(
-      dx,
-      dy,
-      sigmaX,
-      sigmaY,
-      color,
-      inputFilter
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_drop_shadow_rn(
+        dx,
+        dy,
+        sigmaX,
+        sigmaY,
+        this.color(color),
+        1,
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
+      )
     );
-    return new JsiSkImageFilter(this.CanvasKit, filter);
   }
 
   MakeErode(
     rx: number,
     ry: number,
-    input?: SkImageFilter | null,
+    input?: Input,
     cropRect?: SkRect | null
   ): SkImageFilter {
-    const inputFilter =
-      input === null || input === undefined
-        ? null
-        : JsiSkImageFilter.fromValue<ImageFilter>(input);
-    if (cropRect) {
-      console.warn(
-        "cropRect is not supported on React Native Web for MakeErode"
-      );
-    }
-    const filter = this.CanvasKit.ImageFilter.MakeErode(rx, ry, inputFilter);
-    return new JsiSkImageFilter(this.CanvasKit, filter);
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_morphology_rn(
+        1,
+        rx,
+        ry,
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
+      )
+    );
   }
 
   MakeDilate(
     rx: number,
     ry: number,
-    input?: SkImageFilter | null,
+    input?: Input,
     cropRect?: SkRect | null
   ): SkImageFilter {
-    const inputFilter =
-      input === null || input === undefined
-        ? null
-        : JsiSkImageFilter.fromValue<ImageFilter>(input);
-    if (cropRect) {
-      console.warn(
-        "cropRect is not supported on React Native Web for MakeDilate"
-      );
-    }
-    const filter = this.CanvasKit.ImageFilter.MakeDilate(rx, ry, inputFilter);
-    return new JsiSkImageFilter(this.CanvasKit, filter);
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_morphology_rn(
+        0,
+        rx,
+        ry,
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
+      )
+    );
   }
 
   MakeBlend(
     mode: BlendMode,
     background: SkImageFilter,
-    foreground?: SkImageFilter | null,
+    foreground?: Input,
     cropRect?: SkRect | null
   ): SkImageFilter {
-    const inputFilter =
-      foreground === null || foreground === undefined
-        ? null
-        : JsiSkImageFilter.fromValue<ImageFilter>(foreground);
-    if (cropRect) {
-      console.warn(
-        "cropRect is not supported on React Native Web for MakeBlend"
-      );
-    }
-    const filter = this.CanvasKit.ImageFilter.MakeBlend(
-      getEnum(this.CanvasKit, "BlendMode", mode),
-      JsiSkImageFilter.fromValue(background),
-      inputFilter
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_blend_rn(
+        mode,
+        HostObject.fromValue(background),
+        HostObject.fromValueOrNull(foreground),
+        this.crop(cropRect)
+      )
     );
-    return new JsiSkImageFilter(this.CanvasKit, filter);
   }
 
   MakeRuntimeShader(
-    _builder: SkRuntimeShaderBuilder,
-    _childShaderName: string | null,
-    _input?: SkImageFilter | null
+    builder: SkRuntimeShaderBuilder,
+    childShaderName: string | null,
+    input?: Input
   ) {
-    return throwNotImplementedOnRNWeb<SkImageFilter>();
+    this.begin();
+    const { effect, uniforms } = this.builder(builder);
+    return this.filter(
+      this.m._sk_runtime_effect_image_filter(
+        effect,
+        uniforms,
+        this.ctx.scratch.text(childShaderName ?? ""),
+        HostObject.fromValueOrNull(input)
+      )
+    );
+  }
+
+  MakeRuntimeShaderWithChildren(
+    builder: SkRuntimeShaderBuilder,
+    sampleRadius: number,
+    childShaderNames: string[],
+    inputs: Array<SkImageFilter | null>
+  ): SkImageFilter {
+    if (childShaderNames.length !== inputs.length) {
+      throw new Error(
+        "MakeRuntimeShaderWithChildren: childShaderNames and inputs must have the same length"
+      );
+    }
+    this.begin();
+    const { scratch } = this.ctx;
+    const { effect, uniforms } = this.builder(builder);
+    const names = scratch.uint32s(
+      childShaderNames.map((name) => scratch.text(name))
+    );
+    const filters = scratch.uint32s(
+      inputs.map((input) => HostObject.fromValueOrNull(input))
+    );
+    return this.filter(
+      this.m._sk_runtime_effect_image_filter_children(
+        effect,
+        uniforms,
+        sampleRadius,
+        names,
+        filters,
+        inputs.length
+      )
+    );
+  }
+
+  MakeArithmetic(
+    k1: number,
+    k2: number,
+    k3: number,
+    k4: number,
+    enforcePMColor: boolean,
+    background?: Input,
+    foreground?: Input,
+    cropRect?: SkRect | null
+  ): SkImageFilter {
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_arithmetic(
+        k1,
+        k2,
+        k3,
+        k4,
+        enforcePMColor ? 1 : 0,
+        HostObject.fromValueOrNull(background),
+        HostObject.fromValueOrNull(foreground),
+        this.crop(cropRect)
+      )
+    );
+  }
+
+  MakeCrop(
+    rect: SkRect,
+    tileMode?: TileMode | null,
+    input?: Input
+  ): SkImageFilter {
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_crop(
+        this.rect(rect),
+        // Decal by default.
+        tileMode ?? 3,
+        HostObject.fromValueOrNull(input)
+      )
+    );
+  }
+
+  MakeEmpty(): SkImageFilter {
+    return this.filter(this.m._sk_image_filter_empty());
+  }
+
+  MakeImage(
+    image: SkImage,
+    srcRect?: SkRect | null,
+    dstRect?: SkRect | null,
+    filterMode?: FilterMode,
+    mipmap?: MipmapMode
+  ): SkImageFilter {
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_image(
+        HostObject.fromValue(image),
+        this.crop(srcRect),
+        this.crop(dstRect),
+        filterMode ?? 0,
+        mipmap ?? 0
+      )
+    );
+  }
+
+  MakeMagnifier(
+    lensBounds: SkRect,
+    zoomAmount: number,
+    inset: number,
+    filterMode?: FilterMode,
+    mipmap?: MipmapMode,
+    input?: Input,
+    cropRect?: SkRect | null
+  ): SkImageFilter {
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_magnifier(
+        this.rect(lensBounds),
+        zoomAmount,
+        inset,
+        filterMode ?? 0,
+        mipmap ?? 0,
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
+      )
+    );
+  }
+
+  MakeMatrixConvolution(
+    kernelSizeX: number,
+    kernelSizeY: number,
+    kernel: number[],
+    gain: number,
+    bias: number,
+    kernelOffsetX: number,
+    kernelOffsetY: number,
+    tileMode: TileMode,
+    convolveAlpha: boolean,
+    input?: Input,
+    cropRect?: SkRect | null
+  ): SkImageFilter {
+    this.begin();
+    // Skia reads kernelSizeX * kernelSizeY numbers.
+    const values = new Float32Array(Math.max(0, kernelSizeX * kernelSizeY));
+    values.set(kernel.slice(0, values.length));
+    return this.filter(
+      this.m._sk_image_filter_matrix_convolution(
+        kernelSizeX,
+        kernelSizeY,
+        this.ctx.scratch.floats(values),
+        gain,
+        bias,
+        kernelOffsetX,
+        kernelOffsetY,
+        tileMode,
+        convolveAlpha ? 1 : 0,
+        HostObject.fromValueOrNull(input),
+        this.crop(cropRect)
+      )
+    );
+  }
+
+  MakeMatrixTransform(
+    matrix: SkMatrix,
+    filterMode?: FilterMode,
+    mipmap?: MipmapMode,
+    input?: Input
+  ): SkImageFilter {
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_matrix_transform_rn(
+        this.ctx.scratch.floats(JsiSkMatrix.fromValue(matrix)),
+        filterMode ?? 0,
+        mipmap ?? 0,
+        HostObject.fromValueOrNull(input)
+      )
+    );
+  }
+
+  MakeMerge(
+    filters: Array<SkImageFilter | null>,
+    cropRect?: SkRect | null
+  ): SkImageFilter {
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_merge(
+        this.ctx.scratch.uint32s(
+          filters.map((filter) => HostObject.fromValueOrNull(filter))
+        ),
+        filters.length,
+        this.crop(cropRect)
+      )
+    );
+  }
+
+  MakePicture(picture: SkPicture, targetRect?: SkRect | null): SkImageFilter {
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_picture(
+        HostObject.fromValue(picture),
+        this.crop(targetRect)
+      )
+    );
+  }
+
+  MakeTile(src: SkRect, dst: SkRect, input?: Input): SkImageFilter {
+    this.begin();
+    return this.filter(
+      this.m._sk_image_filter_tile(
+        this.rect(src),
+        this.rect(dst),
+        HostObject.fromValueOrNull(input)
+      )
+    );
+  }
+
+  MakeDistantLitDiffuse(
+    direction: SkPoint3,
+    lightColor: SkColor,
+    surfaceScale: number,
+    kd: number,
+    input?: Input,
+    cropRect?: SkRect | null
+  ): SkImageFilter {
+    return this.lighting(
+      Distant,
+      false,
+      [direction.x, direction.y, direction.z],
+      lightColor,
+      surfaceScale,
+      kd,
+      0,
+      input,
+      cropRect
+    );
+  }
+
+  MakePointLitDiffuse(
+    location: SkPoint3,
+    lightColor: SkColor,
+    surfaceScale: number,
+    kd: number,
+    input?: Input,
+    cropRect?: SkRect | null
+  ): SkImageFilter {
+    return this.lighting(
+      Point,
+      false,
+      [location.x, location.y, location.z],
+      lightColor,
+      surfaceScale,
+      kd,
+      0,
+      input,
+      cropRect
+    );
+  }
+
+  MakeSpotLitDiffuse(
+    location: SkPoint3,
+    target: SkPoint3,
+    falloffExponent: number,
+    cutoffAngle: number,
+    lightColor: SkColor,
+    surfaceScale: number,
+    kd: number,
+    input?: Input,
+    cropRect?: SkRect | null
+  ): SkImageFilter {
+    return this.lighting(
+      Spot,
+      false,
+      [
+        location.x,
+        location.y,
+        location.z,
+        target.x,
+        target.y,
+        target.z,
+        falloffExponent,
+        cutoffAngle,
+      ],
+      lightColor,
+      surfaceScale,
+      kd,
+      0,
+      input,
+      cropRect
+    );
+  }
+
+  MakeDistantLitSpecular(
+    direction: SkPoint3,
+    lightColor: SkColor,
+    surfaceScale: number,
+    ks: number,
+    shininess: number,
+    input?: Input,
+    cropRect?: SkRect | null
+  ): SkImageFilter {
+    return this.lighting(
+      Distant,
+      true,
+      [direction.x, direction.y, direction.z],
+      lightColor,
+      surfaceScale,
+      ks,
+      shininess,
+      input,
+      cropRect
+    );
+  }
+
+  MakePointLitSpecular(
+    location: SkPoint3,
+    lightColor: SkColor,
+    surfaceScale: number,
+    ks: number,
+    shininess: number,
+    input?: Input,
+    cropRect?: SkRect | null
+  ): SkImageFilter {
+    return this.lighting(
+      Point,
+      true,
+      [location.x, location.y, location.z],
+      lightColor,
+      surfaceScale,
+      ks,
+      shininess,
+      input,
+      cropRect
+    );
+  }
+
+  MakeSpotLitSpecular(
+    location: SkPoint3,
+    target: SkPoint3,
+    falloffExponent: number,
+    cutoffAngle: number,
+    lightColor: SkColor,
+    surfaceScale: number,
+    ks: number,
+    shininess: number,
+    input?: Input,
+    cropRect?: SkRect | null
+  ): SkImageFilter {
+    return this.lighting(
+      Spot,
+      true,
+      [
+        location.x,
+        location.y,
+        location.z,
+        target.x,
+        target.y,
+        target.z,
+        falloffExponent,
+        cutoffAngle,
+      ],
+      lightColor,
+      surfaceScale,
+      ks,
+      shininess,
+      input,
+      cropRect
+    );
   }
 }

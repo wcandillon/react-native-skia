@@ -1,51 +1,51 @@
 /* global HTMLCanvasElement, ResizeObserver, MediaQueryList */
+/// <reference types="@webgpu/types" />
 import type { RefObject } from "react";
 import { useLayoutEffect, useRef } from "react";
 import type { LayoutChangeEvent } from "react-native";
 
-import type { SkRect, SkPicture, SkImage } from "../skia/types";
+import type { SkCanvas, SkRect, SkPicture, SkImage } from "../skia/types";
 import { SkiaSurfaceUnavailableError } from "../skia/types/Errors";
-import { getSharedWebGLContext } from "../skia/web/SharedWebGLContext";
-import type { SharedWebGLContext } from "../skia/web/SharedWebGLContext";
+import { WebContext } from "../skia/web/Host";
+import { JsiSkCanvas } from "../skia/web/JsiSkCanvas";
+import { JsiSkImage } from "../skia/web/JsiSkImage";
 
-// The renderer behind the web view (SkiaView.web). A view's <canvas> element
-// owns no WebGL context: its frame is drawn on the context the page shares
-// (SharedWebGLContext) and copied onto the element through a 2D context.
-// That keeps the page at one WebGL context however many views it has, and
-// makes a snapshot of any view or surface drawable by any other.
+// The renderer behind the web view (SkiaView.web): the <canvas> element has a
+// WebGPU context on the device skia-wasm draws with, and each frame is drawn
+// by Skia Graphite straight into the canvas's current texture.
 
-const dp2Pixel = (pd: number, rect?: SkRect) => {
-  if (!rect) {
-    return undefined;
-  }
-  return {
-    x: rect.x * pd,
-    y: rect.y * pd,
-    width: rect.width * pd,
-    height: rect.height * pd,
-  };
-};
-
-/**
- * What a view paints: pictures in points, replayed in order onto a cleared
- * surface.
- */
+/** What a view paints: pictures in points, in order, on a cleared canvas. */
 export type WebFrame = SkPicture[];
 
 export interface Renderer {
   onResize(): void;
   /**
    * Paints the frame. Returns false when there is nothing to paint on yet
-   * (the canvas is unmeasured, the context is lost): the caller keeps the
-   * frame for the next opportunity.
+   * (the canvas is unmeasured): the caller keeps the frame for the next
+   * opportunity.
    */
   draw(frame: WebFrame): boolean;
   makeImageSnapshot(frame: WebFrame, rect?: SkRect): SkImage | null;
   dispose(): void;
 }
 
+let sharedContext: WebContext | undefined;
+/** The context of the web API on the module LoadSkiaWeb() loaded. */
+export const getWebContext = () => {
+  if (!sharedContext || sharedContext.sk !== global.SkiaWasm) {
+    sharedContext = new WebContext(global.SkiaWasm);
+  }
+  return sharedContext;
+};
+
+const drawFrame = (canvas: SkCanvas, frame: WebFrame) => {
+  for (const picture of frame) {
+    canvas.drawPicture(picture);
+  }
+};
+
 // The renderer in charge of each element. A disposed renderer only frees the
-// element's bitmap if no other renderer took the element over in between.
+// element's textures if no other renderer took the element over in between.
 const owners = new WeakMap<HTMLCanvasElement, Renderer>();
 
 // Whether the element takes part in rendering: it is in the document and no
@@ -53,10 +53,9 @@ const owners = new WeakMap<HTMLCanvasElement, Renderer>();
 const isRendered = (canvas: HTMLCanvasElement) =>
   canvas.isConnected && canvas.getClientRects().length > 0;
 
-export class WebGLRenderer implements Renderer {
-  private readonly shared: SharedWebGLContext;
-  private readonly ctx: CanvasRenderingContext2D;
-  private readonly unsubscribe: () => void;
+export class WebGPURenderer implements Renderer {
+  private readonly ctx: WebContext;
+  private readonly context: GPUCanvasContext;
   private pd = 1;
   // The element's size in pixels.
   private width = 0;
@@ -64,33 +63,33 @@ export class WebGLRenderer implements Renderer {
 
   constructor(
     private canvas: HTMLCanvasElement,
-    // Called when the renderer becomes able to paint again and the current
-    // frame should be drawn.
-    requestRedraw: () => void
+    // Kept for a renderer that can lose its surface: a WebGPU canvas keeps
+    // its configuration, so this one never asks.
+    _requestRedraw: () => void
   ) {
-    const shared = getSharedWebGLContext(CanvasKit);
-    if (!shared) {
+    this.ctx = getWebContext();
+    const context = canvas.getContext("webgpu");
+    if (!context) {
       throw new SkiaSurfaceUnavailableError(
-        "Could not create a WebGL context",
-        "webgl"
+        "Could not create a WebGPU context",
+        "webgpu"
       );
     }
-    this.shared = shared;
-    // Wide gamut, like the shared drawing buffer the frame comes from (see
-    // SharedWebGLContext); ignored where unsupported, which then converts
-    // the frame to sRGB.
-    const ctx = canvas.getContext("2d", { colorSpace: "display-p3" });
-    if (!ctx) {
-      throw new SkiaSurfaceUnavailableError(
-        "Could not create a 2D context",
-        "2d"
-      );
-    }
-    this.ctx = ctx;
+    this.context = context;
     owners.set(canvas, this);
-    // A GPU reset lost the frame on screen: paint it again.
-    this.unsubscribe = shared.onRestored(requestRedraw);
     this.onResize();
+  }
+
+  private configure() {
+    this.context.configure({
+      device: this.ctx.device,
+      format: navigator.gpu.getPreferredCanvasFormat(),
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT |
+        GPUTextureUsage.TEXTURE_BINDING |
+        GPUTextureUsage.COPY_SRC,
+      alphaMode: "premultiplied",
+    });
   }
 
   onResize() {
@@ -101,82 +100,89 @@ export class WebGLRenderer implements Renderer {
     if (width === this.width && height === this.height) {
       return;
     }
+    const configured = this.width !== 0 && this.height !== 0;
     this.width = width;
     this.height = height;
     // Sizing the element clears it; the view repaints after a resize.
     canvas.width = width;
     canvas.height = height;
-  }
-
-  // Draws the frame on the shared drawing buffer, at the element's size.
-  // Returns null when there is nothing to draw on: the canvas hasn't been
-  // laid out yet (or is hidden; the view's ResizeObserver calls us again as
-  // soon as it has a size), or the context is lost (the view repaints once
-  // it is restored).
-  private render(frame: WebFrame) {
-    const { width, height, pd } = this;
-    if (width === 0 || height === 0) {
-      return null;
+    if (!configured && width !== 0 && height !== 0) {
+      this.configure();
     }
-    const surface = this.shared.acquireScreen(width, height);
-    if (!surface) {
-      return null;
-    }
-    const canvas = surface.getCanvas();
-    canvas.clear(CanvasKit.TRANSPARENT);
-    canvas.save();
-    canvas.scale(pd, pd);
-    for (const picture of frame) {
-      canvas.drawPicture(picture);
-    }
-    canvas.restore();
-    surface.flush();
-    return surface;
   }
 
   draw(frame: WebFrame) {
-    const surface = this.render(frame);
-    if (!surface) {
+    const { width, height, pd, ctx } = this;
+    if (width === 0 || height === 0) {
       return false;
     }
-    // Each frame replaces the previous one, transparent pixels included.
-    // Set on every frame: sizing the element resets the context's state.
-    this.ctx.globalCompositeOperation = "copy";
-    this.shared.present(this.ctx, this.width, this.height);
+    const { module } = ctx;
+    const texture = module.WebGPU.importJsTexture(
+      this.context.getCurrentTexture()
+    );
+    // Cleared to transparent: each frame replaces the previous one.
+    const target = ctx.check(module._sk_frame_begin(texture, 0, 0, 0, 0));
+    try {
+      const canvas = new JsiSkCanvas(ctx, module._sk_frame_canvas(target));
+      canvas.scale(pd, pd);
+      drawFrame(canvas, frame);
+    } finally {
+      module._sk_frame_end(target);
+    }
     return true;
   }
 
   makeImageSnapshot(frame: WebFrame, rect?: SkRect): SkImage | null {
-    const surface = this.render(frame);
-    if (!surface) {
+    const { width, height, pd, ctx } = this;
+    if (width === 0 || height === 0) {
       return null;
     }
-    return surface.makeImageSnapshot(dp2Pixel(this.pd, rect));
+    const { module } = ctx;
+    const surface = module._sk_offscreen_new(width, height);
+    if (surface === 0) {
+      return null;
+    }
+    try {
+      const canvas = new JsiSkCanvas(ctx, module._sk_offscreen_canvas(surface));
+      canvas.scale(pd, pd);
+      drawFrame(canvas, frame);
+      const handle = rect
+        ? module._sk_surface_snapshot_rect(
+            surface,
+            Math.round(rect.x * pd),
+            Math.round(rect.y * pd),
+            Math.round((rect.x + rect.width) * pd),
+            Math.round((rect.y + rect.height) * pd)
+          )
+        : module._sk_offscreen_snapshot(surface);
+      return handle === 0 ? null : new JsiSkImage(ctx, handle);
+    } finally {
+      module._sk_unref(surface);
+    }
   }
 
   dispose(): void {
-    this.unsubscribe();
     this.width = 0;
     this.height = 0;
-    const { canvas } = this;
-    // Free the element's bitmap (4 bytes per pixel): a canvas that stays in
-    // the document without a renderer, hidden in an Activity say, would
-    // otherwise keep a full-size one. The next renderer's onResize() sizes
-    // it again.
+    const { canvas, context } = this;
+    // Free the element's textures: a canvas that stays in the document
+    // without a renderer, hidden in an Activity say, would otherwise keep
+    // full-size ones. The next renderer's onResize() sizes it again.
     //
     // Only once it is known not to be on screen, though. dispose() runs from
     // a layout effect cleanup, which React also runs when it hides an
     // Activity, right before it sets display: none on the subtree, and an app
     // can keep that subtree displayed (as a backdrop under the screen that
-    // covers it): clearing the bitmap there would blank a canvas the user
-    // still sees. So the check waits for the commit to be over, and leaves
-    // the frame alone if the element is still rendered or if another
-    // renderer has taken it over (StrictMode's effect re-run).
+    // covers it): clearing it there would blank a canvas the user still sees.
+    // So the check waits for the commit to be over, and leaves the frame
+    // alone if the element is still rendered or if another renderer has taken
+    // it over (StrictMode's effect re-run).
     queueMicrotask(() => {
       if (owners.get(canvas) !== this || isRendered(canvas)) {
         return;
       }
       owners.delete(canvas);
+      context.unconfigure();
       canvas.width = 0;
       canvas.height = 0;
     });
@@ -261,7 +267,7 @@ export const useSkiaWebRenderer = (
     if (!canvas) {
       return undefined;
     }
-    const renderer: Renderer = new WebGLRenderer(canvas, () =>
+    const renderer: Renderer = new WebGPURenderer(canvas, () =>
       hostRef.current.paint(renderer)
     );
     rendererRef.current = renderer;

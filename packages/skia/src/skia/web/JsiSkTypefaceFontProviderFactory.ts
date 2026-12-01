@@ -1,18 +1,21 @@
-import type { CanvasKit } from "canvaskit-wasm";
+import type { TypefaceFontProviderFactory } from "../types";
 
+import type { WebContext } from "./Host";
 import { Host } from "./Host";
 import { JsiSkTypefaceFontProvider } from "./JsiSkTypefaceFontProvider";
 
 export class JsiSkTypefaceFontProviderFactory
   extends Host
-  implements JsiSkTypefaceFontProviderFactory
+  implements TypefaceFontProviderFactory
 {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
   }
 
   Make() {
-    const tf = this.CanvasKit.TypefaceFontProvider.Make();
-    return new JsiSkTypefaceFontProvider(this.CanvasKit, tf);
+    return new JsiSkTypefaceFontProvider(
+      this.ctx,
+      this.ctx.module._sk_typeface_font_provider_new()
+    );
   }
 }

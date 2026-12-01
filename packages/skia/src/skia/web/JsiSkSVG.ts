@@ -1,27 +1,25 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type { SkSVG } from "../types";
 
-import { HostObject } from "./Host";
+import type { WebContext } from "./Host";
+import { HostObject, RefHostObject } from "./Host";
 
-export class JsiSkSVG
-  extends HostObject<HTMLImageElement, "SVG">
-  implements SkSVG
-{
-  constructor(CanvasKit: CanvasKit, ref: HTMLImageElement) {
-    super(CanvasKit, ref, "SVG");
+/** An SkSVGDOM, which drawSvg() draws. */
+export class JsiSkSVG extends RefHostObject<"SVG"> implements SkSVG {
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "SVG");
+  }
+
+  private size() {
+    const { module } = this.ctx;
+    const at = module._sk_svg_size(HostObject.fromValue(this)) >> 2;
+    return [module.HEAPF32[at], module.HEAPF32[at + 1]];
   }
 
   width(): number {
-    return this.ref.width;
-  }
-  height(): number {
-    return this.ref.height;
+    return this.size()[0];
   }
 
-  [Symbol.dispose]() {
-    if (this.ref.parentNode) {
-      this.ref.parentNode.removeChild(this.ref);
-    }
+  height(): number {
+    return this.size()[1];
   }
 }

@@ -1,5 +1,3 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type {
   ColorFilterFactory,
   SkColorFilter,
@@ -8,73 +6,71 @@ import type {
   BlendMode,
 } from "../types";
 
-import { getEnum, Host } from "./Host";
+import type { WebContext } from "./Host";
+import { Host, HostObject } from "./Host";
 import { JsiSkColorFilter } from "./JsiSkColorFilter";
 
 export class JsiSkColorFilterFactory
   extends Host
   implements ColorFilterFactory
 {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
+  }
+
+  private get m() {
+    return this.ctx.module;
+  }
+
+  private filter(pointer: number) {
+    return new JsiSkColorFilter(this.ctx, pointer);
   }
 
   MakeMatrix(cMatrix: InputColorMatrix) {
-    return new JsiSkColorFilter(
-      this.CanvasKit,
-      this.CanvasKit.ColorFilter.MakeMatrix(cMatrix)
+    // Twenty numbers: a shorter matrix is padded with zeros, as on native.
+    const matrix = new Float32Array(20);
+    matrix.set(Array.from(cMatrix).slice(0, 20));
+    this.ctx.scratch.reset();
+    return this.filter(
+      this.m._sk_color_filter_matrix(this.ctx.scratch.floats(matrix))
     );
   }
 
   MakeBlend(color: SkColor, mode: BlendMode) {
-    return new JsiSkColorFilter(
-      this.CanvasKit,
-      this.CanvasKit.ColorFilter.MakeBlend(
-        color,
-        getEnum(this.CanvasKit, "BlendMode", mode)
-      )
+    this.ctx.scratch.reset();
+    return this.filter(
+      this.m._sk_color_filter_blend_rn(this.ctx.scratch.floats(color), mode)
     );
   }
 
   MakeCompose(outer: SkColorFilter, inner: SkColorFilter) {
-    return new JsiSkColorFilter(
-      this.CanvasKit,
-      this.CanvasKit.ColorFilter.MakeCompose(
-        JsiSkColorFilter.fromValue(outer),
-        JsiSkColorFilter.fromValue(inner)
+    return this.filter(
+      this.m._sk_color_filter_compose(
+        HostObject.fromValue(outer),
+        HostObject.fromValue(inner)
       )
     );
   }
 
   MakeLerp(t: number, dst: SkColorFilter, src: SkColorFilter) {
-    return new JsiSkColorFilter(
-      this.CanvasKit,
-      this.CanvasKit.ColorFilter.MakeLerp(
+    return this.filter(
+      this.m._sk_color_filter_lerp(
         t,
-        JsiSkColorFilter.fromValue(dst),
-        JsiSkColorFilter.fromValue(src)
+        HostObject.fromValue(dst),
+        HostObject.fromValue(src)
       )
     );
   }
 
   MakeLinearToSRGBGamma() {
-    return new JsiSkColorFilter(
-      this.CanvasKit,
-      this.CanvasKit.ColorFilter.MakeLinearToSRGBGamma()
-    );
+    return this.filter(this.m._sk_color_filter_builtin(1));
   }
 
   MakeSRGBToLinearGamma() {
-    return new JsiSkColorFilter(
-      this.CanvasKit,
-      this.CanvasKit.ColorFilter.MakeSRGBToLinearGamma()
-    );
+    return this.filter(this.m._sk_color_filter_builtin(2));
   }
 
   MakeLuma(): SkColorFilter {
-    return new JsiSkColorFilter(
-      this.CanvasKit,
-      this.CanvasKit.ColorFilter.MakeLuma()
-    );
+    return this.filter(this.m._sk_color_filter_builtin(0));
   }
 }

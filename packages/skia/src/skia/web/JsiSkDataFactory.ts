@@ -1,15 +1,13 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
-import type { SkData } from "../types";
-import type { DataFactory } from "../types/Data/DataFactory";
+import type { DataFactory, SkData } from "../types";
 import { SkiaError, SkiaValidationError } from "../types/Errors";
 
+import type { WebContext } from "./Host";
 import { Host } from "./Host";
 import { JsiSkData } from "./JsiSkData";
 
 export class JsiSkDataFactory extends Host implements DataFactory {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
   }
 
   fromURI(uri: string) {
@@ -30,15 +28,17 @@ export class JsiSkDataFactory extends Host implements DataFactory {
         }
         return response.arrayBuffer();
       })
-      .then((data) => new JsiSkData(this.CanvasKit, data));
+      .then((data) => new JsiSkData(this.ctx, new Uint8Array(data)));
   }
+
   /**
    * Creates a new Data object from a byte array.
    * @param bytes An array of bytes representing the data
    */
   fromBytes(bytes: Uint8Array) {
-    return new JsiSkData(this.CanvasKit, bytes as unknown as ArrayBuffer);
+    return new JsiSkData(this.ctx, bytes);
   }
+
   /**
    * Creates a new Data object from a base64 encoded string.
    * @param base64 A Base64 encoded string representing the data

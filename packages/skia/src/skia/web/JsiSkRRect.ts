@@ -1,51 +1,62 @@
-import type { CanvasKit, RRect } from "canvaskit-wasm";
-
 import type { InputRRect, SkRect, SkRRect } from "../types";
 
+import type { WebContext } from "./Host";
 import { BaseHostObject } from "./Host";
 import { JsiSkRect } from "./JsiSkRect";
 
-export class JsiSkRRect
-  extends BaseHostObject<RRect, "RRect">
-  implements SkRRect
-{
-  [Symbol.dispose]() {
-    // nothing to do here, RRect is a Float32Array
-  }
+/**
+ * A rounded rect lives in JS. For a call into wasm it is twelve floats: the
+ * rect (left, top, right, bottom), then x and y radii of the top left, top
+ * right, bottom right and bottom left corners.
+ */
+export class JsiSkRRect extends BaseHostObject<"RRect"> implements SkRRect {
+  readonly ref: Float32Array;
 
-  static fromValue(CanvasKit: CanvasKit, rect: InputRRect) {
-    if (rect instanceof JsiSkRect) {
-      return rect.ref;
+  static fromValue(rrect: InputRRect): Float32Array {
+    if (rrect instanceof JsiSkRRect) {
+      return rrect.ref;
     }
+    const r = JsiSkRect.fromValue(rrect.rect);
     if (
-      "topLeft" in rect &&
-      "topRight" in rect &&
-      "bottomRight" in rect &&
-      "bottomLeft" in rect
+      "topLeft" in rrect &&
+      "topRight" in rrect &&
+      "bottomRight" in rrect &&
+      "bottomLeft" in rrect
     ) {
       return Float32Array.of(
-        rect.rect.x,
-        rect.rect.y,
-        rect.rect.x + rect.rect.width,
-        rect.rect.y + rect.rect.height,
-        rect.topLeft.x,
-        rect.topLeft.y,
-        rect.topRight.x,
-        rect.topRight.y,
-        rect.bottomRight.x,
-        rect.bottomRight.y,
-        rect.bottomLeft.x,
-        rect.bottomLeft.y
+        r[0],
+        r[1],
+        r[2],
+        r[3],
+        rrect.topLeft.x,
+        rrect.topLeft.y,
+        rrect.topRight.x,
+        rrect.topRight.y,
+        rrect.bottomRight.x,
+        rrect.bottomRight.y,
+        rrect.bottomLeft.x,
+        rrect.bottomLeft.y
       );
     }
-    return CanvasKit.RRectXY(
-      JsiSkRect.fromValue(CanvasKit, rect.rect),
-      rect.rx,
-      rect.ry
+    const { rx, ry } = rrect;
+    return Float32Array.of(
+      r[0],
+      r[1],
+      r[2],
+      r[3],
+      rx,
+      ry,
+      rx,
+      ry,
+      rx,
+      ry,
+      rx,
+      ry
     );
   }
 
-  constructor(CanvasKit: CanvasKit, rect: SkRect, rx: number, ry: number) {
+  constructor(ctx: WebContext, rect: SkRect, rx: number, ry: number) {
+    super(ctx, "RRect");
     // based on https://github.com/google/skia/blob/main/src/core/SkRRect.cpp#L51
     if (rx === Infinity || ry === Infinity) {
       rx = ry = 0;
@@ -56,8 +67,21 @@ export class JsiSkRRect
       rx *= scale;
       ry *= scale;
     }
-    const ref = CanvasKit.RRectXY(JsiSkRect.fromValue(CanvasKit, rect), rx, ry);
-    super(CanvasKit, ref, "RRect");
+    const r = JsiSkRect.fromValue(rect);
+    this.ref = Float32Array.of(
+      r[0],
+      r[1],
+      r[2],
+      r[3],
+      rx,
+      ry,
+      rx,
+      ry,
+      rx,
+      ry,
+      rx,
+      ry
+    );
   }
 
   get rx() {
@@ -69,9 +93,12 @@ export class JsiSkRRect
   }
 
   get rect() {
-    return new JsiSkRect(
-      this.CanvasKit,
-      Float32Array.of(this.ref[0], this.ref[1], this.ref[2], this.ref[3])
+    return JsiSkRect.fromLTRB(
+      this.ctx,
+      this.ref[0],
+      this.ref[1],
+      this.ref[2],
+      this.ref[3]
     );
   }
 }

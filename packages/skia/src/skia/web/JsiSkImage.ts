@@ -1,28 +1,55 @@
 import type {
-  CanvasKit,
-  ImageInfo as CKImageInfo,
-  Image,
-} from "canvaskit-wasm";
-
-import type {
   FilterMode,
   MipmapMode,
   SkImage,
-  SkMatrix,
-  SkShader,
-  TileMode,
+  ImageFormat,
   ImageInfo,
+  SkMatrix,
+  TileMode,
+  SkShader,
 } from "../types";
-import { ColorType, ImageFormat } from "../types";
-import {
-  SkiaInternalError,
-  SkiaOutOfMemoryError,
-  SkiaValidationError,
-} from "../types/Errors";
+import { AlphaType, ColorType } from "../types";
+import { SkiaInternalError, SkiaValidationError } from "../types/Errors";
 
-import { getEnum, HostObject } from "./Host";
+import type { WebContext } from "./Host";
+import { HostObject, throwNotAvailableOnWeb } from "./Host";
 import { JsiSkMatrix } from "./JsiSkMatrix";
 import { JsiSkShader } from "./JsiSkShader";
+
+/**
+ * Reads the pixels of an image of the store: RGBA, unpremultiplied, row by
+ * row. The GPU answers through the event loop, hence the promise.
+ */
+export const readImagePixels = async (ctx: WebContext, handle: number) => {
+  const { module } = ctx;
+  const size = module._sk_image_size(handle) >> 2;
+  if (size === 0) {
+    throw new Error("The image was disposed.");
+  }
+  const width = module.HEAPF32[size];
+  const height = module.HEAPF32[size + 1];
+  const request = ctx.check(module._sk_image_read_pixels(handle));
+  try {
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      module._sk_tick();
+      const status = module._sk_readback_status(request);
+      if (status === 2) {
+        throw new Error("The pixels of the image could not be read.");
+      }
+      if (status === 1) {
+        const pixels = module._sk_readback_pixels(request);
+        return {
+          width,
+          height,
+          data: module.HEAPU8.slice(pixels, pixels + width * height * 4),
+        };
+      }
+    }
+  } finally {
+    module._sk_readback_free(request);
+  }
+};
 
 // Zeroed pixels of `info`, in the typed array readPixels() resolves to.
 export const zeroPixels = (info: ImageInfo): Float32Array | Uint8Array => {
@@ -47,52 +74,233 @@ export const zeroPixels = (info: ImageInfo): Float32Array | Uint8Array => {
   }
 };
 
-// https://github.com/google/skia/blob/1f193df9b393d50da39570dab77a0bb5d28ec8ef/modules/canvaskit/htmlcanvas/util.js
-export const toBase64String = (bytes: Uint8Array) => {
-  if (typeof Buffer !== "undefined") {
-    // Are we on node?
-    return Buffer.from(bytes).toString("base64");
-  } else {
-    // From https://stackoverflow.com/a/25644409
-    // because the naive solution of
-    //     btoa(String.fromCharCode.apply(null, bytes));
-    // would occasionally throw "Maximum call stack size exceeded"
-    var CHUNK_SIZE = 0x8000; //arbitrary number
-    var index = 0;
-    var { length } = bytes;
-    var result = "";
-    var slice;
-    while (index < length) {
-      slice = bytes.slice(index, Math.min(index + CHUNK_SIZE, length));
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      result += String.fromCharCode.apply(null, slice as any);
-      index += CHUNK_SIZE;
-    }
-    return btoa(result);
+/** Throws a SkiaValidationError for an image info that describes no pixels. */
+export const validateReadInfo = (info: ImageInfo) => {
+  if (
+    info.width <= 0 ||
+    info.height <= 0 ||
+    info.colorType === ColorType.Unknown
+  ) {
+    throw new SkiaValidationError(
+      `readPixels: the image info describes no pixels (${info.width}x${info.height}, or an unknown color type)`
+    );
   }
 };
 
-export class JsiSkImage extends HostObject<Image, "Image"> implements SkImage {
-  constructor(CanvasKit: CanvasKit, ref: Image) {
-    super(CanvasKit, ref, "Image");
+/**
+ * What readPixels() resolves to, as on native: the converted pixels, zeros
+ * for a rectangle entirely outside of the image, and a SkiaInternalError for
+ * a color type they cannot be converted to.
+ */
+export const readbackPixels = (
+  pixels: { width: number; height: number; data: Uint8Array },
+  srcX: number,
+  srcY: number,
+  info: ImageInfo
+): Float32Array | Uint8Array => {
+  validateReadInfo(info);
+  const converted = convertPixels(pixels, srcX, srcY, info);
+  if (converted !== null) {
+    return converted;
+  }
+  if (
+    srcX >= pixels.width ||
+    srcY >= pixels.height ||
+    srcX + info.width <= 0 ||
+    srcY + info.height <= 0
+  ) {
+    return zeroPixels(info);
+  }
+  throw new SkiaInternalError(
+    "readPixels: the pixels cannot be converted to the image info"
+  );
+};
+
+/**
+ * The rectangle (srcX, srcY, info.width, info.height) of the pixels of an
+ * image (RGBA, unpremultiplied) under `info`: RGBA_8888, BGRA_8888 or
+ * RGBA_F32, premultiplied or not. The part outside of the image stays zero;
+ * null when the rectangle misses the image or for another color type.
+ */
+export const convertPixels = (
+  pixels: { width: number; height: number; data: Uint8Array },
+  srcX: number,
+  srcY: number,
+  info: ImageInfo
+) => {
+  const { width, height, data } = pixels;
+  const { width: w, height: h, colorType } = info;
+  if (
+    w <= 0 ||
+    h <= 0 ||
+    srcX >= width ||
+    srcY >= height ||
+    srcX + w <= 0 ||
+    srcY + h <= 0
+  ) {
+    return null;
+  }
+  if (
+    colorType !== ColorType.RGBA_8888 &&
+    colorType !== ColorType.BGRA_8888 &&
+    colorType !== ColorType.RGBA_F32
+  ) {
+    return null;
+  }
+  const premul =
+    info.alphaType === AlphaType.Premul || info.alphaType === AlphaType.Opaque;
+  const float = colorType === ColorType.RGBA_F32;
+  const bgra = colorType === ColorType.BGRA_8888;
+  const out = float ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const sy = srcY + y;
+    if (sy < 0 || sy >= height) {
+      continue;
+    }
+    for (let x = 0; x < w; x++) {
+      const sx = srcX + x;
+      if (sx < 0 || sx >= width) {
+        continue;
+      }
+      const s = (sy * width + sx) * 4;
+      const d = (y * w + x) * 4;
+      const a = data[s + 3];
+      for (let c = 0; c < 4; c++) {
+        let v = data[s + (bgra && c < 3 ? 2 - c : c)];
+        if (premul && c < 3) {
+          v = float ? (v * a) / 255 : Math.round((v * a) / 255);
+        }
+        out[d + c] = float ? v / 255 : v;
+      }
+    }
+  }
+  return out;
+};
+
+/**
+ * The sampling the exports of rn_canvas.cpp and rn_image.cpp take: a filter
+ * mode and a mipmap mode, or -1, 0 and the cubic resampler (B, C).
+ */
+export type Sampling = [number, number, number, number];
+
+// The safety net of images. The handle of an image can change (setHandle):
+// the registry holds a cell rather than the handle.
+interface Cell {
+  release: (handle: number) => void;
+  handle: number;
+}
+const registry = new FinalizationRegistry<Cell>((cell) => {
+  if (cell.handle !== 0) {
+    cell.release(cell.handle);
+  }
+});
+
+/**
+ * An image is a handle of skia-wasm's store, on the GPU: Graphite draws GPU
+ * images only. Decoding and encoding (codecs) are not available on the web
+ * yet: images come from a GPUTexture, a surface or a picture.
+ */
+export class JsiSkImage extends HostObject<"Image"> implements SkImage {
+  private readonly cell: Cell;
+  // An image of Skia.Image.MakeNull(), until a snapshot fills it.
+  private empty = false;
+
+  constructor(ctx: WebContext, handle: number) {
+    // Released through the cell.
+    super(ctx, handle, "Image", null);
+    this.cell = { release: (h) => ctx.module._sk_resource_release(h), handle };
+    registry.register(this, this.cell, this);
+  }
+
+  /** An image without pixels, for makeImageSnapshot() to fill. */
+  static MakeNull(ctx: WebContext) {
+    // -1 gets past the check of a null pointer, then goes.
+    const image = new JsiSkImage(ctx, -1);
+    image.pointer = 0;
+    image.cell.handle = 0;
+    image.empty = true;
+    return image;
+  }
+
+  /** Takes over `handle` in place of the current one (outputImage). */
+  setHandle(handle: number) {
+    if (this.cell.handle !== 0) {
+      this.cell.release(this.cell.handle);
+    }
+    this.pointer = handle;
+    this.cell.handle = handle;
+    this.empty = false;
+  }
+
+  [Symbol.dispose](): void {
+    if (this.cell.handle !== 0) {
+      registry.unregister(this);
+      this.cell.release(this.cell.handle);
+      this.cell.handle = 0;
+    }
+    this.empty = false;
+    super[Symbol.dispose]();
+  }
+
+  private size() {
+    if (this.empty) {
+      return { width: 0, height: 0 };
+    }
+    const at = this.ctx.module._sk_image_size(HostObject.fromValue(this)) >> 2;
+    if (at === 0) {
+      throw new Error("The image was disposed.");
+    }
+    const heap = this.ctx.module.HEAPF32;
+    return { width: heap[at], height: heap[at + 1] };
   }
 
   height() {
-    return this.ref.height();
+    return this.size().height;
   }
 
   width() {
-    return this.ref.width();
+    return this.size().width;
   }
 
   getImageInfo(): ImageInfo {
-    const info = this.ref.getImageInfo();
+    const { width, height } = this.size();
+    const opaque =
+      !this.empty &&
+      this.ctx.module._sk_image_is_opaque(HostObject.fromValue(this)) === 1;
     return {
-      width: info.width,
-      height: info.height,
-      colorType: info.colorType.value,
-      alphaType: info.alphaType.value,
+      width,
+      height,
+      colorType: ColorType.RGBA_8888,
+      alphaType: opaque ? AlphaType.Opaque : AlphaType.Premul,
     };
+  }
+
+  /** Always: images live on the GPU. */
+  isTextureBacked() {
+    return true;
+  }
+
+  private makeShader(
+    tx: TileMode,
+    ty: TileMode,
+    sampling: Sampling,
+    localMatrix?: SkMatrix
+  ): SkShader {
+    const { scratch, module } = this.ctx;
+    scratch.reset();
+    const matrix = localMatrix
+      ? scratch.floats(JsiSkMatrix.fromValue(localMatrix))
+      : 0;
+    return new JsiSkShader(
+      this.ctx,
+      module._sk_image_make_shader(
+        HostObject.fromValue(this),
+        tx,
+        ty,
+        ...sampling,
+        matrix
+      )
+    );
   }
 
   makeShaderOptions(
@@ -102,16 +310,7 @@ export class JsiSkImage extends HostObject<Image, "Image"> implements SkImage {
     mm: MipmapMode,
     localMatrix?: SkMatrix
   ): SkShader {
-    return new JsiSkShader(
-      this.CanvasKit,
-      this.ref.makeShaderOptions(
-        getEnum(this.CanvasKit, "TileMode", tx),
-        getEnum(this.CanvasKit, "TileMode", ty),
-        getEnum(this.CanvasKit, "FilterMode", fm),
-        getEnum(this.CanvasKit, "MipmapMode", mm),
-        localMatrix ? JsiSkMatrix.fromValue(localMatrix) : undefined
-      )
-    );
+    return this.makeShader(tx, ty, [fm, mm, 0, 0], localMatrix);
   }
 
   makeShaderCubic(
@@ -121,162 +320,45 @@ export class JsiSkImage extends HostObject<Image, "Image"> implements SkImage {
     C: number,
     localMatrix?: SkMatrix
   ): SkShader {
-    return new JsiSkShader(
-      this.CanvasKit,
-      this.ref.makeShaderCubic(
-        getEnum(this.CanvasKit, "TileMode", tx),
-        getEnum(this.CanvasKit, "TileMode", ty),
-        B,
-        C,
-        localMatrix ? JsiSkMatrix.fromValue(localMatrix) : undefined
-      )
+    return this.makeShader(tx, ty, [-1, 0, B, C], localMatrix);
+  }
+
+  encodeToBytes(_fmt?: ImageFormat, _quality?: number): Promise<Uint8Array> {
+    return throwNotAvailableOnWeb("Encoding an image");
+  }
+
+  encodeToBase64(_fmt?: ImageFormat, _quality?: number): Promise<string> {
+    return throwNotAvailableOnWeb("Encoding an image");
+  }
+
+  async readPixels(srcX?: number, srcY?: number, imageInfo?: ImageInfo) {
+    if (imageInfo !== undefined) {
+      validateReadInfo(imageInfo);
+    }
+    const pixels = await readImagePixels(this.ctx, HostObject.fromValue(this));
+    // By default, the whole image as it is: premultiplied.
+    const info = imageInfo ?? {
+      width: pixels.width,
+      height: pixels.height,
+      colorType: ColorType.RGBA_8888,
+      alphaType: AlphaType.Premul,
+    };
+    return readbackPixels(
+      pixels,
+      Math.trunc(srcX ?? 0),
+      Math.trunc(srcY ?? 0),
+      info
     );
   }
 
-  // CanvasKit encodes and reads back synchronously; the results are
-  // promises like on native, where the GPU is asynchronous. Run inside the
-  // promise so that a failure rejects it rather than throwing.
-  encodeToBytes(fmt?: ImageFormat, quality?: number) {
-    return new Promise<Uint8Array>((resolve) => {
-      resolve(this.encode("encodeToBytes", fmt, quality));
-    });
-  }
-
-  encodeToBase64(fmt?: ImageFormat, quality?: number) {
-    return new Promise<string>((resolve) => {
-      resolve(toBase64String(this.encode("encodeToBase64", fmt, quality)));
-    });
-  }
-
-  private encode(
-    method: string,
-    fmt?: ImageFormat,
-    quality?: number
-  ): Uint8Array {
-    if (
-      fmt !== undefined &&
-      fmt !== ImageFormat.PNG &&
-      fmt !== ImageFormat.JPEG &&
-      fmt !== ImageFormat.WEBP
-    ) {
-      throw new SkiaValidationError(
-        `${method}: the format must be ImageFormat.PNG, ImageFormat.JPEG or ImageFormat.WEBP`
-      );
-    }
-    const bytes = this.encodeWith(fmt, quality);
-    if (!bytes) {
-      throw new SkiaInternalError(`${method}: encoding the image failed`);
-    }
-    return bytes;
-  }
-
-  private encodeWith(fmt?: ImageFormat, quality?: number): Uint8Array | null {
-    if (fmt !== undefined && quality !== undefined) {
-      // CanvasKit's encodeToBytes() applies `quality || 100`, which would
-      // turn a valid quality of 0 into 100. The encoders clamp any quality
-      // below 1 up to 1 anyway, so pass 1 to get the same output as 0.
-      return this.ref.encodeToBytes(
-        getEnum(this.CanvasKit, "ImageFormat", fmt),
-        Math.max(quality, 1)
-      );
-    }
-    if (fmt !== undefined) {
-      return this.ref.encodeToBytes(
-        getEnum(this.CanvasKit, "ImageFormat", fmt)
-      );
-    }
-    return this.ref.encodeToBytes();
-  }
-
-  readPixels(srcX?: number, srcY?: number, imageInfo?: ImageInfo) {
-    return new Promise<Float32Array | Uint8Array>((resolve) => {
-      const info = imageInfo ?? this.getImageInfo();
-      const x = srcX ?? 0;
-      const y = srcY ?? 0;
-      if (
-        info.width <= 0 ||
-        info.height <= 0 ||
-        info.colorType === ColorType.Unknown
-      ) {
-        throw new SkiaValidationError(
-          `readPixels: the image info describes no pixels (${info.width}x${info.height}, or an unknown color type)`
-        );
-      }
-      const pixels = this.readPixelsSync(srcX, srcY, imageInfo);
-      if (pixels) {
-        resolve(pixels);
-      } else if (
-        x >= this.width() ||
-        y >= this.height() ||
-        x + info.width <= 0 ||
-        y + info.height <= 0
-      ) {
-        // Nothing of the image in the rectangle: all of it is zero, as on
-        // native.
-        resolve(zeroPixels(info));
-      } else {
-        throw new SkiaInternalError(
-          "readPixels: the pixels cannot be converted to the image info"
-        );
-      }
-    });
-  }
-
-  private readPixelsSync(srcX?: number, srcY?: number, imageInfo?: ImageInfo) {
-    const info = this.getImageInfo();
-    const pxInfo: CKImageInfo = {
-      colorSpace: this.CanvasKit.ColorSpace.SRGB,
-      width: imageInfo?.width ?? info.width,
-      height: imageInfo?.height ?? info.height,
-      alphaType: getEnum(
-        this.CanvasKit,
-        "AlphaType",
-        (imageInfo ?? info).alphaType
-      ),
-      colorType: getEnum(
-        this.CanvasKit,
-        "ColorType",
-        (imageInfo ?? info).colorType
-      ),
-    };
-    return this.ref.readPixels(srcX ?? 0, srcY ?? 0, pxInfo);
-  }
-
   makeTextureImage(_opts?: { mipmapped?: boolean }): SkImage {
-    // A WebGL texture belongs to the context that created it, so an image
-    // is uploaded by the canvas that draws it.
+    // Already on the GPU.
     return this;
   }
 
+  // There are no CPU images on the web: Graphite only draws GPU images, and
+  // what would need the CPU copy (reading pixels) is asynchronous anyway.
   makeRasterImage(): Promise<SkImage> {
-    // CanvasKit reads back synchronously; the pixels are copied into a new
-    // image so that it can be drawn by any canvas (a WebGL texture belongs to
-    // the context that created it). Run inside the promise so that a failure
-    // rejects it rather than throwing.
-    return new Promise((resolve) => resolve(this.copyToRaster()));
-  }
-
-  private copyToRaster(): SkImage {
-    // The pixels are always copied: CanvasKit does not tell whether an image
-    // is texture-backed, and a copy is drawable by any canvas.
-    const partialInfo = this.ref.getImageInfo();
-    const colorSpace = this.ref.getColorSpace();
-    const info = {
-      ...partialInfo,
-      colorSpace,
-    };
-    const pixels = this.ref.readPixels(0, 0, info) as Uint8Array | null;
-    if (!pixels) {
-      throw new SkiaInternalError(
-        "makeRasterImage: reading the image back failed"
-      );
-    }
-    const img = this.CanvasKit.MakeImage(info, pixels, info.width * 4);
-    if (!img) {
-      throw new SkiaOutOfMemoryError(
-        "makeRasterImage: no memory for the copy of the image"
-      );
-    }
-    return new JsiSkImage(this.CanvasKit, img);
+    return Promise.resolve(this);
   }
 }

@@ -1,14 +1,10 @@
-import type { CanvasKit, Shader } from "canvaskit-wasm";
-
 import type { SkShader } from "../types";
 
-import { HostObject } from "./Host";
+import type { WebContext } from "./Host";
+import { RefHostObject } from "./Host";
 
-export class JsiSkShader
-  extends HostObject<Shader, "Shader">
-  implements SkShader
-{
-  constructor(CanvasKit: CanvasKit, ref: Shader) {
-    super(CanvasKit, ref, "Shader");
+export class JsiSkShader extends RefHostObject<"Shader"> implements SkShader {
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "Shader");
   }
 }

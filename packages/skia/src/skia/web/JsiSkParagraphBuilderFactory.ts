@@ -1,48 +1,43 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type {
   ParagraphBuilderFactory,
   SkParagraphStyle,
   SkTypefaceFontProvider,
 } from "../types";
 
-import { Host } from "./Host";
+import type { WebContext } from "./Host";
+import { Host, HostObject } from "./Host";
 import { JsiSkParagraphBuilder } from "./JsiSkParagraphBuilder";
 import { JsiSkParagraphStyle } from "./JsiSkParagraphStyle";
-import { JsiSkTypefaceFontProvider } from "./JsiSkTypefaceFontProvider";
+import { StyleEncoding } from "./JsiSkTextStyle";
 
 export class JsiSkParagraphBuilderFactory
   extends Host
   implements ParagraphBuilderFactory
 {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
   }
 
   Make(
-    paragraphStyle: SkParagraphStyle,
+    paragraphStyle?: SkParagraphStyle,
     typefaceProvider?: SkTypefaceFontProvider
   ) {
-    const style = new this.CanvasKit.ParagraphStyle(
-      JsiSkParagraphStyle.toParagraphStyle(this.CanvasKit, paragraphStyle ?? {})
-    );
+    // There are no system fonts to fall back on.
     if (typefaceProvider === undefined) {
       throw new Error(
         "SkTypefaceFontProvider is required on React Native Web."
       );
     }
-    const fontCollection = this.CanvasKit.FontCollection.Make();
-    fontCollection.setDefaultFontManager(
-      JsiSkTypefaceFontProvider.fromValue(typefaceProvider)
+    const { module, scratch } = this.ctx;
+    scratch.reset();
+    const style = new StyleEncoding();
+    JsiSkParagraphStyle.encode(paragraphStyle ?? {}, style);
+    const { values, strings } = style.write(this.ctx);
+    const builder = module._sk_rn_paragraph_builder_new(
+      values,
+      strings,
+      HostObject.fromValue(typefaceProvider)
     );
-    fontCollection.enableFontFallback();
-
-    return new JsiSkParagraphBuilder(
-      this.CanvasKit,
-      this.CanvasKit.ParagraphBuilder.MakeFromFontCollection(
-        style,
-        fontCollection
-      )
-    );
+    return new JsiSkParagraphBuilder(this.ctx, this.ctx.check(builder));
   }
 }

@@ -1,15 +1,15 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type { SkRSXform } from "../types";
 
+import type { WebContext } from "./Host";
 import { BaseHostObject } from "./Host";
 
-export type RSXform = Float32Array;
-
 export class JsiSkRSXform
-  extends BaseHostObject<RSXform, "RSXform">
+  extends BaseHostObject<"RSXform">
   implements SkRSXform
 {
+  readonly ref: Float32Array;
+
+  /** scos, ssin, tx and ty, for a call into wasm. */
   static fromValue(rsxform: SkRSXform) {
     if (rsxform instanceof JsiSkRSXform) {
       return rsxform.ref;
@@ -17,8 +17,15 @@ export class JsiSkRSXform
     return Float32Array.of(rsxform.scos, rsxform.ssin, rsxform.tx, rsxform.ty);
   }
 
-  constructor(CanvasKit: CanvasKit, ref: RSXform) {
-    super(CanvasKit, ref, "RSXform");
+  constructor(
+    ctx: WebContext,
+    scos: number,
+    ssin: number,
+    tx: number,
+    ty: number
+  ) {
+    super(ctx, "RSXform");
+    this.ref = Float32Array.of(scos, ssin, tx, ty);
   }
 
   set(scos: number, ssin: number, tx: number, ty: number) {
