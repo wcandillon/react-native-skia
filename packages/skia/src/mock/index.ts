@@ -1,4 +1,4 @@
-import type { CanvasKit } from "canvaskit-wasm";
+import type { Skia as SkiaWasm } from "skia-wasm";
 
 import { JsiSkApi } from "../skia/web";
 import { JsiSkImage } from "../skia/web/JsiSkImage";
@@ -8,10 +8,11 @@ const Noop: () => any = () => undefined;
 const NoopValue = () => ({ current: 0 });
 const NoopSharedValue = () => ({ value: 0 });
 
-export const Mock = (CanvasKit: CanvasKit) => {
+/** `sk` is skia-wasm, loaded by jestEnv.js on Dawn's bindings for Node. */
+export const Mock = (sk: SkiaWasm) => {
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
   // @ts-ignore
-  global.SkiaApi = JsiSkApi(CanvasKit);
+  global.SkiaApi = JsiSkApi(sk);
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
   // @ts-ignore
   const Skia = global.SkiaApi;

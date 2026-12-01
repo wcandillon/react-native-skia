@@ -1,3 +1,4 @@
+const fs = require("fs");
 const path = require("path");
 const { resolve: defaultResolve } = require("metro-resolver");
 const { makeMetroConfig } = require("@rnx-kit/metro-config");
@@ -125,11 +126,25 @@ function getWebMetroConfig(config) {
 
   config.server = config.server ?? {};
   const origEnhanceMiddleware = config.server.enhanceMiddleware;
+  // skia-wasm's module, which LoadSkiaWeb() fetches from the root.
+  const wasmFile = require.resolve("skia-wasm/skia-wasm.wasm", {
+    paths: [path.dirname(require.resolve("react-native-skia/package.json"))],
+  });
+  const serveWasm = (middleware) => (req, res, next) => {
+    if (req.url === "/skia-wasm.wasm") {
+      res.setHeader("Content-Type", "application/wasm");
+      fs.createReadStream(wasmFile).pipe(res);
+      return;
+    }
+    middleware(req, res, next);
+  };
   config.server.enhanceMiddleware = (middleware, server) =>
-    historyApiFallback(
-      origEnhanceMiddleware
-        ? origEnhanceMiddleware(middleware, server)
-        : middleware,
+    serveWasm(
+      historyApiFallback(
+        origEnhanceMiddleware
+          ? origEnhanceMiddleware(middleware, server)
+          : middleware,
+      ),
     );
 
   return config;

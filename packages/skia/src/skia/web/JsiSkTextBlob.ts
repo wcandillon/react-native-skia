@@ -1,14 +1,13 @@
-import type { CanvasKit, TextBlob } from "canvaskit-wasm";
-
 import type { SkTextBlob } from "../types";
 
+import type { WebContext } from "./Host";
 import { HostObject } from "./Host";
 
 export class JsiSkTextBlob
-  extends HostObject<TextBlob, "TextBlob">
+  extends HostObject<"TextBlob">
   implements SkTextBlob
 {
-  constructor(CanvasKit: CanvasKit, ref: TextBlob) {
-    super(CanvasKit, ref, "TextBlob");
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "TextBlob", (p) => ctx.module._sk_text_blob_unref(p));
   }
 }

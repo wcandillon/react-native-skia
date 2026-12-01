@@ -1,7 +1,59 @@
-import type { CanvasKit, EmbindEnumEntity } from "canvaskit-wasm";
+import type { Skia as SkiaWasm, WasmModule } from "skia-wasm";
+import { Scratch, lastError } from "skia-wasm";
 
 import type { SkJSIInstance } from "../types";
 import { SkiaError } from "../types/Errors";
+
+/**
+ * The web API runs on skia-wasm: Skia Graphite on the page's WebGPU device,
+ * compiled to WebAssembly. A wrapper holds the number that the exports of the
+ * module know its object by.
+ */
+export class WebContext {
+  private _scratch: Scratch | null = null;
+
+  // `sk` may be missing (a server render imports the API without loading
+  // skia-wasm): only a call into wasm needs it.
+  constructor(readonly sk: SkiaWasm) {}
+
+  private loaded() {
+    if (this.sk === undefined) {
+      throw new Error(
+        "[react-native-skia] skia-wasm is not loaded: call LoadSkiaWeb() first."
+      );
+    }
+    return this.sk;
+  }
+
+  get module(): WasmModule {
+    return this.loaded().module;
+  }
+
+  get device(): GPUDevice {
+    return this.loaded().device;
+  }
+
+  get scratch() {
+    if (this._scratch === null) {
+      this._scratch = new Scratch(this.module);
+    }
+    return this._scratch;
+  }
+
+  /** The last error of the module, as an Error to throw. */
+  error(fallback = "Skia failed") {
+    const message = lastError(this.module);
+    return new Error(message === "" ? fallback : message);
+  }
+
+  /** Throws the last error of the module when a call returned 0. */
+  check<T extends number>(result: T, fallback?: string): T {
+    if (result === 0) {
+      throw this.error(fallback);
+    }
+    return result;
+  }
+}
 
 export const throwNotImplementedOnRNWeb = <T>(): T => {
   if (typeof jest !== "undefined") {
@@ -13,27 +65,46 @@ export const throwNotImplementedOnRNWeb = <T>(): T => {
   );
 };
 
-export abstract class Host {
-  readonly CanvasKit: CanvasKit;
+/**
+ * For what the web cannot do yet: encoding images, and decoding them
+ * synchronously (they decode with the browser's decoders, asynchronously).
+ */
+export const throwNotAvailableOnWeb = <T>(what: string, instead = ""): T => {
+  throw new SkiaError(
+    `${what} is not available on the web yet.${instead === "" ? "" : ` ${instead}`}`,
+    "NotSupportedError"
+  );
+};
 
-  constructor(CanvasKit: CanvasKit) {
-    this.CanvasKit = CanvasKit;
+export abstract class Host {
+  readonly ctx: WebContext;
+
+  constructor(ctx: WebContext) {
+    this.ctx = ctx;
     // React's development build enumerates the properties of a changed prop,
-    // and CanvasKit carries views of the whole WebAssembly heap.
-    Object.defineProperty(this, "CanvasKit", { enumerable: false });
+    // and the context holds views of the whole WebAssembly heap.
+    Object.defineProperty(this, "ctx", { enumerable: false });
   }
 }
 
-export abstract class BaseHostObject<T, N extends string>
+type Release = (pointer: number) => void;
+
+// The safety net: a wrapper that was never disposed frees its object when it
+// is collected.
+const registry = new FinalizationRegistry<{
+  release: Release;
+  pointer: number;
+}>((held) => held.release(held.pointer));
+
+/** A JS value of the API (a matrix, a rect): no wasm object behind it. */
+export abstract class BaseHostObject<N extends string>
   extends Host
   implements SkJSIInstance<N>
 {
   readonly __typename__: N;
-  ref: T;
 
-  constructor(CanvasKit: CanvasKit, ref: T, typename: N) {
-    super(CanvasKit);
-    this.ref = ref;
+  constructor(ctx: WebContext, typename: N) {
+    super(ctx);
     this.__typename__ = typename;
   }
 
@@ -41,62 +112,69 @@ export abstract class BaseHostObject<T, N extends string>
     this[Symbol.dispose]();
   }
 
-  [Symbol.dispose](): void {
-    if (
-      this.ref !== null &&
-      typeof this.ref === "object" &&
-      "delete" in this.ref &&
-      typeof this.ref.delete === "function"
-    ) {
-      // Renderer-owned and user-owned disposal can overlap (and emscripten
-      // throws on double delete) — make disposing an already-deleted object
-      // a no-op.
-      const ref = this.ref as unknown as { isDeleted?: () => boolean };
-      if (typeof ref.isDeleted === "function" && ref.isDeleted()) {
-        return;
-      }
-      this.ref.delete();
+  [Symbol.dispose](): void {}
+}
+
+/**
+ * A wrapper of a wasm object. `pointer` is what the exports take (a pointer,
+ * or a handle of the store for an image); `release` frees it, null for an
+ * object the wrapper borrows. Disposing twice is a no-op: the renderer and
+ * the user may both dispose an object.
+ */
+export abstract class HostObject<N extends string> extends BaseHostObject<N> {
+  pointer: number;
+  private readonly release: Release | null;
+
+  constructor(
+    ctx: WebContext,
+    pointer: number,
+    typename: N,
+    release: Release | null
+  ) {
+    super(ctx, typename);
+    if (pointer === 0) {
+      throw ctx.error(`Skia did not create the ${typename}`);
+    }
+    this.pointer = pointer;
+    this.release = release;
+    if (release !== null) {
+      registry.register(this, { release, pointer }, this);
     }
   }
-}
 
-export abstract class HostObject<T, N extends string> extends BaseHostObject<
-  T,
-  N
-> {
-  static fromValue<T>(value: SkJSIInstance<string>) {
-    return (value as HostObject<T, string>).ref;
+  /** The pointer of a wrapper, for a call into wasm. */
+  static fromValue(value: SkJSIInstance<string>): number {
+    const { pointer, __typename__ } = value as HostObject<string>;
+    if (typeof pointer !== "number") {
+      throw new Error(`Expected a ${__typename__} of the web API.`);
+    }
+    if (pointer === 0) {
+      throw new Error(`The ${__typename__} was disposed.`);
+    }
+    return pointer;
+  }
+
+  /** The same for an optional value: 0 is none. */
+  static fromValueOrNull(
+    value: SkJSIInstance<string> | null | undefined
+  ): number {
+    return value === null || value === undefined
+      ? 0
+      : HostObject.fromValue(value);
+  }
+
+  [Symbol.dispose](): void {
+    if (this.pointer !== 0 && this.release !== null) {
+      registry.unregister(this);
+      this.release(this.pointer);
+    }
+    this.pointer = 0;
   }
 }
 
-export const getEnum = (
-  CanvasKit: CanvasKit,
-  name: keyof CanvasKit,
-  v: number
-): EmbindEnumEntity => {
-  const e = CanvasKit[name];
-  if (typeof e !== "function") {
-    throw new Error(`${name} is not an number`);
+/** A reference counted Skia object: its wrapper holds one reference. */
+export abstract class RefHostObject<N extends string> extends HostObject<N> {
+  constructor(ctx: WebContext, pointer: number, typename: N) {
+    super(ctx, pointer, typename, (p) => ctx.module._sk_unref(p));
   }
-  const result = Object.values(e).find(
-    (entry) =>
-      entry !== null &&
-      typeof entry === "object" &&
-      "value" in entry &&
-      entry.value === v
-  );
-  if (!result) {
-    throw new Error(
-      `Enum ${name} does not have value ${v} on React Native Web`
-    );
-  }
-  return result;
-};
-
-export const optEnum = (
-  CanvasKit: CanvasKit,
-  name: keyof CanvasKit,
-  v: number | undefined
-): EmbindEnumEntity | undefined => {
-  return v === undefined ? undefined : getEnum(CanvasKit, name, v);
-};
+}

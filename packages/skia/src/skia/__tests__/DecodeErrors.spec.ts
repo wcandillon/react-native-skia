@@ -15,11 +15,10 @@ describe("Decoding and compiling errors", () => {
     expect(() => Skia.Image.MakeFromEncoded(garbage())).toThrow(
       expect.objectContaining({ name: "SkiaDecodeError", format: "image" })
     );
+    // On the web, animated images decode asynchronously only (see
+    // AnimatedImage.MakeFromEncodedAsync): there is no synchronous decoder.
     expect(() => Skia.AnimatedImage.MakeFromEncoded(garbage())).toThrow(
-      expect.objectContaining({
-        name: "SkiaDecodeError",
-        format: "animated-image",
-      })
+      expect.objectContaining({ name: "NotSupportedError" })
     );
   });
 

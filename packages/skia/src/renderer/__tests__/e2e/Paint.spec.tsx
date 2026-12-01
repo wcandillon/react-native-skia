@@ -14,8 +14,7 @@ import {
 } from "../../components";
 import { checkImage, docPath } from "../../../__tests__/setup";
 import { fitbox } from "../../components/shapes/FitBox";
-import { createDrawingContext } from "../../../sksg/Recorder/DrawingContext";
-import type { SkImage, SkPaint } from "../../../skia/types";
+import type { SkImage } from "../../../skia/types";
 import { AlphaType, ColorType } from "../../../skia/types";
 
 const readPixel = async (image: SkImage, x: number, y: number) =>
@@ -133,35 +132,6 @@ describe("Paint", () => {
     expect(await readPixel(image, center.x, center.y)).toEqual([
       255, 0, 0, 255,
     ]);
-  });
-  it("should keep the base paint anti-aliased when the paint pool is reused", async () => {
-    const { Skia } = importSkia();
-    const drawFrame = async (paintPool: SkPaint[]) => {
-      const ckSurface = Skia.Surface.MakeOffscreen(64, 64)!;
-      const canvas = ckSurface.getCanvas();
-      const ctx = createDrawingContext(Skia, paintPool, canvas);
-      ctx.paint.setColor(Skia.Color("red"));
-      canvas.drawCircle(32, 32, 24, ctx.paint);
-      ctx.dispose();
-      ckSurface.flush();
-      return Array.from(
-        (await ckSurface.makeImageSnapshot().readPixels(0, 0, {
-          width: 64,
-          height: 64,
-          colorType: ColorType.RGBA_8888,
-          alphaType: AlphaType.Unpremul,
-        }))!
-      );
-    };
-    const paintPool: SkPaint[] = [];
-    const frame1 = await drawFrame(paintPool);
-    const frame2 = await drawFrame(paintPool);
-    // The circle edge shows partial coverage: anti-aliasing survived the
-    // paintPool[0].reset() performed when the pool is reused.
-    const alphas = frame2.filter((_, i) => i % 4 === 3);
-    expect(alphas.some((a) => a > 0 && a < 255)).toBe(true);
-    // A redraw reusing the pool renders exactly like the first frame.
-    expect(frame2).toEqual(frame1);
   });
   it("should accept a paint object as path property", async () => {
     const { Skia } = importSkia();

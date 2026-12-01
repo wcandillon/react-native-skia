@@ -7,7 +7,7 @@ import type { RNFontStyle, RNFontSlant, RNFontWeight } from "../../index";
 // Type-only import: core/Font captures the global Skia object at module
 // evaluation time, so the module itself is imported lazily in beforeAll.
 import type { matchFont as matchFontType } from "../core/Font";
-import { LoadSkiaWeb } from "../../web/LoadSkiaWeb";
+import { loadSkiaOnNode } from "../../__tests__/LoadSkiaNode";
 import { FontSlant, FontWeight } from "../types";
 import type { FontStyle, SkFontMgr, SkTypeface } from "../types";
 import { JsiSkApi } from "../web";
@@ -31,7 +31,7 @@ let typeface: SkTypeface;
 const capturedStyles: FontStyle[] = [];
 const capturedFamilies: string[] = [];
 
-// matchFamilyStyle is not implemented by CanvasKit on web, so we use a
+// There are no system fonts on the web, so we use a
 // stub font manager that records the style resolved by matchFont and
 // returns a real typeface.
 const makeFontMgr = (): SkFontMgr =>
@@ -48,8 +48,8 @@ const makeFontMgr = (): SkFontMgr =>
 const lastStyle = () => capturedStyles[capturedStyles.length - 1];
 
 beforeAll(async () => {
-  await LoadSkiaWeb();
-  Skia = JsiSkApi(global.CanvasKit);
+  await loadSkiaOnNode();
+  Skia = JsiSkApi(global.SkiaWasm);
   global.SkiaApi = Skia;
   // core/Font captures the global Skia object at module evaluation time,
   // so it needs to be imported once the global has been set.

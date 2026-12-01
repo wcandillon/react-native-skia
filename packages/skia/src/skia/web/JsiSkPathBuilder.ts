@@ -1,5 +1,3 @@
-import type { CanvasKit, PathBuilder as CKPathBuilder } from "canvaskit-wasm";
-
 import type {
   FillType,
   InputMatrix,
@@ -11,63 +9,72 @@ import type {
   SkRect,
 } from "../types";
 
-import { getEnum, HostObject } from "./Host";
-import { JsiSkPath, toMatrix3x3 } from "./JsiSkPath";
+import type { WebContext } from "./Host";
+import { HostObject } from "./Host";
+import { JsiSkPath, readBounds, readPoint } from "./JsiSkPath";
 import { JsiSkMatrix } from "./JsiSkMatrix";
-import { JsiSkPoint } from "./JsiSkPoint";
 import { JsiSkRect } from "./JsiSkRect";
 import { JsiSkRRect } from "./JsiSkRRect";
 
-/**
- * Web implementation of SkPathBuilder using CanvasKit's native PathBuilder.
- */
+/** A path builder: a skwasm::PathObject, as a path is. */
 export class JsiSkPathBuilder
-  extends HostObject<CKPathBuilder, "PathBuilder">
+  extends HostObject<"PathBuilder">
   implements SkPathBuilder
 {
-  constructor(CanvasKit: CanvasKit, ref: CKPathBuilder) {
-    super(CanvasKit, ref, "PathBuilder");
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "PathBuilder", (p) => ctx.module._sk_path_delete(p));
   }
 
-  // Movement methods
+  private get m() {
+    return this.ctx.module;
+  }
+
+  private get p() {
+    return HostObject.fromValue(this);
+  }
+
+  /** A rect as four floats in scratch memory. */
+  private rect(rect: SkRect) {
+    return this.ctx.scratch.floats(JsiSkRect.fromValue(rect));
+  }
+
   moveTo(x: number, y: number) {
-    this.ref.moveTo(x, y);
+    this.m._sk_path_move_to(this.p, x, y);
     return this;
   }
 
   rMoveTo(x: number, y: number) {
-    this.ref.rMoveTo(x, y);
+    this.m._sk_path_r_move_to(this.p, x, y);
     return this;
   }
 
   lineTo(x: number, y: number) {
-    this.ref.lineTo(x, y);
+    this.m._sk_path_line_to(this.p, x, y);
     return this;
   }
 
   rLineTo(x: number, y: number) {
-    this.ref.rLineTo(x, y);
+    this.m._sk_path_r_line_to(this.p, x, y);
     return this;
   }
 
-  // Curve methods
   quadTo(x1: number, y1: number, x2: number, y2: number) {
-    this.ref.quadTo(x1, y1, x2, y2);
+    this.m._sk_path_quad_to(this.p, x1, y1, x2, y2);
     return this;
   }
 
   rQuadTo(x1: number, y1: number, x2: number, y2: number) {
-    this.ref.rQuadTo(x1, y1, x2, y2);
+    this.m._sk_path_r_quad_to(this.p, x1, y1, x2, y2);
     return this;
   }
 
   conicTo(x1: number, y1: number, x2: number, y2: number, w: number) {
-    this.ref.conicTo(x1, y1, x2, y2, w);
+    this.m._sk_path_conic_to(this.p, x1, y1, x2, y2, w);
     return this;
   }
 
   rConicTo(x1: number, y1: number, x2: number, y2: number, w: number) {
-    this.ref.rConicTo(x1, y1, x2, y2, w);
+    this.m._sk_path_r_conic_to(this.p, x1, y1, x2, y2, w);
     return this;
   }
 
@@ -79,7 +86,7 @@ export class JsiSkPathBuilder
     x3: number,
     y3: number
   ) {
-    this.ref.cubicTo(x1, y1, x2, y2, x3, y3);
+    this.m._sk_path_cubic_to(this.p, x1, y1, x2, y2, x3, y3);
     return this;
   }
 
@@ -91,27 +98,28 @@ export class JsiSkPathBuilder
     x3: number,
     y3: number
   ) {
-    this.ref.rCubicTo(x1, y1, x2, y2, x3, y3);
+    this.m._sk_path_r_cubic_to(this.p, x1, y1, x2, y2, x3, y3);
     return this;
   }
 
   close() {
-    this.ref.close();
+    this.m._sk_path_close(this.p);
     return this;
   }
 
-  // Arc methods
   arcToOval(
     oval: SkRect,
     startAngleInDegrees: number,
     sweepAngleInDegrees: number,
     forceMoveTo: boolean
   ) {
-    this.ref.arcToOval(
-      JsiSkRect.fromValue(this.CanvasKit, oval),
+    this.ctx.scratch.reset();
+    this.m._sk_path_arc_to_oval(
+      this.p,
+      this.rect(oval),
       startAngleInDegrees,
       sweepAngleInDegrees,
-      forceMoveTo
+      forceMoveTo ? 1 : 0
     );
     return this;
   }
@@ -125,12 +133,13 @@ export class JsiSkPathBuilder
     x: number,
     y: number
   ) {
-    this.ref.arcToRotated(
+    this.m._sk_path_arc_to_rotated(
+      this.p,
       rx,
       ry,
       xAxisRotateInDegrees,
-      useSmallArc,
-      isCCW,
+      useSmallArc ? 1 : 0,
+      isCCW ? 1 : 0,
       x,
       y
     );
@@ -146,26 +155,37 @@ export class JsiSkPathBuilder
     dx: number,
     dy: number
   ) {
-    this.ref.rArcTo(rx, ry, xAxisRotateInDegrees, useSmallArc, isCCW, dx, dy);
+    this.m._sk_path_r_arc_to(
+      this.p,
+      rx,
+      ry,
+      xAxisRotateInDegrees,
+      useSmallArc ? 1 : 0,
+      isCCW ? 1 : 0,
+      dx,
+      dy
+    );
     return this;
   }
 
   arcToTangent(x1: number, y1: number, x2: number, y2: number, radius: number) {
-    this.ref.arcToTangent(x1, y1, x2, y2, radius);
+    this.m._sk_path_arc_to(this.p, x1, y1, x2, y2, radius);
     return this;
   }
 
-  // Shape methods
   addRect(rect: SkRect, isCCW?: boolean) {
-    this.ref.addRect(JsiSkRect.fromValue(this.CanvasKit, rect), isCCW);
+    this.ctx.scratch.reset();
+    this.m._sk_path_add_rect_rn(this.p, this.rect(rect), isCCW ? 1 : 0);
     return this;
   }
 
   addOval(oval: SkRect, isCCW?: boolean, startIndex?: number) {
-    this.ref.addOval(
-      JsiSkRect.fromValue(this.CanvasKit, oval),
-      isCCW,
-      startIndex
+    this.ctx.scratch.reset();
+    this.m._sk_path_add_oval_rn(
+      this.p,
+      this.rect(oval),
+      isCCW ? 1 : 0,
+      startIndex ?? 0
     );
     return this;
   }
@@ -175,8 +195,10 @@ export class JsiSkPathBuilder
     startAngleInDegrees: number,
     sweepAngleInDegrees: number
   ) {
-    this.ref.addArc(
-      JsiSkRect.fromValue(this.CanvasKit, oval),
+    this.ctx.scratch.reset();
+    this.m._sk_path_add_arc_rn(
+      this.p,
+      this.rect(oval),
       startAngleInDegrees,
       sweepAngleInDegrees
     );
@@ -184,110 +206,99 @@ export class JsiSkPathBuilder
   }
 
   addRRect(rrect: InputRRect, isCCW?: boolean) {
-    this.ref.addRRect(JsiSkRRect.fromValue(this.CanvasKit, rrect), isCCW);
+    this.ctx.scratch.reset();
+    this.m._sk_path_add_rrect_rn(
+      this.p,
+      this.ctx.scratch.floats(JsiSkRRect.fromValue(rrect)),
+      isCCW ? 1 : 0
+    );
     return this;
   }
 
   addCircle(x: number, y: number, r: number, isCCW?: boolean) {
-    this.ref.addCircle(x, y, r, isCCW);
+    this.m._sk_path_add_circle_rn(this.p, x, y, r, isCCW ? 1 : 0);
     return this;
   }
 
   addPoly(points: SkPoint[], close: boolean) {
-    this.ref.addPolygon(
-      points.map((p) => Array.from(JsiSkPoint.fromValue(p))).flat(),
-      close
+    this.ctx.scratch.reset();
+    const xy = new Float32Array(points.length * 2);
+    points.forEach((point, i) => {
+      xy[i * 2] = point.x;
+      xy[i * 2 + 1] = point.y;
+    });
+    this.m._sk_path_add_polygon(
+      this.p,
+      this.ctx.scratch.floats(xy),
+      points.length,
+      close ? 1 : 0
     );
     return this;
   }
 
   addPath(src: SkPath, matrix?: SkMatrix, extend = false) {
-    const srcPath = JsiSkPath.pathFromValue(src);
-    const args = [
-      srcPath,
-      ...(matrix ? JsiSkMatrix.fromValue<Float32Array>(matrix) : []),
-      extend,
-    ];
-    this.ref.addPath(...args);
-    srcPath.delete();
+    this.ctx.scratch.reset();
+    this.m._sk_path_add_path_rn(
+      this.p,
+      HostObject.fromValue(src),
+      matrix ? this.ctx.scratch.floats(JsiSkMatrix.fromValue(matrix)) : 0,
+      extend ? 1 : 0
+    );
     return this;
   }
 
-  // Configuration methods
   setFillType(fill: FillType) {
-    this.ref.setFillType(getEnum(this.CanvasKit, "FillType", fill));
+    this.m._sk_path_set_fill_type(this.p, fill);
     return this;
   }
 
-  setIsVolatile(_isVolatile: boolean) {
-    // Not supported in CanvasKit PathBuilder - no-op
+  setIsVolatile(isVolatile: boolean) {
+    this.m._sk_path_set_is_volatile(this.p, isVolatile ? 1 : 0);
     return this;
   }
 
   reset() {
-    // CanvasKit PathBuilder doesn't have reset - recreate
-    const newBuilder = new this.CanvasKit.PathBuilder();
-    // Swap the ref - delete old one
-    if (
-      this.ref !== null &&
-      typeof this.ref === "object" &&
-      "delete" in this.ref &&
-      typeof this.ref.delete === "function"
-    ) {
-      this.ref.delete();
-    }
-    this.ref = newBuilder;
+    this.m._sk_path_reset(this.p);
     return this;
   }
 
   offset(dx: number, dy: number) {
-    this.ref.offset(dx, dy);
+    this.m._sk_path_offset(this.p, dx, dy);
     return this;
   }
 
   transform(m: InputMatrix) {
-    const matrix = toMatrix3x3(m);
-    this.ref.transform(matrix);
+    this.ctx.scratch.reset();
+    this.m._sk_path_transform_rn(
+      this.p,
+      this.ctx.scratch.floats(JsiSkMatrix.fromValue(m))
+    );
     return this;
   }
 
-  // Query methods
   computeBounds(): SkRect {
-    return new JsiSkRect(this.CanvasKit, this.ref.getBounds());
+    return readBounds(this.ctx, this.m._sk_path_bounds(this.p, 0));
   }
 
   isEmpty(): boolean {
-    return this.ref.isEmpty();
+    return this.m._sk_path_is_empty(this.p) !== 0;
   }
 
   getLastPt(): { x: number; y: number } {
-    const count = this.ref.countPoints();
-    if (count === 0) {
-      return { x: 0, y: 0 };
-    }
-    // PathBuilder doesn't have getPoint - snapshot to get it
-    const path = this.ref.snapshot();
-    const pt = path.getPoint(count - 1);
-    path.delete();
-    return { x: pt[0], y: pt[1] };
+    return readPoint(this.ctx, this.m._sk_path_last_point(this.p));
   }
 
   countPoints(): number {
-    return this.ref.countPoints();
+    return this.m._sk_path_count_points(this.p);
   }
 
-  // Build methods
+  /** A path of what the builder holds; the builder keeps it. */
   build(): SkPath {
-    const path = this.ref.snapshot();
-    const builder = new this.CanvasKit.PathBuilder(path);
-    path.delete();
-    return new JsiSkPath(this.CanvasKit, builder);
+    return new JsiSkPath(this.ctx, this.m._sk_path_copy(this.p));
   }
 
+  /** A path of what the builder holds; the builder is then empty. */
   detach(): SkPath {
-    const path = this.ref.detach();
-    const builder = new this.CanvasKit.PathBuilder(path);
-    path.delete();
-    return new JsiSkPath(this.CanvasKit, builder);
+    return new JsiSkPath(this.ctx, this.m._sk_path_detach(this.p));
   }
 }

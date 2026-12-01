@@ -1,5 +1,3 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type {
   BlendMode,
   SkColor,
@@ -10,14 +8,54 @@ import type {
 } from "../types";
 import type { ShaderFactory } from "../types/Shader/ShaderFactory";
 
-import { Host, getEnum } from "./Host";
+import type { WebContext } from "./Host";
+import { Host, HostObject } from "./Host";
 import { JsiSkMatrix } from "./JsiSkMatrix";
-import { JsiSkPoint } from "./JsiSkPoint";
 import { JsiSkShader } from "./JsiSkShader";
 
 export class JsiSkShaderFactory extends Host implements ShaderFactory {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
+  }
+
+  private get m() {
+    return this.ctx.module;
+  }
+
+  /** Colors, positions (0 for evenly spaced) and the local matrix in scratch. */
+  private stops(
+    colors: SkColor[],
+    pos: number[] | null,
+    localMatrix: SkMatrix | null | undefined
+  ) {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    if (colors.length < 2) {
+      throw new Error("colors must have at least 2 colors");
+    }
+    if (pos && pos.length !== 0 && pos.length !== colors.length) {
+      throw new Error(
+        "positions must be empty or have the same size as colors"
+      );
+    }
+    const flat = new Float32Array(colors.length * 4);
+    colors.forEach((color, i) => {
+      for (let c = 0; c < 4; c++) {
+        flat[i * 4 + c] = color[c];
+      }
+    });
+    return {
+      colors: scratch.floats(flat),
+      positions: pos && pos.length !== 0 ? scratch.floats(pos) : 0,
+      count: colors.length,
+      matrix: localMatrix
+        ? scratch.floats(JsiSkMatrix.fromValue(localMatrix))
+        : 0,
+    };
+  }
+
+  private shader(pointer: number) {
+    return new JsiSkShader(this.ctx, pointer);
   }
 
   MakeLinearGradient(
@@ -29,18 +67,19 @@ export class JsiSkShaderFactory extends Host implements ShaderFactory {
     localMatrix?: SkMatrix,
     flags?: number
   ) {
-    return new JsiSkShader(
-      this.CanvasKit,
-      this.CanvasKit.Shader.MakeLinearGradient(
-        JsiSkPoint.fromValue(start),
-        JsiSkPoint.fromValue(end),
-        colors,
-        pos,
-        getEnum(this.CanvasKit, "TileMode", mode),
-        localMatrix === undefined
-          ? undefined
-          : JsiSkMatrix.fromValue(localMatrix),
-        flags
+    const s = this.stops(colors, pos, localMatrix);
+    return this.shader(
+      this.m._sk_shader_linear_gradient_rn(
+        start.x,
+        start.y,
+        end.x,
+        end.y,
+        s.colors,
+        s.positions,
+        s.count,
+        mode,
+        s.matrix,
+        flags ?? 0
       )
     );
   }
@@ -54,18 +93,18 @@ export class JsiSkShaderFactory extends Host implements ShaderFactory {
     localMatrix?: SkMatrix,
     flags?: number
   ) {
-    return new JsiSkShader(
-      this.CanvasKit,
-      this.CanvasKit.Shader.MakeRadialGradient(
-        JsiSkPoint.fromValue(center),
+    const s = this.stops(colors, pos, localMatrix);
+    return this.shader(
+      this.m._sk_shader_radial_gradient_rn(
+        center.x,
+        center.y,
         radius,
-        colors,
-        pos,
-        getEnum(this.CanvasKit, "TileMode", mode),
-        localMatrix === undefined
-          ? undefined
-          : JsiSkMatrix.fromValue(localMatrix),
-        flags
+        s.colors,
+        s.positions,
+        s.count,
+        mode,
+        s.matrix,
+        flags ?? 0
       )
     );
   }
@@ -81,20 +120,21 @@ export class JsiSkShaderFactory extends Host implements ShaderFactory {
     localMatrix?: SkMatrix,
     flags?: number
   ) {
-    return new JsiSkShader(
-      this.CanvasKit,
-      this.CanvasKit.Shader.MakeTwoPointConicalGradient(
-        JsiSkPoint.fromValue(start),
+    const s = this.stops(colors, pos, localMatrix);
+    return this.shader(
+      this.m._sk_shader_conical_gradient_rn(
+        start.x,
+        start.y,
         startRadius,
-        JsiSkPoint.fromValue(end),
+        end.x,
+        end.y,
         endRadius,
-        colors,
-        pos,
-        getEnum(this.CanvasKit, "TileMode", mode),
-        localMatrix === undefined
-          ? undefined
-          : JsiSkMatrix.fromValue(localMatrix),
-        flags
+        s.colors,
+        s.positions,
+        s.count,
+        mode,
+        s.matrix,
+        flags ?? 0
       )
     );
   }
@@ -110,20 +150,19 @@ export class JsiSkShaderFactory extends Host implements ShaderFactory {
     startAngleInDegrees?: number,
     endAngleInDegrees?: number
   ) {
-    return new JsiSkShader(
-      this.CanvasKit,
-      this.CanvasKit.Shader.MakeSweepGradient(
+    const s = this.stops(colors, pos, localMatrix);
+    return this.shader(
+      this.m._sk_shader_sweep_gradient_rn(
         cx,
         cy,
-        colors,
-        pos,
-        getEnum(this.CanvasKit, "TileMode", mode),
-        localMatrix === undefined || localMatrix === null
-          ? undefined
-          : JsiSkMatrix.fromValue(localMatrix),
-        flags,
-        startAngleInDegrees,
-        endAngleInDegrees
+        startAngleInDegrees ?? 0,
+        endAngleInDegrees ?? 360,
+        s.colors,
+        s.positions,
+        s.count,
+        mode,
+        s.matrix,
+        flags ?? 0
       )
     );
   }
@@ -136,9 +175,9 @@ export class JsiSkShaderFactory extends Host implements ShaderFactory {
     tileW: number,
     tileH: number
   ) {
-    return new JsiSkShader(
-      this.CanvasKit,
-      this.CanvasKit.Shader.MakeTurbulence(
+    return this.shader(
+      this.m._sk_shader_noise(
+        1,
         baseFreqX,
         baseFreqY,
         octaves,
@@ -157,9 +196,9 @@ export class JsiSkShaderFactory extends Host implements ShaderFactory {
     tileW: number,
     tileH: number
   ) {
-    return new JsiSkShader(
-      this.CanvasKit,
-      this.CanvasKit.Shader.MakeFractalNoise(
+    return this.shader(
+      this.m._sk_shader_noise(
+        0,
         baseFreqX,
         baseFreqY,
         octaves,
@@ -171,20 +210,18 @@ export class JsiSkShaderFactory extends Host implements ShaderFactory {
   }
 
   MakeBlend(mode: BlendMode, one: SkShader, two: SkShader) {
-    return new JsiSkShader(
-      this.CanvasKit,
-      this.CanvasKit.Shader.MakeBlend(
-        getEnum(this.CanvasKit, "BlendMode", mode),
-        JsiSkShader.fromValue(one),
-        JsiSkShader.fromValue(two)
+    return this.shader(
+      this.m._sk_shader_blend(
+        mode,
+        HostObject.fromValue(one),
+        HostObject.fromValue(two)
       )
     );
   }
 
   MakeColor(color: SkColor) {
-    return new JsiSkShader(
-      this.CanvasKit,
-      this.CanvasKit.Shader.MakeColor(color, this.CanvasKit.ColorSpace.SRGB)
+    return this.shader(
+      this.m._sk_shader_color(color[0], color[1], color[2], color[3])
     );
   }
 }

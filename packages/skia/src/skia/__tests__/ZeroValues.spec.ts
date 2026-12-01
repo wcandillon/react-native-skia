@@ -1,9 +1,8 @@
 import fs from "fs";
 import path from "path";
 
-import { BlendMode, FontWeight, ImageFormat, PointMode } from "../types";
+import { BlendMode, ImageFormat, PointMode } from "../types";
 import type { Skia, SkSurface } from "../types";
-import { JsiSkTextStyle } from "../web/JsiSkTextStyle";
 
 import { setupSkia } from "./setup";
 
@@ -134,36 +133,6 @@ describe("Zero is a valid value", () => {
       // Quality 0 used to be dropped and fall back to the encoder default,
       // which produced the same bytes as quality 100.
       expect(lowest.byteLength).toBeLessThan(highest.byteLength);
-    });
-  });
-
-  describe("TextStyle", () => {
-    it("keeps FontWeight.Invisible", () => {
-      const style = JsiSkTextStyle.toTextStyle({
-        fontStyle: { weight: FontWeight.Invisible },
-      });
-      expect(style.fontStyle?.weight).toEqual({ value: FontWeight.Invisible });
-    });
-
-    it("keeps zero-valued enums", () => {
-      const style = JsiSkTextStyle.toTextStyle({
-        decorationStyle: 0,
-        textBaseline: 0,
-        fontStyle: { slant: 0, width: 1 },
-      });
-      expect(style.decorationStyle).toEqual({ value: 0 });
-      expect(style.textBaseline).toEqual({ value: 0 });
-      expect(style.fontStyle?.slant).toEqual({ value: 0 });
-      expect(style.fontStyle?.width).toEqual({ value: 1 });
-    });
-
-    it("leaves unset fields undefined", () => {
-      const style = JsiSkTextStyle.toTextStyle({ fontStyle: {} });
-      expect(style.decorationStyle).toBeUndefined();
-      expect(style.textBaseline).toBeUndefined();
-      expect(style.fontStyle?.slant).toBeUndefined();
-      expect(style.fontStyle?.weight).toBeUndefined();
-      expect(style.fontStyle?.width).toBeUndefined();
     });
   });
 

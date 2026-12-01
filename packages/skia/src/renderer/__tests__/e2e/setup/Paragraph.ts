@@ -61,6 +61,11 @@ export class ParagraphAsset<Ctx extends EvalContext>
   }
   __typename__ = "Paragraph" as const;
 
+  // What the recorder of the web reads to draw the paragraph.
+  get pointer() {
+    return (this.instance as unknown as { pointer: number }).pointer;
+  }
+
   [Symbol.dispose](): void {
     this.instance[Symbol.dispose]();
   }

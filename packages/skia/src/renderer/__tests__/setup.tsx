@@ -13,7 +13,8 @@ import { Group } from "../components";
 import type { SkImage, SkFont, Skia, SkCanvas } from "../../skia/types";
 import { AlphaType, ColorType, isPath } from "../../skia/types";
 import { E2E, decodeBase64PNG, decodePNG } from "../../__tests__/setup";
-import { LoadSkiaWeb } from "../../web/LoadSkiaWeb";
+import { loadSkiaOnNode } from "../../__tests__/LoadSkiaNode";
+import { installTestEncoder } from "../../__tests__/TestImages";
 import { SkiaSGRoot } from "../../sksg/Reconciler";
 import type { Node } from "../../sksg/Node";
 
@@ -53,8 +54,9 @@ export let dataAssets: {
 };
 
 beforeAll(async () => {
-  await LoadSkiaWeb();
-  const Skia = JsiSkApi(global.CanvasKit);
+  await loadSkiaOnNode();
+  installTestEncoder();
+  const Skia = JsiSkApi(global.SkiaWasm);
   global.SkiaApi = Skia;
   surface = E2E ? new RemoteSurface() : new LocalSurface();
   const { fontSize } = surface;

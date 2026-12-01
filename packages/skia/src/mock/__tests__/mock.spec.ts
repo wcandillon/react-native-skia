@@ -1,5 +1,3 @@
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-global.CanvasKit = {} as any;
 import { Mock } from "../index";
 
 /**

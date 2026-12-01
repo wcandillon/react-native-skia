@@ -1,32 +1,25 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type { PathBuilderFactory, SkPath } from "../types";
 
-import { Host } from "./Host";
-import { JsiSkPath } from "./JsiSkPath";
+import type { WebContext } from "./Host";
+import { Host, HostObject } from "./Host";
 import { JsiSkPathBuilder } from "./JsiSkPathBuilder";
 
 export class JsiSkPathBuilderFactory
   extends Host
   implements PathBuilderFactory
 {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
   }
 
   Make() {
-    return new JsiSkPathBuilder(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder()
-    );
+    return new JsiSkPathBuilder(this.ctx, this.ctx.module._sk_path_new());
   }
 
   MakeFromPath(path: SkPath) {
-    const srcBuilder =
-      JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(path);
-    const srcPath = srcBuilder.snapshot();
-    const builder = new this.CanvasKit.PathBuilder(srcPath);
-    srcPath.delete();
-    return new JsiSkPathBuilder(this.CanvasKit, builder);
+    return new JsiSkPathBuilder(
+      this.ctx,
+      this.ctx.module._sk_path_copy(HostObject.fromValue(path))
+    );
   }
 }

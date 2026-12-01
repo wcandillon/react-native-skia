@@ -1,9 +1,19 @@
 /* global HTMLCanvasElement */
-// Shared test doubles for the web views and surfaces: a CanvasKit, an
-// OffscreenCanvas whose WebGL context can be lost and restored (the page's
-// shared context lives on one), the 2D contexts of the view elements, a
-// ResizeObserver and the display density.
+/// <reference types="@webgpu/types" />
+// The web views draw with the real skia-wasm on Dawn (the webgpu package):
+// only the DOM side is a test double. A <canvas> element gets a fake
+// GPUCanvasContext whose current texture is a real GPUTexture of the device
+// skia-wasm draws with, so a frame really draws and can be read back. jsdom
+// has no layout, so the element's size, the display density, the
+// ResizeObserver and matchMedia are doubles too.
+//
+// Import "./web-setup-globals" before anything that loads skia-wasm: jsdom
+// has no TextEncoder.
 import { act } from "react";
+
+import { loadSkiaOnNode } from "../../__tests__/LoadSkiaNode";
+import { JsiSkApi } from "../../skia/web";
+import type { SkRect } from "../../skia/types";
 
 type ResizeObserverCallback = (
   entries: Array<{
@@ -30,272 +40,166 @@ export class ResizeObserverMock {
   }
 }
 
+// The CSS size of every canvas element, in points.
 export const canvasSize = { width: 0, height: 0 };
 
-// A canvas owns at most one WebGL context for its whole lifetime. The
-// context gets lost either on purpose (WEBGL_lose_context.loseContext()) or
-// by the browser (a GPU reset, or evicting the oldest one past its per-page
-// limit); either way isContextLost() flips right away while the
-// webglcontextlost event is dispatched asynchronously, and the context is
-// only ever restored, spontaneously or through
-// WEBGL_lose_context.restoreContext(), if that event was preventDefault()ed.
-// getExtension() returns null while the context is lost. See
-// https://registry.khronos.org/webgl/specs/latest/1.0/ (section 5.15) and
-// https://registry.khronos.org/webgl/extensions/WEBGL_lose_context/
-export class MockWebGLContext {
-  drawingBufferColorSpace = "srgb";
-  lost = false;
-  restoreAllowed = false;
+export const display = { pixelDensity: 1 };
+export const mediaQueryListeners: Array<() => void> = [];
 
-  constructor(readonly canvas: EventTarget) {}
+export const PreferredCanvasFormat: GPUTextureFormat = "rgba8unorm";
 
-  isContextLost() {
-    return this.lost;
-  }
+/**
+ * A GPUCanvasContext: a texture per frame, of the element's size in pixels,
+ * on the configured device. The last texture handed out is what the canvas
+ * shows; sizing the element or unconfiguring the context clears it.
+ */
+export class FakeGPUCanvasContext {
+  configuration: GPUCanvasConfiguration | null = null;
+  // What the canvas shows, if anything.
+  texture: GPUTexture | null = null;
 
-  getExtension(name: string) {
-    if (this.lost || name !== "WEBGL_lose_context") {
-      return null;
-    }
-    return {
-      loseContext: () => this.lose(),
-      restoreContext: () => this.restore(),
-    };
-  }
-
-  lose() {
-    if (this.lost) {
-      return;
-    }
-    this.lost = true;
-    queueMicrotask(() => {
-      const event = new Event("webglcontextlost", { cancelable: true });
-      this.canvas.dispatchEvent(event);
-      this.restoreAllowed = event.defaultPrevented;
-    });
-  }
-
-  restore() {
-    if (!this.lost || !this.restoreAllowed) {
-      // INVALID_OPERATION in a browser: a GL error, not an exception.
-      return;
-    }
-    queueMicrotask(() => {
-      this.lost = false;
-      this.canvas.dispatchEvent(new Event("webglcontextrestored"));
-    });
-  }
-}
-
-// The canvases made since the environment was reset; the shared context's
-// is the first one.
-export const offscreenCanvases: MockOffscreenCanvas[] = [];
-
-export class MockOffscreenCanvas extends EventTarget {
-  gl: MockWebGLContext | null = null;
-
-  constructor(
-    public width: number,
-    public height: number
-  ) {
-    super();
-    offscreenCanvases.push(this);
-  }
-
-  getContext(kind: string) {
-    if (kind !== "webgl2") {
-      return null;
-    }
-    if (!this.gl) {
-      this.gl = new MockWebGLContext(this);
-    }
-    return this.gl;
-  }
-}
-
-// The shared context, once a view or a surface has made it.
-export const sharedContext = () => {
-  const canvas = offscreenCanvases[0];
-  if (!canvas?.gl) {
-    throw new Error("No shared WebGL context has been made");
-  }
-  return canvas.gl;
-};
-
-export class Mock2DContext {
-  globalCompositeOperation = "source-over";
-  // The composite operation in effect at each drawImage() call.
-  compositeOperations: string[] = [];
-  drawImage = jest.fn(() => {
-    this.compositeOperations.push(this.globalCompositeOperation);
+  configure = jest.fn((configuration: GPUCanvasConfiguration) => {
+    this.configuration = configuration;
   });
 
-  constructor(
-    readonly canvas: HTMLCanvasElement,
-    readonly colorSpace: string | undefined
-  ) {}
+  unconfigure = jest.fn(() => {
+    this.configuration = null;
+    this.clear();
+  });
 
-  // Sizing the canvas resets the context's state to its defaults.
-  reset() {
-    this.globalCompositeOperation = "source-over";
+  getCurrentTexture = jest.fn(() => {
+    const { configuration, canvas } = this;
+    if (configuration === null) {
+      throw new Error("InvalidStateError: the context is not configured");
+    }
+    this.clear();
+    this.texture = configuration.device.createTexture({
+      size: [canvas.width, canvas.height],
+      format: configuration.format,
+      usage: (configuration.usage ?? 0) | GPUTextureUsage.COPY_SRC,
+    });
+    return this.texture;
+  });
+
+  constructor(readonly canvas: HTMLCanvasElement) {}
+
+  clear() {
+    this.texture?.destroy();
+    this.texture = null;
   }
 }
 
-// A canvas element is bound to one context kind for life.
-export const contexts2D = new WeakMap<HTMLCanvasElement, Mock2DContext>();
-export const webglContexts = new WeakMap<HTMLCanvasElement, MockWebGLContext>();
+// A canvas element is bound to one context for life.
+const contexts = new WeakMap<HTMLCanvasElement, FakeGPUCanvasContext>();
+// Elements that give no WebGPU context (bound to another kind, say).
+export const withoutWebGPU = new WeakSet<HTMLCanvasElement>();
 
-export function getContextMock(
-  this: HTMLCanvasElement,
-  kind: string,
-  options?: { colorSpace?: string }
-) {
-  if (kind === "2d") {
-    if (webglContexts.has(this)) {
-      return null;
-    }
-    let ctx = contexts2D.get(this);
-    if (!ctx) {
-      ctx = new Mock2DContext(this, options?.colorSpace);
-      contexts2D.set(this, ctx);
-    }
-    return ctx;
+function getContextMock(this: HTMLCanvasElement, kind: string) {
+  if (kind !== "webgpu" || withoutWebGPU.has(this)) {
+    return null;
   }
-  if (kind === "webgl2") {
-    if (contexts2D.has(this)) {
-      return null;
-    }
-    let ctx = webglContexts.get(this);
-    if (!ctx) {
-      ctx = new MockWebGLContext(this);
-      webglContexts.set(this, ctx);
-    }
-    return ctx;
-  }
-  return null;
-}
-
-// The 2D context a view presents its frames through.
-export const contextOf = (canvas: HTMLCanvasElement) => {
-  const ctx = contexts2D.get(canvas);
+  let ctx = contexts.get(this);
   if (!ctx) {
-    throw new Error("The canvas has no 2D context");
+    ctx = new FakeGPUCanvasContext(this);
+    contexts.set(this, ctx);
+  }
+  return ctx;
+}
+
+// The WebGPU context of a view's element.
+export const contextOf = (canvas: HTMLCanvasElement) => {
+  const ctx = contexts.get(canvas);
+  if (!ctx) {
+    throw new Error("The canvas has no WebGPU context");
   }
   return ctx;
 };
 
-export const makeRawCanvas = () => ({
-  clear: jest.fn(),
-  save: jest.fn(),
-  scale: jest.fn(),
-  drawPicture: jest.fn(),
-  drawColor: jest.fn(),
-  restore: jest.fn(),
-});
-
-interface RawSurface {
-  getCanvas: () => ReturnType<typeof makeRawCanvas>;
-  flush: jest.Mock;
-  delete: jest.Mock;
-  dispose: jest.Mock;
-  makeImageSnapshot: jest.Mock;
-  width: () => number;
-  height: () => number;
+export interface Pixels {
+  width: number;
+  height: number;
+  /** The RGBA bytes of the pixel at (x, y), in pixels. */
+  at(x: number, y: number): number[];
 }
 
-export const createCanvasKitMock = () => {
-  const rawCanvas = makeRawCanvas();
-  // Every surface made, in order.
-  const rawSurfaces: RawSurface[] = [];
-  const makeRawSurface = () => {
-    const surface: RawSurface = {
-      getCanvas: () => rawCanvas,
-      flush: jest.fn(),
-      delete: jest.fn(),
-      dispose: jest.fn(),
-      makeImageSnapshot: jest.fn(() => ({ __image: true, delete: jest.fn() })),
-      width: () => 0,
-      height: () => 0,
-    };
-    rawSurfaces.push(surface);
-    return surface;
-  };
-  const grContext = {
-    releaseResourcesAndAbandonContext: jest.fn(),
-    delete: jest.fn(),
-  };
-  // Emscripten hands out an integer handle per GL context and keeps the
-  // canvas it came from in its registry.
-  const registry = new Map<number, MockOffscreenCanvas | HTMLCanvasElement>();
-  let nextHandle = 1;
-  const CanvasKitMock = {
-    // Registers whatever context the canvas already has under a fresh
-    // handle, lost or not (#3976), so the "Could not create a WebGL context"
-    // guard never fires for a lost context.
-    GetWebGLContext: jest.fn((canvas: MockOffscreenCanvas) => {
-      canvas.getContext("webgl2");
-      const handle = nextHandle++;
-      registry.set(handle, canvas);
-      return handle;
-    }),
-    MakeWebGLContext: jest.fn((handle: number) => {
-      const canvas = registry.get(handle);
-      // MakeWebGLContext starts by making the handle current, and returns
-      // null if it is not in the registry (never created, or deleted).
-      if (!canvas) {
-        return null;
-      }
-      const gl = canvas.getContext("webgl2") as MockWebGLContext;
-      if (gl.lost) {
-        // Building a GrDirectContext reads the GL version string, which is
-        // null on a lost context: a null-pointer fault inside wasm (the
-        // "rangeMin" RuntimeError in #3976).
-        throw new Error("RuntimeError: null function or function signature");
-      }
-      return grContext;
-    }),
-    MakeOnScreenGLSurface: jest.fn((_ctx, width, height) =>
-      width === 0 || height === 0 ? null : makeRawSurface()
-    ),
-    MakeRenderTarget: jest.fn((_ctx, width, height) =>
-      width === 0 || height === 0 ? null : makeRawSurface()
-    ),
-    MakeSurface: jest.fn(() => makeRawSurface()),
-    // Unregistering the context is what releases the canvas that
-    // CanvasKit's GL registry retained in #3924.
-    deleteContext: jest.fn((handle: number) => {
-      registry.delete(handle);
-    }),
-    ColorSpace: { SRGB: "srgb" },
-    TRANSPARENT: Float32Array.of(0, 0, 0, 0),
-    XYWHRect: (x: number, y: number, w: number, h: number) =>
-      Float32Array.of(x, y, x + w, y + h),
-    // Records nothing; finishing hands out a fresh raw picture each time.
-    PictureRecorder: class {
-      recordingCanvas = makeRawCanvas();
-      beginRecording = jest.fn(() => this.recordingCanvas);
-      finishRecordingAsPicture = jest.fn(() => ({
-        __recorded: true,
-        delete: jest.fn(),
-        isDeleted: () => false,
-      }));
-      delete = jest.fn();
-    },
-  };
-  return { CanvasKitMock, rawCanvas, rawSurfaces, grContext, registry };
+const makePixels = (
+  width: number,
+  height: number,
+  data: Uint8Array
+): Pixels => ({
+  width,
+  height,
+  at: (x: number, y: number) => {
+    const i = (y * width + x) * 4;
+    return Array.from(data.subarray(i, i + 4));
+  },
+});
+
+/** Reads back what the canvas shows (transparent pixels when nothing). */
+export const readCanvas = async (canvas: HTMLCanvasElement) => {
+  const { width, height } = canvas;
+  const { texture, configuration } = contextOf(canvas);
+  if (texture === null || configuration === null) {
+    return makePixels(width, height, new Uint8Array(width * height * 4));
+  }
+  const { device } = configuration;
+  const w = texture.width;
+  const h = texture.height;
+  // Rows of a copy are aligned to 256 bytes.
+  const bytesPerRow = Math.ceil((w * 4) / 256) * 256;
+  const buffer = device.createBuffer({
+    size: bytesPerRow * h,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+  });
+  const encoder = device.createCommandEncoder();
+  encoder.copyTextureToBuffer({ texture }, { buffer, bytesPerRow }, [w, h]);
+  device.queue.submit([encoder.finish()]);
+  await buffer.mapAsync(GPUMapMode.READ);
+  const rows = new Uint8Array(buffer.getMappedRange());
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    data.set(
+      rows.subarray(y * bytesPerRow, y * bytesPerRow + w * 4),
+      y * w * 4
+    );
+  }
+  buffer.unmap();
+  buffer.destroy();
+  return makePixels(w, h, data);
 };
 
-export const installCanvasKit = () => {
-  const mock = createCanvasKitMock();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (global as any).CanvasKit = mock.CanvasKitMock;
-  return mock;
+export const RED = [255, 0, 0, 255];
+export const BLUE = [0, 0, 255, 255];
+export const TRANSPARENT = [0, 0, 0, 0];
+
+let SkiaApi: ReturnType<typeof JsiSkApi> | null = null;
+
+/** Loads skia-wasm on Dawn: call it from beforeAll. */
+export const loadSkia = async () => {
+  await loadSkiaOnNode();
+  SkiaApi = JsiSkApi(global.SkiaWasm);
 };
 
-export const fakePicture = { ref: { __picture: true }, dispose: jest.fn() };
+export const getSkia = () => {
+  if (SkiaApi === null) {
+    throw new Error("Call loadSkia() from beforeAll first");
+  }
+  return SkiaApi;
+};
 
-export const display = { pixelDensity: 1 };
-export const mediaQueryListeners: Array<() => void> = [];
+/** A picture that fills `rect` (in points, everything by default). */
+export const makePicture = (color: string, rect?: SkRect) => {
+  const Skia = getSkia();
+  const recorder = Skia.PictureRecorder();
+  const canvas = recorder.beginRecording();
+  const paint = Skia.Paint();
+  paint.setColor(Skia.Color(color));
+  canvas.drawRect(rect ?? { x: 0, y: 0, width: 10000, height: 10000 }, paint);
+  const picture = recorder.finishRecordingAsPicture();
+  paint.dispose();
+  recorder.dispose();
+  return picture;
+};
 
 export const installWebEnvironment = () => {
   Object.defineProperty(HTMLCanvasElement.prototype, "clientWidth", {
@@ -325,8 +229,7 @@ export const installWebEnvironment = () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return (rendered ? [{}] : []) as any;
   };
-  // Setting a canvas's size (even to the same value) clears its bitmap and
-  // resets its 2D context's state.
+  // Sizing a canvas (even to the same value) clears what it shows.
   for (const dimension of ["width", "height"] as const) {
     const descriptor = Object.getOwnPropertyDescriptor(
       HTMLCanvasElement.prototype,
@@ -337,13 +240,17 @@ export const installWebEnvironment = () => {
       get: descriptor.get,
       set(this: HTMLCanvasElement, value: number) {
         descriptor.set!.call(this, value);
-        contexts2D.get(this)?.reset();
+        contexts.get(this)?.clear();
       },
     });
   }
   Object.defineProperty(window, "devicePixelRatio", {
     configurable: true,
     get: () => display.pixelDensity,
+  });
+  Object.defineProperty(window.navigator, "gpu", {
+    configurable: true,
+    value: { getPreferredCanvasFormat: () => PreferredCanvasFormat },
   });
   window.matchMedia = ((query: string) => ({
     query,
@@ -361,15 +268,12 @@ export const installWebEnvironment = () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (global as any).ResizeObserver = ResizeObserverMock;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (global as any).OffscreenCanvas = MockOffscreenCanvas;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (global as any).IS_REACT_ACT_ENVIRONMENT = true;
 };
 
 export const resetWebEnvironment = () => {
   resizeObservers.length = 0;
   mediaQueryListeners.length = 0;
-  offscreenCanvases.length = 0;
   canvasSize.width = 0;
   canvasSize.height = 0;
   display.pixelDensity = 1;
@@ -393,7 +297,7 @@ export const deliverResize = () => {
   });
 };
 
-// Lets pending microtasks (draw flushes, WebGL context events) run.
+// Lets pending microtasks (draw flushes, deferred disposals) run.
 export const flushMicrotasks = () => act(async () => {});
 
 // Lets pending zero-delay timers run too.

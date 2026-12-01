@@ -11,6 +11,7 @@ export interface AnimatedImageFactory {
    *
    * The returned AnimatedImage will be "pointing to" the first frame, i.e. currentFrameDuration
    * and makeImageAtCurrentFrame will be referring to the first frame.
+   * On the web, it is not available: see {@link MakeFromEncodedAsync}.
    * @param encoded
    */
   MakeFromEncoded: (encoded: SkData) => SkAnimatedImage;
@@ -19,7 +20,8 @@ export interface AnimatedImageFactory {
    * Decodes the given bytes off the JS thread, the first frame included, and
    * resolves to the animated image. Rejects with a {@link SkiaDecodeError}
    * (format "animated-image") when the bytes are not an image Skia can
-   * decode.
+   * decode. On the web, the browser decodes every frame beforehand (with
+   * WebCodecs' ImageDecoder, or only the first frame where it is missing).
    * @param encoded - Data object with the bytes of an image file
    */
   MakeFromEncodedAsync: (encoded: SkData) => Promise<SkAnimatedImage>;

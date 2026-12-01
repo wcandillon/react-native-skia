@@ -125,7 +125,7 @@ export const Paragraphs = () => {
       .addText("on iOS.")
       .pushStyle(textStyle)
       .addText(
-        "\n\nOn Android we use built-in ICU while on web we use CanvasKit's."
+        "\n\nOn Android we use built-in ICU while on web we use skia-wasm's."
       )
       .pop()
       .pushStyle(crazyStyle, strokePaint)

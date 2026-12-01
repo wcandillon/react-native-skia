@@ -14,18 +14,6 @@ const examples = [
     screen: "WebGLContexts",
     title: "🔥 WebGL Contexts",
   },
-  {
-    screen: "WebGLLifecycle",
-    title: "♻️ WebGL Lifecycle",
-  },
-  {
-    screen: "WebMemory",
-    title: "💧 WASM Memory",
-  },
-  {
-    screen: "WebOffscreen",
-    title: "🧱 Offscreen Surfaces",
-  },
 ] as const;
 
 const styles = StyleSheet.create({

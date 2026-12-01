@@ -1,6 +1,3 @@
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore
-import CanvasKitInit from "canvaskit-wasm/bin/full/canvaskit";
 import type { ReactNode } from "react";
 
 import type { SkSurface } from "../skia";
@@ -9,25 +6,35 @@ import { SkiaSGRoot } from "../sksg/Reconciler";
 
 export * from "../renderer/components";
 export * from "../skia/types";
+export { LoadSkiaWeb } from "../web/LoadSkiaWeb";
 
-let Skia: ReturnType<typeof JsiSkApi>;
+let Skia: ReturnType<typeof JsiSkApi> | undefined;
+
+/**
+ * Skia on skia-wasm. Headless, it draws with the GPUDevice given to
+ * LoadSkiaWeb({ device }): in Node, one of Dawn's bindings (the `webgpu`
+ * package).
+ */
+const getSkia = () => {
+  if (global.SkiaWasm === undefined) {
+    throw new Error(
+      "[react-native-skia] Call `await LoadSkiaWeb({ device })` first, with a GPUDevice (in Node, from the `webgpu` package)."
+    );
+  }
+  if (!Skia) {
+    Skia = JsiSkApi(global.SkiaWasm);
+  }
+  return Skia;
+};
 
 export const makeOffscreenSurface = (width: number, height: number) => {
-  if (!Skia) {
-    Skia = JsiSkApi(CanvasKit);
-  }
-  return Skia.Surface.MakeOffscreen(width, height);
+  return getSkia().Surface.MakeOffscreen(width, height);
 };
 
-export const getSkiaExports = () => {
-  if (!Skia) {
-    Skia = JsiSkApi(CanvasKit);
-  }
-  return { Skia };
-};
+export const getSkiaExports = () => ({ Skia: getSkia() });
 
 export const drawOffscreen = async (surface: SkSurface, element: ReactNode) => {
-  const root = new SkiaSGRoot(Skia);
+  const root = new SkiaSGRoot(getSkia());
   await root.render(element);
   const canvas = surface.getCanvas();
   root.drawOnCanvas(canvas);

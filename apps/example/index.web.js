@@ -1,4 +1,5 @@
 import { AppRegistry } from "react-native";
+import { LoadSkiaWeb } from "react-native-skia/src/web";
 
 import App from "./src/App";
 import { name as appName } from "./app.json";
@@ -15,10 +16,14 @@ if (process.env.NODE_ENV !== "production") {
   }
 }
 
-CanvasKitInit({
-  locateFile: (file) =>
-    `https://unpkg.com/canvaskit-wasm@0.41.1/bin/full/${file}`,
-}).then((CanvasKit) => {
-  window.CanvasKit = global.CanvasKit = CanvasKit;
+// Skia draws with this device; the example also makes textures on it (see
+// src/web/textureImages.ts). skia-wasm.wasm is served by Metro (see
+// metro.config.js).
+const start = async () => {
+  const adapter = await navigator.gpu?.requestAdapter();
+  const device = await adapter?.requestDevice();
+  globalThis.skiaDevice = device;
+  await LoadSkiaWeb({ device, locateFile: (file) => `/${file}` });
   AppRegistry.runApplication(appName, { rootTag });
-});
+};
+start();

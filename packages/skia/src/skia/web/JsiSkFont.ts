@@ -1,8 +1,7 @@
-import type { CanvasKit, Font, Paint } from "canvaskit-wasm";
-
 import type {
   FontEdging,
   FontHinting,
+  FontMetrics,
   SkFont,
   SkPaint,
   SkPoint,
@@ -10,96 +9,104 @@ import type {
   SkTypeface,
 } from "../types";
 
-import { HostObject, getEnum } from "./Host";
-import { JsiSkPaint } from "./JsiSkPaint";
-import { JsiSkPoint } from "./JsiSkPoint";
+import type { WebContext } from "./Host";
+import { HostObject } from "./Host";
 import { JsiSkRect } from "./JsiSkRect";
-import { JsiSkTypeface } from "./JsiSkTypeface";
+import { JsiSkTypeface, glyphIDs } from "./JsiSkTypeface";
 
-export class JsiSkFont extends HostObject<Font, "Font"> implements SkFont {
-  constructor(CanvasKit: CanvasKit, ref: Font) {
-    super(CanvasKit, ref, "Font");
+export class JsiSkFont extends HostObject<"Font"> implements SkFont {
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "Font", (p) => ctx.module._sk_font_delete(p));
   }
 
-  measureText(text: string, paint?: SkPaint | undefined): SkRect {
-    // CanvasKit doesn't expose SkFont::measureText directly, so we polyfill
-    // it: for each glyph we take its ink bounds (relative to its own origin),
-    // offset it by the accumulated advance, and union the results. This
-    // matches the bounds computed natively by SkFont::measureText.
-    const glyphs = this.ref.getGlyphIDs(text);
-    if (glyphs.length === 0) {
-      return new JsiSkRect(this.CanvasKit, this.CanvasKit.XYWHRect(0, 0, 0, 0));
-    }
-    const skPaint = paint ? JsiSkPaint.fromValue<Paint>(paint) : null;
-    // Flattened rectangles: 4 floats (left, top, right, bottom) per glyph.
-    const bounds = this.ref.getGlyphBounds(glyphs, skPaint);
-    const advances = this.ref.getGlyphWidths(glyphs, skPaint);
-    let left = 0;
-    let top = 0;
-    let right = 0;
-    let bottom = 0;
-    let isEmpty = true;
-    let xPos = 0;
-    for (let i = 0; i < glyphs.length; i++) {
-      const l = bounds[i * 4] + xPos;
-      const t = bounds[i * 4 + 1];
-      const r = bounds[i * 4 + 2] + xPos;
-      const b = bounds[i * 4 + 3];
-      xPos += advances[i];
-      // Skip empty glyph bounds (e.g. whitespace), like SkRect::join does.
-      if (l >= r || t >= b) {
-        continue;
-      }
-      if (isEmpty) {
-        left = l;
-        top = t;
-        right = r;
-        bottom = b;
-        isEmpty = false;
-      } else {
-        left = Math.min(left, l);
-        top = Math.min(top, t);
-        right = Math.max(right, r);
-        bottom = Math.max(bottom, b);
-      }
-    }
-    return new JsiSkRect(
-      this.CanvasKit,
-      this.CanvasKit.LTRBRect(left, top, right, bottom)
+  // As SkFont(typeface, size) on native: no subpixel positioning.
+  static make(ctx: WebContext, typeface?: SkTypeface, size?: number) {
+    const pointer = ctx.module._sk_font_new(
+      HostObject.fromValueOrNull(typeface),
+      size ?? 12
+    );
+    ctx.module._sk_font_set_subpixel(pointer, 0);
+    return new JsiSkFont(ctx, pointer);
+  }
+
+  private get m() {
+    return this.ctx.module;
+  }
+
+  private get f() {
+    return HostObject.fromValue(this);
+  }
+
+  measureText(text: string, paint?: SkPaint): SkRect {
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const pointer = scratch.text(text);
+    const at =
+      this.m._sk_font_measure_text(
+        this.f,
+        pointer,
+        scratch.length,
+        HostObject.fromValueOrNull(paint)
+      ) >> 2;
+    const r = this.m.HEAPF32;
+    return new JsiSkRect(this.ctx, r[at + 1], r[at + 2], r[at + 3], r[at + 4]);
+  }
+
+  getTextWidth(text: string, paint?: SkPaint) {
+    return this.getGlyphWidths(this.getGlyphIDs(text), paint).reduce(
+      (a, b) => a + b,
+      0
     );
   }
 
-  getTextWidth(text: string, paint?: SkPaint | undefined) {
-    const ids = this.getGlyphIDs(text);
-    const widths = this.getGlyphWidths(ids, paint);
-    return widths.reduce((a, b) => a + b, 0);
-  }
-
-  getMetrics() {
-    const result = this.ref.getMetrics();
-    return {
-      ascent: result.ascent,
-      descent: result.descent,
-      leading: result.leading,
-      bounds: result.bounds
-        ? new JsiSkRect(this.CanvasKit, result.bounds)
-        : undefined,
+  getMetrics(): FontMetrics {
+    const at = this.m._sk_font_metrics_rn(this.f) >> 2;
+    const r = this.m.HEAPF32;
+    const metrics: FontMetrics = {
+      ascent: r[at],
+      descent: r[at + 1],
+      leading: r[at + 2],
     };
+    if (r[at + 3] !== 0) {
+      metrics.bounds = JsiSkRect.fromLTRB(
+        this.ctx,
+        r[at + 4],
+        r[at + 5],
+        r[at + 6],
+        r[at + 7]
+      );
+    }
+    return metrics;
   }
 
   getGlyphIDs(str: string, numCodePoints?: number) {
-    // TODO: Fix return value in the C++ implementation
-    return [...this.ref.getGlyphIDs(str, numCodePoints)];
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const text = scratch.text(str);
+    const { length } = scratch;
+    // How many glyphs the text has, then the glyphs.
+    const count = this.m._sk_font_glyphs(this.f, text, length, 0, 0);
+    const glyphs = scratch.alloc(count * 2);
+    this.m._sk_font_glyphs(this.f, text, length, glyphs, count);
+    return glyphIDs(this.m.HEAPU8.buffer, glyphs, count, numCodePoints);
   }
 
-  // TODO: Fix return value in the C++ implementation, it return float32
   getGlyphWidths(glyphs: number[], paint?: SkPaint | null) {
-    return [
-      ...this.ref.getGlyphWidths(
-        glyphs,
-        paint ? JsiSkPaint.fromValue(paint) : null
-      ),
-    ];
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const count = glyphs.length;
+    const ids = scratch.uint16s(glyphs);
+    const widths = scratch.alloc(count * 4);
+    this.m._sk_font_glyph_widths_paint(
+      this.f,
+      ids,
+      count,
+      HostObject.fromValueOrNull(paint),
+      widths
+    );
+    return Array.from(
+      this.m.HEAPF32.subarray(widths >> 2, (widths >> 2) + count)
+    );
   }
 
   getGlyphIntercepts(
@@ -108,74 +115,80 @@ export class JsiSkFont extends HostObject<Font, "Font"> implements SkFont {
     top: number,
     bottom: number
   ) {
-    return [
-      ...this.ref.getGlyphIntercepts(
-        glyphs,
-        positions.map((p) => Array.from(JsiSkPoint.fromValue(p))).flat(),
-        top,
-        bottom
-      ),
-    ];
+    if (glyphs.length > positions.length) {
+      throw new Error("Not enough x,y position pairs for glyphs");
+    }
+    const { scratch } = this.ctx;
+    scratch.reset();
+    const count = glyphs.length;
+    const ids = scratch.uint16s(glyphs);
+    const points = scratch.floats(
+      positions.slice(0, count).flatMap((p) => [p.x, p.y])
+    );
+    const at =
+      this.m._sk_font_intercepts(this.f, ids, points, count, top, bottom) >> 2;
+    const heap = this.m.HEAPF32;
+    return Array.from(heap.subarray(at + 1, at + 1 + heap[at]));
   }
 
   getScaleX() {
-    return this.ref.getScaleX();
+    return this.m._sk_font_scale_x(this.f);
   }
 
   getSize() {
-    return this.ref.getSize();
+    return this.m._sk_font_size(this.f);
   }
 
   getSkewX() {
-    return this.ref.getSkewX();
+    return this.m._sk_font_skew_x(this.f);
   }
 
   isEmbolden() {
-    return this.ref.isEmbolden();
+    return this.m._sk_font_is_embolden(this.f) !== 0;
   }
 
   getTypeface() {
-    const tf = this.ref.getTypeface();
-    return tf ? new JsiSkTypeface(this.CanvasKit, tf) : null;
+    const typeface = this.m._sk_font_ref_typeface(this.f);
+    return typeface === 0 ? null : new JsiSkTypeface(this.ctx, typeface);
   }
 
   setEdging(edging: FontEdging) {
-    this.ref.setEdging(getEnum(this.CanvasKit, "FontEdging", edging));
+    this.m._sk_font_set_edging(this.f, edging);
   }
 
   setEmbeddedBitmaps(embeddedBitmaps: boolean) {
-    this.ref.setEmbeddedBitmaps(embeddedBitmaps);
+    this.m._sk_font_set_embedded_bitmaps(this.f, embeddedBitmaps ? 1 : 0);
   }
 
   setHinting(hinting: FontHinting) {
-    this.ref.setHinting(getEnum(this.CanvasKit, "FontHinting", hinting));
+    this.m._sk_font_set_hinting(this.f, hinting);
   }
 
   setLinearMetrics(linearMetrics: boolean) {
-    this.ref.setLinearMetrics(linearMetrics);
+    this.m._sk_font_set_linear_metrics(this.f, linearMetrics ? 1 : 0);
   }
 
   setScaleX(sx: number) {
-    this.ref.setScaleX(sx);
+    this.m._sk_font_set_scale_x(this.f, sx);
   }
 
   setSize(points: number) {
-    this.ref.setSize(points);
+    this.m._sk_font_set_size(this.f, points);
   }
 
   setSkewX(sx: number) {
-    this.ref.setSkewX(sx);
+    this.m._sk_font_set_skew_x(this.f, sx);
   }
 
   setEmbolden(embolden: boolean) {
-    this.ref.setEmbolden(embolden);
+    this.m._sk_font_set_embolden(this.f, embolden ? 1 : 0);
   }
 
   setSubpixel(subpixel: boolean) {
-    this.ref.setSubpixel(subpixel);
+    this.m._sk_font_set_subpixel(this.f, subpixel ? 1 : 0);
   }
 
   setTypeface(face: SkTypeface | null) {
-    this.ref.setTypeface(face ? JsiSkTypeface.fromValue(face) : null);
+    this.m._sk_font_set_typeface(this.f, HostObject.fromValueOrNull(face));
   }
 }

@@ -1,13 +1,4 @@
 import type {
-  Canvas,
-  CanvasKit,
-  Image,
-  Paint,
-  Shader,
-  Vertices,
-} from "canvaskit-wasm";
-
-import type {
   ShapeBlobOptions,
   SkColor,
   SkRect,
@@ -15,12 +6,15 @@ import type {
   SkShapeBlob,
 } from "../types";
 
-import { Host } from "./Host";
+import type { WebContext } from "./Host";
+import { HostObject } from "./Host";
 
 // The web implementation of Skia.ShapeBlob, with the semantics of
 // cpp/rnskia/RNSkShapeBlob.h: one white sprite per distinct shape in an atlas
 // image, one textured quad (six vertices) per shape tinted by its vertex
-// color, drawn with one drawVertices call in kModulate.
+// color, drawn with one drawVertices call in kModulate. The layout and the
+// atlas are made here; rn_shape_blob.cpp holds the atlas texture and the
+// vertices (`pointer`).
 
 const Kind = { Rect: 0, RRect: 1, Circle: 2 } as const;
 type Kind = (typeof Kind)[keyof typeof Kind];
@@ -126,9 +120,10 @@ const colorToInt = (color: SkColor) =>
     ((color[2] * 255) & 0xff)) >>>
   0;
 
-export class JsiSkShapeBlob extends Host implements SkShapeBlob {
-  readonly __typename__ = "ShapeBlob" as const;
-
+export class JsiSkShapeBlob
+  extends HostObject<"ShapeBlob">
+  implements SkShapeBlob
+{
   private readonly fixedScale: number;
   private sprites: Sprite[] = [];
   private spriteIds = new Map<string, number>();
@@ -139,15 +134,15 @@ export class JsiSkShapeBlob extends Host implements SkShapeBlob {
   private texs = new Float32Array(0);
   private colors = new Uint32Array(0);
   private laidOut = false;
+  private hasAtlas = false;
   private requestedScale = 0;
   private rasterScale = 0;
   private verticesDirty = true;
-  private vertices: Vertices | null = null;
-  private image: Image | null = null;
-  private shader: Shader | null = null;
 
-  constructor(CanvasKit: CanvasKit, options?: ShapeBlobOptions) {
-    super(CanvasKit);
+  constructor(ctx: WebContext, options?: ShapeBlobOptions) {
+    super(ctx, ctx.module._sk_shape_blob_new(), "ShapeBlob", (p) =>
+      ctx.module._sk_shape_blob_delete(p)
+    );
     const scale = options?.rasterScale;
     this.fixedScale = typeof scale === "number" && scale > 0 ? scale : 0;
   }
@@ -209,56 +204,39 @@ export class JsiSkShapeBlob extends Host implements SkShapeBlob {
     this.verticesDirty = true;
   }
 
-  /** Draws every shape with one drawVertices call (canvas.drawShapes). */
-  draw(canvas: Canvas, paint: Paint | null) {
+  /**
+   * Draws every shape with one drawVertices call (canvas.drawShapes):
+   * `canvas` is an SkCanvas*, `paint` an SkPaint* or 0.
+   */
+  drawOn(canvas: number, paint: number) {
     if (this.n === 0) {
       return;
     }
-    const m = canvas.getLocalToDevice();
-    const perspective = m[12] !== 0 || m[13] !== 0 || m[15] !== 1;
+    const { module, scratch } = this.ctx;
+    const blob = HostObject.fromValue(this);
+    const at = module._sk_canvas_matrix(canvas) >> 2;
+    const m = module.HEAPF32.slice(at, at + 9);
+    const perspective = m[6] !== 0 || m[7] !== 0 || m[8] !== 1;
     const deviceScale = perspective
       ? -1
-      : shapeBlobDeviceScale(m[0], m[1], m[4], m[5]);
+      : shapeBlobDeviceScale(m[0], m[1], m[3], m[4]);
     const scale = this.scaleToRasterize(deviceScale);
-    if (scale > 0 || this.shader === null) {
+    if (scale > 0 || !this.hasAtlas) {
       this.rasterize(scale > 0 ? scale : this.rasterScale || 1);
     }
-    if (this.verticesDirty || this.vertices === null) {
-      this.vertices?.delete();
+    if (this.verticesDirty) {
+      scratch.reset();
       const count = this.n * VERTICES_PER_SHAPE;
-      this.vertices = this.CanvasKit.MakeVertices(
-        this.CanvasKit.VertexMode.Triangles,
-        this.positions.subarray(0, count * 2),
-        this.texs.subarray(0, count * 2),
-        this.colors.subarray(0, count)
+      module._sk_shape_blob_set_vertices(
+        blob,
+        scratch.floats(this.positions.subarray(0, count * 2)),
+        scratch.floats(this.texs.subarray(0, count * 2)),
+        scratch.uint32s(this.colors.subarray(0, count)),
+        count
       );
       this.verticesDirty = false;
     }
-    const p = paint ? paint.copy() : new this.CanvasKit.Paint();
-    p.setStyle(this.CanvasKit.PaintStyle.Fill);
-    p.setPathEffect(null);
-    p.setMaskFilter(null);
-    p.setShader(this.shader);
-    canvas.drawVertices(this.vertices, this.CanvasKit.BlendMode.Modulate, p);
-    p.delete();
-  }
-
-  dispose() {
-    this[Symbol.dispose]();
-  }
-
-  [Symbol.dispose]() {
-    this.vertices?.delete();
-    this.shader?.delete();
-    this.image?.delete();
-    this.vertices = null;
-    this.shader = null;
-    this.image = null;
-    this.laidOut = false;
-  }
-
-  static fromValue(value: SkShapeBlob) {
-    return value as JsiSkShapeBlob;
+    module._sk_shape_blob_draw(blob, canvas, paint);
   }
 
   private checkIndex(index: number, method: string) {
@@ -433,26 +411,17 @@ export class JsiSkShapeBlob extends Host implements SkShapeBlob {
         }
       }
     }
-    this.shader?.delete();
-    this.image?.delete();
-    this.image = this.CanvasKit.MakeImage(
-      {
-        width: atlasWidth,
-        height: atlasHeight,
-        alphaType: this.CanvasKit.AlphaType.Premul,
-        colorType: this.CanvasKit.ColorType.RGBA_8888,
-        colorSpace: this.CanvasKit.ColorSpace.SRGB,
-      },
-      pixels,
-      atlasWidth * 4
-    );
-    this.shader =
-      this.image?.makeShaderOptions(
-        this.CanvasKit.TileMode.Clamp,
-        this.CanvasKit.TileMode.Clamp,
-        this.CanvasKit.FilterMode.Linear,
-        this.CanvasKit.MipmapMode.None
-      ) ?? null;
+    const { module, scratch } = this.ctx;
+    scratch.reset();
+    const atlas = scratch.alloc(pixels.length);
+    module.HEAPU8.set(pixels, atlas);
+    this.hasAtlas =
+      module._sk_shape_blob_set_atlas(
+        HostObject.fromValue(this),
+        atlas,
+        atlasWidth,
+        atlasHeight
+      ) !== 0;
     this.laidOut = true;
     for (let i = 0; i < this.n; i++) {
       this.writeQuad(i);

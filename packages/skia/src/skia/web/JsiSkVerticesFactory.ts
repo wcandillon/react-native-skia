@@ -1,46 +1,63 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type { SkColor, SkPoint, VertexMode } from "../types";
 
+import type { WebContext } from "./Host";
+import { colorToInt } from "./JsiSkCanvas";
 import { JsiSkVertices } from "./JsiSkVertices";
-import { getEnum } from "./Host";
 
-const concat = (...arrays: Float32Array[]) => {
-  let totalLength = 0;
-  for (const arr of arrays) {
-    totalLength += arr.length;
+const flatten = (points: SkPoint[] | Float32Array) => {
+  if (points instanceof Float32Array) {
+    return points;
   }
-  const result = new Float32Array(totalLength);
-  let offset = 0;
-  for (const arr of arrays) {
-    result.set(arr, offset);
-    offset += arr.length;
-  }
-  return result;
+  const xy = new Float32Array(points.length * 2);
+  points.forEach((point, i) => {
+    xy[2 * i] = point.x;
+    xy[2 * i + 1] = point.y;
+  });
+  return xy;
 };
 
-const flatten = (points: SkPoint[] | Float32Array) =>
-  points instanceof Float32Array
-    ? points
-    : points.flatMap(({ x, y }) => [x, y]);
-
+/** Skia.MakeVertices, with the checks of native. */
 export const MakeVertices = (
-  CanvasKit: CanvasKit,
+  ctx: WebContext,
   mode: VertexMode,
   positions: SkPoint[] | Float32Array,
   textureCoordinates?: SkPoint[] | Float32Array | null,
   colors?: SkColor[],
   indices?: number[] | null,
-  isVolatile?: boolean
-) =>
-  new JsiSkVertices(
-    CanvasKit,
-    CanvasKit.MakeVertices(
-      getEnum(CanvasKit, "VertexMode", mode),
-      flatten(positions),
-      flatten(textureCoordinates || []),
-      !colors ? null : colors.reduce((a, c) => concat(a, c)),
-      indices,
-      isVolatile
-    )
+  _isVolatile?: boolean
+) => {
+  const { scratch, module } = ctx;
+  scratch.reset();
+  const xy = flatten(positions);
+  const count = xy.length >> 1;
+  let texs = 0;
+  // An empty array is none, as CanvasKit had it.
+  if (textureCoordinates && textureCoordinates.length > 0) {
+    const uv = flatten(textureCoordinates);
+    if (uv.length >> 1 !== count) {
+      throw new Error(
+        "The number of texture coordinates must match the number of positions"
+      );
+    }
+    texs = scratch.floats(uv);
+  }
+  let argb = 0;
+  if (colors && colors.length > 0) {
+    if (colors.length !== count) {
+      throw new Error(
+        "The number of colors must match the number of positions"
+      );
+    }
+    argb = scratch.uint32s(colors.map(colorToInt));
+  }
+  const pointer = module._sk_vertices_new(
+    mode,
+    count,
+    scratch.floats(xy),
+    texs,
+    argb,
+    indices ? indices.length : 0,
+    indices ? scratch.uint16s(indices) : 0
   );
+  return new JsiSkVertices(ctx, ctx.check(pointer));
+};
