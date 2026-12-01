@@ -83,6 +83,33 @@ template <typename T> bool differs(const T &previous, const T &next) {
   }
 }
 
+template <typename T> struct OptionalOf {
+  static constexpr bool value = false;
+};
+template <typename T> struct OptionalOf<std::optional<T>> {
+  static constexpr bool value = true;
+  using Inner = T;
+};
+
+/**
+ * The value of a shared value for a property of type T. A property that may
+ * be unset is unset by null or undefined, and any other value must be valid:
+ * a recorded prop that cannot be read is dropped (makeOptionalPropertyValue),
+ * but an update that cannot be read must fail, so that the property keeps
+ * its last valid value (see Recorder::readSlot).
+ */
+template <typename T>
+T readAnimatedValue(jsi::Runtime &runtime, const jsi::Value &value) {
+  if constexpr (OptionalOf<T>::value) {
+    if (value.isNull() || value.isUndefined()) {
+      return std::nullopt;
+    }
+    return getPropertyValue<typename OptionalOf<T>::Inner>(runtime, value);
+  } else {
+    return getPropertyValue<T>(runtime, value);
+  }
+}
+
 /**
  * Returns whether the value written differs from the one the cell held, for
  * what a command derived from the previous one (see Command::derive).
@@ -91,13 +118,13 @@ template <typename T>
 bool writeValue(jsi::Runtime &runtime, const jsi::Value &value,
                 ValueBlock &values, int32_t cell) {
   if constexpr (Prop<T>::kNumeric) {
-    const T converted = getPropertyValue<T>(runtime, value);
+    const T converted = readAnimatedValue<T>(runtime, value);
     const bool changed = differs(values.template read<T>(cell), converted);
     values.write(cell, converted);
     return changed;
   } else {
     auto converted =
-        std::make_shared<const T>(getPropertyValue<T>(runtime, value));
+        std::make_shared<const T>(readAnimatedValue<T>(runtime, value));
     const T *previous = values.template object<T>(cell);
     const bool changed = previous == nullptr || differs(*previous, *converted);
     values.bind(cell, std::move(converted));
