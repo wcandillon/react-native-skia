@@ -19,7 +19,7 @@
 #include "ImageFilters.h"
 #include "Paint.h"
 #include "PathEffects.h"
-#include "Recording.h"
+#include "RNRecording.h"
 #include "Shaders.h"
 #include "rnskia/RNSkPlatformContext.h"
 

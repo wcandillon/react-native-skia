@@ -1,4 +1,4 @@
-// Host-side test of the recording (cpp/api/recorder/Recording.h) and of its
+// Host-side test of the recording (cpp/api/recorder/RNRecording.h) and of its
 // commands, without a JS runtime: the commands are recorded through a reader
 // of this file, where the app records them from JS props (JsiPropsReader), and
 // replayed into a raster canvas.
@@ -23,7 +23,7 @@
 #include "api/recorder/ImageFilters.h"
 #include "api/recorder/Paint.h"
 #include "api/recorder/PathEffects.h"
-#include "api/recorder/Recording.h"
+#include "api/recorder/RNRecording.h"
 #include "api/recorder/Shaders.h"
 
 #include "include/core/SkPixmap.h"
