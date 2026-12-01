@@ -44,6 +44,7 @@ const { isAvailable, backend, device, description, error } = Skia.gpu;
 | `isAvailable` | Whether Skia can render on this device, right now |
 | `backend` | `"Vulkan"`, `"Metal"` or `"WebGL"`; empty when unavailable |
 | `vendor`, `architecture`, `device`, `description` | The adapter, in the terms of WebGPU's `GPUAdapterInfo` (native only) |
+| `featureLevel` | The WebGPU feature level Skia renders at: `"core"`, or `"compatibility"` on a device without a core adapter (native only), see [the Vulkan section of the installation guide](/docs/getting-started/installation#vulkan) |
 | `error` | Why the GPU is unavailable; `null` when it is |
 | `lost` | The promise of the loss of the device, see [device loss](#device-loss) |
 | `foreground` | Whether the app is in the foreground and active, where GPU work runs, see [background and foreground](#background-and-foreground) |

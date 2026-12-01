@@ -160,6 +160,7 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
     architecture: "",
     device: "",
     description: "",
+    featureLevel: "",
     error: null,
     lost: new Promise<SkGpuLostInfo>(() => {}),
     get foreground() {
