@@ -282,8 +282,6 @@ public:
     const auto &text = props.text.get(values);
     const auto &path = props.path.get(values);
     const auto initialOffset = props.initialOffset.get(values);
-    // Number of bytes of text that end up on the path
-    size_t textLength = text.length();
     if (font.has_value()) {
       // Get glyphs
       auto numGlyphIds =
@@ -328,7 +326,6 @@ public:
           if (cont == nullptr) {
             // We have come to the end of the path - terminate the string
             // right here.
-            textLength = i;
             break;
           }
           dist = width / 2;
@@ -352,9 +349,13 @@ public:
         rsx.push_back(SkRSXform::Make(tx, ty, adjustedX, adjustedY));
         dist += width / 2;
       }
+      // The glyphs that fit on the path, one transform each: by glyph id, as
+      // the text up to the last of them would take a byte count that UTF-8
+      // does not give.
       auto x = SkSpan(rsx.data(), rsx.size());
-      auto blob =
-          SkTextBlob::MakeFromRSXform(text.c_str(), textLength, x, *font);
+      auto blob = SkTextBlob::MakeFromRSXform(glyphIds.data(),
+                                              rsx.size() * sizeof(SkGlyphID), x,
+                                              *font, SkTextEncoding::kGlyphID);
       ctx->canvas->drawTextBlob(blob, 0, 0, ctx->getPaint());
     }
   }

@@ -36,6 +36,7 @@ const mockAddDevice = (info: MockDeviceOverrides = {}) => {
       architecture: "",
       device: `device ${mockDevices.length}`,
       description: "",
+      featureLevel: "core",
       error: null,
       foreground: true,
       ...info,

@@ -55,6 +55,13 @@ describe("GPU info", () => {
     expect(gpu.backend).toBe(surface.OS === "android" ? "Vulkan" : "Metal");
     expect(typeof gpu.device).toBe("string");
     expect(typeof gpu.description).toBe("string");
+    // Metal adapters meet the WebGPU core requirements; an Android device
+    // without a core Vulkan adapter renders at the compatibility level.
+    if (surface.OS === "ios") {
+      expect(gpu.featureLevel).toBe("core");
+    } else {
+      expect(["core", "compatibility"]).toContain(gpu.featureLevel);
+    }
     expect(gpu.lostIsPromise).toBe(true);
     // The test app is in front while the suite runs.
     expect(gpu.foreground).toBe(true);

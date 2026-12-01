@@ -4,6 +4,7 @@
 #include <TargetConditionals.h>
 #endif
 
+#include <algorithm>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -19,6 +20,7 @@
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkColorType.h"
 #include "include/gpu/graphite/dawn/DawnBackendContext.h"
+#include "rnskia/RNDawnFeatureLevel.h"
 #include "rnwgpu/DawnBlobCache.h"
 #include "utils/RNSkLog.h"
 
@@ -253,12 +255,12 @@ constexpr auto kPlatformBackendType = wgpu::BackendType::Vulkan;
 
 // Why no adapter was found, for the error raised to JS: every adapter Dawn
 // can see on any backend and at the compatibility feature level, so that the
-// message tells a device without Vulkan apart from one whose driver falls
-// short of the WebGPU core requirements, followed by what Dawn reported while
-// dropping adapters (see InstanceWarnings), which says why a driver is
-// missing from that list. The Null backend is left out: it is Dawn's no-op
-// backend for its own tests, never a GPU, and listed alone it read as if Dawn
-// had found one (#4488). The Dawn build no longer includes it (see
+// message tells a device without Vulkan apart from one whose only adapters
+// are on another backend, followed by what Dawn reported while dropping
+// adapters (see InstanceWarnings), which says why a driver is missing from
+// that list. The Null backend is left out: it is Dawn's no-op backend for its
+// own tests, never a GPU, and listed alone it read as if Dawn had found one
+// (#4488). The Dawn build no longer includes it (see
 // scripts/dawn-configuration.ts); this covers binaries that still do. On
 // Android it names v2, which renders with OpenGL ES on such devices.
 inline std::string describeMissingAdapter(dawn::native::Instance *instance) {
@@ -267,8 +269,8 @@ inline std::string describeMissingAdapter(dawn::native::Instance *instance) {
 #ifdef __ANDROID__
   message += " (Vulkan 1.1 or later)";
 #endif
-  message += " and found no GPU adapter meeting the WebGPU core requirements "
-             "on this device.";
+  message += " and found no GPU adapter meeting the WebGPU core or "
+             "compatibility requirements on this device.";
   wgpu::RequestAdapterOptions options;
   options.featureLevel = wgpu::FeatureLevel::Compatibility;
   std::string found;
@@ -307,24 +309,31 @@ inline std::string describeMissingAdapter(dawn::native::Instance *instance) {
   return message;
 }
 
-// Find the best matching GPU adapter for the current platform.
-// Sorts by adapter type (DiscreteGPU > IntegratedGPU > CPU) and selects the
-// first adapter matching the platform backend (Metal on Apple, Vulkan on
-// Android). Throws std::runtime_error, with a message describing the
-// device, when there is none.
-inline dawn::native::Adapter
-getMatchedAdapter(dawn::native::Instance *instance) {
+// The level as Dawn's adapter request names it.
+inline wgpu::FeatureLevel toWGPUFeatureLevel(RNSkia::FeatureLevel level) {
+  switch (level) {
+  case RNSkia::FeatureLevel::Core:
+    return wgpu::FeatureLevel::Core;
+  case RNSkia::FeatureLevel::Compatibility:
+    return wgpu::FeatureLevel::Compatibility;
+  }
+  return wgpu::FeatureLevel::Core;
+}
+
+// The best adapter on the platform backend (Metal on Apple, Vulkan on
+// Android) at the given feature level, sorted by adapter type (DiscreteGPU >
+// IntegratedGPU > CPU), or nullopt when Dawn has none there.
+inline std::optional<dawn::native::Adapter>
+findPlatformAdapter(dawn::native::Instance *instance,
+                    RNSkia::FeatureLevel level) {
   constexpr auto kDefaultBackendType = kPlatformBackendType;
 
   wgpu::RequestAdapterOptions options;
   options.backendType = kDefaultBackendType;
-  options.featureLevel = wgpu::FeatureLevel::Core;
+  options.featureLevel = toWGPUFeatureLevel(level);
 
   std::vector<dawn::native::Adapter> adapters =
       instance->EnumerateAdapters(&options);
-  if (adapters.empty()) {
-    throw std::runtime_error(describeMissingAdapter(instance));
-  }
 
   std::sort(adapters.begin(), adapters.end(),
             [](dawn::native::Adapter a, dawn::native::Adapter b) {
@@ -347,7 +356,53 @@ getMatchedAdapter(dawn::native::Instance *instance) {
     }
   }
 
-  throw std::runtime_error(describeMissingAdapter(instance));
+  return std::nullopt;
+}
+
+// The adapter Skia renders on, and the WebGPU feature level it was found
+// at. A device created from a compatibility adapter runs at the
+// compatibility level.
+struct MatchedAdapter {
+  dawn::native::Adapter adapter;
+  RNSkia::FeatureLevel featureLevel;
+};
+
+// The best adapter at the WebGPU core feature level and, only on a device
+// that has none, the best one at the compatibility level (see
+// RNSkia::FeatureLevel). Throws std::runtime_error, with a message
+// describing the device, when there is none at either level.
+inline MatchedAdapter getMatchedAdapter(dawn::native::Instance *instance) {
+  auto chosen = RNSkia::chooseAdapter<dawn::native::Adapter>(
+      [instance](RNSkia::FeatureLevel level) {
+        return findPlatformAdapter(instance, level);
+      });
+  if (!chosen) {
+    throw std::runtime_error(describeMissingAdapter(instance));
+  }
+  return {chosen->first, chosen->second};
+}
+
+// The limits a device at `level` requires of its adapter, or nullopt for
+// none. A core device requires none and its adapter's limits are not read,
+// so that it is requested exactly as before the compatibility level was
+// tried. A compatibility device requires everything its adapter supports, as
+// Chrome's Graphite device does (DawnSharedContext::Initialize): the level's
+// defaults are lower than what Dawn and Graphite expect of a device (4
+// color attachments, while Dawn's own MSAA expand-resolve pipeline declares
+// 8 targets and fails validation on such a device).
+inline std::optional<wgpu::Limits>
+requiredDeviceLimits(const wgpu::Adapter &adapter, RNSkia::FeatureLevel level) {
+  if (level != RNSkia::FeatureLevel::Compatibility) {
+    return std::nullopt;
+  }
+  wgpu::Limits supported{};
+  if (adapter.GetLimits(&supported) != wgpu::Status::Success) {
+    RNSkia::RNSkLogger::logToConsole(
+        "Could not read the GPU adapter's limits; the device keeps the "
+        "defaults of the WebGPU compatibility feature level.");
+    return std::nullopt;
+  }
+  return supported;
 }
 
 // Where requestDevice() reports what becomes of the device. A loss after
@@ -377,7 +432,8 @@ inline const char *deviceLostReasonName(wgpu::DeviceLostReason reason) {
   }
 }
 
-// Create a Dawn device from the given adapter with the requested features.
+// Create a Dawn device from the given adapter, at the feature level the
+// adapter was found at (see getMatchedAdapter), with the requested features.
 // Features not supported by the adapter are silently skipped. The device's
 // loss is reported to `listener` (see DeviceLostListener), or only logged
 // without one (a secondary device). Neither takes the process down: a lost
@@ -389,6 +445,7 @@ inline const char *deviceLostReasonName(wgpu::DeviceLostReason reason) {
 // an error rather than reaching the driver (see DawnContext).
 inline wgpu::Device
 requestDevice(dawn::native::Adapter &nativeAdapter,
+              RNSkia::FeatureLevel featureLevel,
               const std::vector<wgpu::FeatureName> &requestedFeatures,
               DeviceLostListener *listener, bool validate = false) {
   wgpu::Adapter adapter = nativeAdapter.Get();
@@ -502,6 +559,13 @@ requestDevice(dawn::native::Adapter &nativeAdapter,
       WGPU_DAWN_CACHE_DEVICE_DESCRIPTOR_INIT;
   rnwgpu::DawnBlobCache::chain(desc, blobCache);
 
+  // At the compatibility level, the adapter's limits instead of the level's
+  // defaults; alive for the CreateDevice call below.
+  auto requiredLimits = requiredDeviceLimits(adapter, featureLevel);
+  if (requiredLimits) {
+    desc.requiredLimits = &*requiredLimits;
+  }
+
   // Destroyed is the context tearing the device down on purpose, and
   // CallbackCancelled the instance going away: neither is a loss.
   desc.SetDeviceLostCallback(
@@ -542,15 +606,17 @@ inline skgpu::graphite::DawnBackendContext
 createDawnBackendContext(dawn::native::Instance *instance,
                          DeviceLostListener *listener, bool validate = false) {
 
-  auto matchedAdapter = getMatchedAdapter(instance);
-  wgpu::Adapter adapter = matchedAdapter.Get();
+  auto matched = getMatchedAdapter(instance);
+  wgpu::Adapter adapter = matched.adapter.Get();
 
   // Log selected adapter info
   auto adapterInfo = describeAdapter(adapter);
   RNSkia::RNSkLogger::logToConsole(
-      "Selected Dawn adapter - Backend: %s, Device: %s, Description: %s",
+      "Selected Dawn adapter - Backend: %s, Device: %s, Description: %s, "
+      "Feature level: %s",
       adapterInfo.backend.c_str(), adapterInfo.device.c_str(),
-      adapterInfo.description.c_str());
+      adapterInfo.description.c_str(),
+      RNSkia::featureLevelName(matched.featureLevel));
 
   // Primary device features — request everything Skia/Graphite can use
   std::vector<wgpu::FeatureName> features = {
@@ -642,13 +708,14 @@ createDawnBackendContext(dawn::native::Instance *instance,
   }
 #endif
 
-  wgpu::Device device =
-      requestDevice(matchedAdapter, features, listener, validate);
+  wgpu::Device device = requestDevice(matched.adapter, matched.featureLevel,
+                                      features, listener, validate);
   if (!device) {
     std::string error =
         "React Native Skia could not create a GPU device on the " +
         adapterInfo.backend + " adapter " + adapterInfo.device + " (" +
-        adapterInfo.description + ").";
+        adapterInfo.description + ") at the WebGPU " +
+        RNSkia::featureLevelName(matched.featureLevel) + " feature level.";
     if (listener != nullptr && !listener->creationFailure.empty()) {
       error += " Reason: " + listener->creationFailure;
     }
