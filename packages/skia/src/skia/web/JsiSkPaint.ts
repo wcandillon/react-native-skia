@@ -1,5 +1,3 @@
-import type { Blender, CanvasKit, Paint } from "canvaskit-wasm";
-
 import type {
   StrokeJoin,
   BlendMode,
@@ -14,64 +12,36 @@ import type {
   SkPathEffect,
 } from "../types";
 
-import { HostObject, getEnum } from "./Host";
-import { JsiSkColorFilter } from "./JsiSkColorFilter";
-import { JsiSkImageFilter } from "./JsiSkImageFilter";
-import { JsiSkMaskFilter } from "./JsiSkMaskFilter";
-import { JsiSkPathEffect } from "./JsiSkPathEffect";
-import { JsiSkShader } from "./JsiSkShader";
+import type { WebContext } from "./Host";
+import { HostObject } from "./Host";
 
-// Custom blend mode values (must match TypeScript BlendMode enum)
-const kBlendModePlusDarker = 1001;
-const kBlendModePlusLighter = 1002;
-
-// SkSL for PlusDarker blend mode
-// Formula: rc = max(0, ra - ((da - dst) + (sa - src))), ra = min(1, sa + da)
-// On premultiplied colors, so a translucent source darkens proportionally
-const plusDarkerSkSL = `
-    vec4 main(vec4 src, vec4 dst) {
-        float outAlpha = min(1.0, src.a + dst.a);
-        vec3 c = max(vec3(0.0), outAlpha - ((dst.a - dst.rgb) + (src.a - src.rgb)));
-        return vec4(c, outAlpha);
-    }
-`;
-
-// Cache for custom blenders per CanvasKit instance
-// Using WeakMap ensures blenders are cleaned up when CanvasKit instance is garbage collected
-interface BlenderCache {
-  plusDarker: Blender | null;
-}
-const blenderCache = new WeakMap<CanvasKit, BlenderCache>();
-
-const getBlenderCache = (ck: CanvasKit): BlenderCache => {
-  let cache = blenderCache.get(ck);
-  if (!cache) {
-    cache = { plusDarker: null };
-    blenderCache.set(ck, cache);
+export class JsiSkPaint extends HostObject<"Paint"> implements SkPaint {
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "Paint", (p) => ctx.module._sk_paint_delete(p));
   }
-  return cache;
-};
 
-export class JsiSkPaint extends HostObject<Paint, "Paint"> implements SkPaint {
-  constructor(CanvasKit: CanvasKit, ref: Paint) {
-    super(CanvasKit, ref, "Paint");
+  static make(ctx: WebContext) {
+    return new JsiSkPaint(ctx, ctx.module._sk_paint_new());
+  }
+
+  private get m() {
+    return this.ctx.module;
+  }
+
+  private get p() {
+    return HostObject.fromValue(this);
   }
 
   copy() {
-    return new JsiSkPaint(this.CanvasKit, this.ref.copy());
+    return new JsiSkPaint(this.ctx, this.m._sk_paint_copy(this.p));
   }
 
-  assign(paint: JsiSkPaint) {
-    const previous = this.ref;
-    this.ref = paint.ref.copy();
-    // The replaced ref is a WASM object the GC will not reclaim.
-    previous.delete();
+  assign(paint: SkPaint) {
+    this.m._sk_paint_assign(this.p, HostObject.fromValue(paint));
   }
 
   reset() {
-    const previous = this.ref;
-    this.ref = new this.CanvasKit.Paint();
-    previous.delete();
+    this.m._sk_paint_reset(this.p);
   }
 
   getAlphaf() {
@@ -79,101 +49,95 @@ export class JsiSkPaint extends HostObject<Paint, "Paint"> implements SkPaint {
   }
 
   getColor() {
-    return this.ref.getColor();
+    const at = this.m._sk_paint_color(this.p) >> 2;
+    return this.m.HEAPF32.slice(at, at + 4);
   }
 
   getStrokeCap() {
-    return this.ref.getStrokeCap().value;
+    return this.m._sk_paint_stroke_cap(this.p);
   }
 
   getStrokeJoin() {
-    return this.ref.getStrokeJoin().value;
+    return this.m._sk_paint_stroke_join(this.p);
   }
 
   getStrokeMiter() {
-    return this.ref.getStrokeMiter();
+    return this.m._sk_paint_stroke_miter(this.p);
   }
 
   getStrokeWidth() {
-    return this.ref.getStrokeWidth();
+    return this.m._sk_paint_stroke_width(this.p);
   }
 
   setAlphaf(alpha: number) {
-    this.ref.setAlphaf(alpha);
+    this.m._sk_paint_set_alpha(this.p, alpha);
   }
 
   setAntiAlias(aa: boolean) {
-    this.ref.setAntiAlias(aa);
+    this.m._sk_paint_set_anti_alias(this.p, aa ? 1 : 0);
   }
 
   setDither(dither: boolean) {
-    this.ref.setDither(dither);
+    this.m._sk_paint_set_dither(this.p, dither ? 1 : 0);
   }
 
   setBlendMode(blendMode: BlendMode) {
-    if (blendMode === kBlendModePlusDarker) {
-      // Use custom PlusDarker blender via SkRuntimeEffect
-      const cache = getBlenderCache(this.CanvasKit);
-      if (!cache.plusDarker) {
-        const effect =
-          this.CanvasKit.RuntimeEffect.MakeForBlender(plusDarkerSkSL);
-        if (effect) {
-          cache.plusDarker = effect.makeBlender([]);
-        }
-      }
-      if (cache.plusDarker) {
-        this.ref.setBlender(cache.plusDarker);
-      }
-    } else if (blendMode === kBlendModePlusLighter) {
-      // CSS plus-lighter: min(1, dst + src) on every premultiplied channel,
-      // alpha included, which is BlendMode.Plus
-      this.ref.setBlendMode(this.CanvasKit.BlendMode.Plus);
-    } else {
-      this.ref.setBlendMode(getEnum(this.CanvasKit, "BlendMode", blendMode));
-    }
+    this.m._sk_paint_set_blend_mode_rn(this.p, blendMode);
   }
 
   setColor(color: SkColor) {
-    this.ref.setColor(color);
+    this.m._sk_paint_set_color(this.p, color[0], color[1], color[2], color[3]);
   }
 
   setColorFilter(filter: SkColorFilter | null) {
-    this.ref.setColorFilter(filter ? JsiSkColorFilter.fromValue(filter) : null);
+    this.m._sk_paint_set_color_filter(
+      this.p,
+      HostObject.fromValueOrNull(filter)
+    );
   }
 
   setImageFilter(filter: SkImageFilter | null) {
-    this.ref.setImageFilter(filter ? JsiSkImageFilter.fromValue(filter) : null);
+    this.m._sk_paint_set_image_filter(
+      this.p,
+      HostObject.fromValueOrNull(filter)
+    );
   }
 
   setMaskFilter(filter: SkMaskFilter | null) {
-    this.ref.setMaskFilter(filter ? JsiSkMaskFilter.fromValue(filter) : null);
+    this.m._sk_paint_set_mask_filter(
+      this.p,
+      HostObject.fromValueOrNull(filter)
+    );
   }
 
   setPathEffect(effect: SkPathEffect | null) {
-    this.ref.setPathEffect(effect ? JsiSkPathEffect.fromValue(effect) : null);
+    this.m._sk_paint_set_path_effect(
+      this.p,
+      HostObject.fromValueOrNull(effect)
+    );
   }
 
   setShader(shader: SkShader | null) {
-    this.ref.setShader(shader ? JsiSkShader.fromValue(shader) : null);
+    this.m._sk_paint_set_shader(this.p, HostObject.fromValueOrNull(shader));
   }
 
   setStrokeCap(cap: StrokeCap) {
-    this.ref.setStrokeCap(getEnum(this.CanvasKit, "StrokeCap", cap));
+    this.m._sk_paint_set_stroke_cap(this.p, cap);
   }
 
   setStrokeJoin(join: StrokeJoin) {
-    this.ref.setStrokeJoin(getEnum(this.CanvasKit, "StrokeJoin", join));
+    this.m._sk_paint_set_stroke_join(this.p, join);
   }
 
   setStrokeMiter(limit: number) {
-    this.ref.setStrokeMiter(limit);
+    this.m._sk_paint_set_stroke_miter(this.p, limit);
   }
 
   setStrokeWidth(width: number) {
-    this.ref.setStrokeWidth(width);
+    this.m._sk_paint_set_stroke_width(this.p, width);
   }
 
   setStyle(style: PaintStyle) {
-    this.ref.setStyle({ value: style });
+    this.m._sk_paint_set_style(this.p, style);
   }
 }

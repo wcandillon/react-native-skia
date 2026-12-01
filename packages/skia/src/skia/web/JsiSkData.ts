@@ -1,13 +1,21 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type { SkData } from "../types";
 
-import { HostObject } from "./Host";
+import type { WebContext } from "./Host";
+import { BaseHostObject } from "./Host";
 
-type Data = ArrayBuffer;
+/** Data lives in JS: its bytes are copied into wasm by what reads them. */
+export class JsiSkData extends BaseHostObject<"Data"> implements SkData {
+  constructor(
+    ctx: WebContext,
+    readonly ref: Uint8Array
+  ) {
+    super(ctx, "Data");
+  }
 
-export class JsiSkData extends HostObject<Data, "Data"> implements SkData {
-  constructor(CanvasKit: CanvasKit, ref: Data) {
-    super(CanvasKit, ref, "Data");
+  static fromValue(data: SkData): Uint8Array {
+    if (!(data instanceof JsiSkData)) {
+      throw new Error("Expected a Data of the web API.");
+    }
+    return data.ref;
   }
 }

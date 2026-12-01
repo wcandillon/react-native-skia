@@ -1,11 +1,15 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
-import type { GPUTextureHandle, SkSurface, SurfaceFactory } from "../types";
+import type {
+  GPUTextureHandle,
+  SkSurface,
+  SurfaceFactory,
+  SurfaceOptions,
+} from "../types";
+import { ColorSpace } from "../types";
 import { SkiaOutOfMemoryError, SkiaValidationError } from "../types/Errors";
 
-import { Host, throwNotImplementedOnRNWeb } from "./Host";
+import type { WebContext } from "./Host";
+import { Host } from "./Host";
 import { JsiSkSurface } from "./JsiSkSurface";
-import { getSharedWebGLContext } from "./SharedWebGLContext";
 
 // Throws a SkiaValidationError for a size no surface can have.
 const validateSize = (method: string, width: number, height: number) => {
@@ -17,48 +21,55 @@ const validateSize = (method: string, width: number, height: number) => {
 };
 
 export class JsiSkSurfaceFactory extends Host implements SurfaceFactory {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
   }
 
-  MakeRaster(width: number, height: number) {
+  // Graphite only: a "raster" surface is on the GPU too.
+  MakeRaster(width: number, height: number): SkSurface {
     validateSize("MakeRaster", width, height);
-    const surface = this.CanvasKit.MakeSurface(width, height);
-    if (!surface) {
-      throw new SkiaOutOfMemoryError(
-        `MakeRaster: no memory for a ${width}x${height} surface`
-      );
-    }
-    return new JsiSkSurface(this.CanvasKit, surface);
+    return this.make("MakeRaster", width, height);
   }
 
-  // A render target on the WebGL context the page shares with its views
-  // (see SharedWebGLContext): no context of its own, and a snapshot of it
-  // can be drawn by any view.
-  MakeOffscreen(width: number, height: number) {
+  MakeOffscreen(
+    width: number,
+    height: number,
+    opts?: SurfaceOptions
+  ): SkSurface {
     validateSize("MakeOffscreen", width, height);
-    const shared = getSharedWebGLContext(this.CanvasKit);
-    if (!shared) {
-      // No canvas to be had (Node): draw on the CPU.
-      return this.MakeRaster(width, height);
-    }
-    const grContext = shared.getGrContext();
-    if (!grContext) {
-      // The context is lost: nothing can be built on it until the browser
-      // restores it. Like the objects of a lost GPU device on native, the
-      // surface is made all the same, on the CPU.
-      return this.MakeRaster(width, height);
-    }
-    const surface = this.CanvasKit.MakeRenderTarget(grContext, width, height);
-    if (!surface) {
-      throw new SkiaOutOfMemoryError(
-        `MakeOffscreen: no GPU memory for a ${width}x${height} surface`
-      );
-    }
-    return new JsiSkSurface(this.CanvasKit, surface, shared.lease());
+    return this.make("MakeOffscreen", width, height, opts);
   }
 
-  MakeFromGPUTexture(_texture: GPUTextureHandle): SkSurface {
-    return throwNotImplementedOnRNWeb<SkSurface>();
+  private make(
+    method: string,
+    width: number,
+    height: number,
+    opts?: SurfaceOptions
+  ): SkSurface {
+    const p3 = opts?.colorSpace === ColorSpace.DisplayP3 ? 1 : 0;
+    const pointer = this.ctx.module._sk_offscreen_new_in(width, height, p3);
+    if (pointer === 0) {
+      throw new SkiaOutOfMemoryError(
+        `${method}: no GPU memory for a ${width}x${height} surface`
+      );
+    }
+    return new JsiSkSurface(this.ctx, pointer);
+  }
+
+  /** On the web, `texture` is a GPUTexture of the device Skia draws with. */
+  MakeFromGPUTexture(texture: GPUTextureHandle): SkSurface {
+    const { module } = this.ctx;
+    if (typeof texture === "bigint") {
+      throw new Error(
+        "On the web, Skia.Surface.MakeFromGPUTexture() takes a GPUTexture of the device Skia draws with."
+      );
+    }
+    const imported = module.WebGPU.importJsTexture(
+      texture as unknown as GPUTexture
+    );
+    return new JsiSkSurface(
+      this.ctx,
+      this.ctx.check(module._sk_surface_from_texture(imported))
+    );
   }
 }
