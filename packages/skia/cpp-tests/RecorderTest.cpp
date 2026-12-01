@@ -1,0 +1,307 @@
+// Host-side test of the recorder with a JS runtime (cpp/api/recorder/
+// RNRecorder.h and JsiRecorder.h): scenes are recorded from JS, through the
+// calls the scene graph visitor makes, with plain objects standing for the
+// Reanimated shared values, then read and replayed from here as a view does.
+// It checks what a recording guarantees about its shared values: no frame
+// before the first read, a read is drawn by the next replay, an invalid value
+// is reported once and leaves its property alone, selectors.
+//
+// It takes Hermes and Skia: run.sh builds it on a Mac where CocoaPods
+// installed Hermes for the example app, and skips it elsewhere.
+
+#include <cstdio>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+
+#include <hermes/hermes.h>
+#include <jsi/jsi.h>
+
+#include "api/recorder/JsiRecorder.h"
+
+#include "include/core/SkPixmap.h"
+#include "include/core/SkSurface.h"
+
+namespace jsi = facebook::jsi;
+
+namespace {
+
+int failures = 0;
+
+void expect(bool condition, const char *what) {
+  if (!condition) {
+    std::fprintf(stderr, "FAIL: %s\n", what);
+    failures++;
+  }
+}
+
+// What every scene starts with: a shared value as the recorder sees one, and
+// a rectangle recorded the way the visitor records a <Rect>.
+const char *kPrelude = R"JS(
+(function (recorder) {
+  var sv = function (value) {
+    return { _isReanimatedSharedValue: true, value: value };
+  };
+  var rect = function (props) {
+    recorder.saveGroup();
+    recorder.savePaint({ color: props.color }, false);
+    recorder.materializePaint();
+    recorder.drawRect(props);
+    recorder.restorePaint();
+    recorder.restoreGroup();
+  };
+)JS";
+
+/** A recording made by `script`, the body of a function of the recorder. */
+class Scene {
+public:
+  Scene(jsi::Runtime &runtime, const char *script)
+      : _runtime(runtime),
+        _wrapper(std::make_shared<RNSkia::JsiRecorder>(nullptr)),
+        recorder(_wrapper->getObject()), _result(run(script)) {}
+
+  /** What the script returned under `name`. */
+  jsi::Value get(const char *name) {
+    return _result.getProperty(_runtime, name);
+  }
+
+  /** Sets the value of the shared value the script returned under `name`. */
+  void set(const char *name, const char *expression) {
+    auto value =
+        _runtime.evaluateJavaScript(std::make_shared<jsi::StringBuffer>(
+                                        std::string("(") + expression + ")"),
+                                    "value.js");
+    get(name).asObject(_runtime).setProperty(_runtime, "value", value);
+  }
+
+  /** What the mapper does: reads the shared values, in slot order. */
+  std::optional<std::string> read() {
+    return recorder->readUpdates(
+        _runtime, get("values").asObject(_runtime).asArray(_runtime));
+  }
+
+  /** Replays into 40 by 40 white pixels; the color at a pixel. */
+  SkColor draw(int x, int y) {
+    auto *canvas = _surface->getCanvas();
+    canvas->clear(SK_ColorWHITE);
+    RNSkia::DrawingCtx ctx(canvas);
+    recorder->play(&ctx);
+    SkPixmap pixmap;
+    _surface->peekPixels(&pixmap);
+    return pixmap.getColor(x, y);
+  }
+
+private:
+  jsi::Object run(const char *script) {
+    auto source = std::string(kPrelude) + script + "\n})";
+    auto function = _runtime
+                        .evaluateJavaScript(std::make_shared<jsi::StringBuffer>(
+                                                std::move(source)),
+                                            "scene.js")
+                        .asObject(_runtime)
+                        .asFunction(_runtime);
+    return function.call(_runtime, RNSkia::makeJsiObject(_runtime, _wrapper))
+        .asObject(_runtime);
+  }
+
+  jsi::Runtime &_runtime;
+  std::shared_ptr<RNSkia::JsiRecorder> _wrapper;
+
+public:
+  std::shared_ptr<RNSkia::Recorder> recorder;
+
+private:
+  jsi::Object _result;
+  sk_sp<SkSurface> _surface =
+      SkSurfaces::Raster(SkImageInfo::MakeN32Premul(40, 40));
+};
+
+// A red square of 10 at (x, 0), x driven by a shared value.
+const char *kMovingSquare = R"JS(
+  var x = sv(0);
+  rect({ x: x, y: 0, width: 10, height: 10, color: "red" });
+  return { x: x, values: recorder.getSharedValues() };
+)JS";
+
+void testReads(jsi::Runtime &runtime) {
+  Scene scene(runtime, kMovingSquare);
+  expect(!scene.recorder->isReady(), "no frame before the first read");
+  expect(!scene.read().has_value(), "the first read succeeds");
+  expect(scene.recorder->isReady(), "ready once every value was read");
+  expect(scene.draw(5, 5) == SK_ColorRED, "the first read is drawn");
+
+  scene.set("x", "20");
+  expect(scene.draw(5, 5) == SK_ColorRED, "a value is drawn once it is read");
+  scene.read();
+  expect(scene.draw(5, 5) == SK_ColorWHITE, "the square moved");
+  expect(scene.draw(25, 5) == SK_ColorRED, "the second read is drawn");
+}
+
+void testStaticScene(jsi::Runtime &runtime) {
+  Scene scene(runtime, R"JS(
+    rect({ x: 0, y: 0, width: 10, height: 10, color: "red" });
+    return { values: recorder.getSharedValues() };
+  )JS");
+  expect(scene.recorder->variables.empty(), "no shared value was recorded");
+  expect(scene.recorder->isReady(), "a static scene is ready as recorded");
+  expect(scene.draw(5, 5) == SK_ColorRED, "a static scene is drawn");
+}
+
+void testSharedByProps(jsi::Runtime &runtime) {
+  // One shared value for two props, and two props of the paint.
+  Scene scene(runtime, R"JS(
+    var offset = sv(0);
+    var color = sv("red");
+    rect({ x: offset, y: offset, width: 10, height: 10, color: color });
+    return { offset: offset, color: color,
+             values: recorder.getSharedValues() };
+  )JS");
+  expect(scene.get("values").asObject(runtime).asArray(runtime).size(runtime) ==
+             2,
+         "a shared value gets one slot whatever the props it drives");
+  scene.read();
+  expect(scene.draw(5, 5) == SK_ColorRED, "the square is at the origin");
+  scene.set("offset", "20");
+  scene.set("color", "'blue'");
+  scene.read();
+  expect(scene.draw(5, 5) == SK_ColorWHITE, "both props follow the value");
+  expect(scene.draw(25, 25) == SK_ColorBLUE, "the color follows its value");
+}
+
+void testErrors(jsi::Runtime &runtime) {
+  Scene scene(runtime, kMovingSquare);
+  scene.set("x", "20");
+  scene.read();
+
+  scene.set("x", "'nope'");
+  expect(scene.read().has_value(), "an invalid value is reported");
+  expect(!scene.read().has_value(), "the same failure is reported once");
+  expect(scene.recorder->readError().has_value(), "the error is kept");
+  expect(scene.draw(25, 5) == SK_ColorRED,
+         "an invalid value leaves the property as it was");
+
+  scene.set("x", "0");
+  expect(!scene.read().has_value(), "a valid value reads again");
+  expect(!scene.recorder->readError().has_value(), "the error is cleared");
+  expect(scene.draw(5, 5) == SK_ColorRED, "the valid value is drawn");
+
+  scene.set("x", "'nope'");
+  expect(scene.read().has_value(),
+         "a failure after a success is reported again");
+
+  Scene unread(runtime, kMovingSquare);
+  unread.set("x", "'nope'");
+  unread.read();
+  expect(!unread.recorder->isReady(),
+         "not ready before a read of every value succeeds");
+  unread.set("x", "0");
+  unread.read();
+  expect(unread.recorder->isReady(), "ready after it");
+}
+
+void testSelector(jsi::Runtime &runtime) {
+  Scene scene(runtime, R"JS(
+    var position = sv({ x: 20 });
+    rect({ x: { __sv: position, __key: "x" }, y: 0, width: 10, height: 10,
+           color: "red" });
+    return { position: position, values: recorder.getSharedValues() };
+  )JS");
+  expect(!scene.read().has_value(), "a selector reads");
+  expect(scene.recorder->isReady(), "a selector makes the recording ready");
+  expect(scene.draw(25, 5) == SK_ColorRED, "the key of the value is read");
+
+  scene.set("position", "{ x: 0 }");
+  scene.read();
+  expect(scene.draw(5, 5) == SK_ColorRED, "the key follows the value");
+
+  for (const char *value : {"{}", "{ x: undefined }", "{ x: null }",
+                            "{ x: function () {} }", "5"}) {
+    scene.set("position", value);
+    expect(!scene.read().has_value(), "a missing key is not an error");
+    expect(scene.draw(5, 5) == SK_ColorRED,
+           "a missing key leaves the property as it was");
+  }
+}
+
+void testObjectValues(jsi::Runtime &runtime) {
+  // A path and a transform held by shared values.
+  Scene scene(runtime, R"JS(
+    var path = sv("M 0 0 L 10 0 L 10 10 L 0 10 Z");
+    var transform = sv([{ translateX: 0 }]);
+    recorder.saveGroup();
+    recorder.saveCTM({ transform: transform });
+    recorder.savePaint({ color: "red" }, false);
+    recorder.materializePaint();
+    recorder.drawPath({ path: path, start: 0, end: 1 });
+    recorder.restorePaint();
+    recorder.restoreCTM();
+    recorder.restoreGroup();
+    return { path: path, transform: transform,
+             values: recorder.getSharedValues() };
+  )JS");
+  scene.read();
+  expect(scene.draw(5, 5) == SK_ColorRED, "the path of the value is drawn");
+  scene.set("path", "'M 0 20 L 10 20 L 10 30 L 0 30 Z'");
+  scene.read();
+  expect(scene.draw(5, 5) == SK_ColorWHITE, "the path changed");
+  expect(scene.draw(5, 25) == SK_ColorRED, "the new path is drawn");
+  scene.set("transform", "[{ translateX: 20 }]");
+  scene.read();
+  expect(scene.draw(25, 25) == SK_ColorRED, "the transform is applied");
+}
+
+void testPicture(jsi::Runtime &runtime) {
+  // Offscreen: makePicture() reads the shared values the recording holds.
+  Scene scene(runtime, R"JS(
+    var x = sv(20);
+    rect({ x: x, y: 0, width: 10, height: 10, color: "red" });
+    var picture = recorder.makePicture();
+    var afterTaking = "no error";
+    recorder.getSharedValues();
+    try {
+      recorder.drawRect({ x: sv(0), y: 0, width: 10, height: 10 });
+    } catch (e) {
+      afterTaking = String(e.message);
+    }
+    return { picture: picture, afterTaking: afterTaking };
+  )JS");
+  expect(scene.recorder->isReady(), "makePicture() read the shared values");
+  expect(scene.draw(25, 5) == SK_ColorRED, "with their current values");
+  expect(scene.get("afterTaking")
+                 .asString(runtime)
+                 .utf8(runtime)
+                 .find("after getSharedValues") != std::string::npos,
+         "no shared value is recorded after getSharedValues()");
+
+  bool threw = false;
+  try {
+    Scene taken(runtime, R"JS(
+      rect({ x: sv(0), y: 0, width: 10, height: 10, color: "red" });
+      recorder.getSharedValues();
+      return { picture: recorder.makePicture() };
+    )JS");
+  } catch (const jsi::JSError &) {
+    threw = true;
+  }
+  expect(threw, "makePicture() throws once the values were taken unread");
+}
+
+} // namespace
+
+int main() {
+  auto hermes = facebook::hermes::makeHermesRuntime();
+  jsi::Runtime &runtime = *hermes;
+  testReads(runtime);
+  testStaticScene(runtime);
+  testSharedByProps(runtime);
+  testErrors(runtime);
+  testSelector(runtime);
+  testObjectValues(runtime);
+  testPicture(runtime);
+  if (failures > 0) {
+    return 1;
+  }
+  std::printf("RecorderTest: all checks passed\n");
+  return 0;
+}

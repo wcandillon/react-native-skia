@@ -7,127 +7,155 @@
 #include <vector>
 
 #include "Command.h"
-#include "Convertor.h"
 #include "DrawingCtx.h"
 #include "ImageFit.h"
+#include "PropTypes.h"
 
 #include "rnskia/RNSkAtlas.h"
 
+#include "include/core/SkBlurTypes.h"
 #include "include/core/SkContourMeasure.h"
+#include "include/core/SkFont.h"
+#include "include/core/SkImage.h"
 #include "include/core/SkPathBuilder.h"
+#include "include/core/SkPathUtils.h"
+#include "include/core/SkPicture.h"
+#include "include/core/SkRSXform.h"
 #include "include/core/SkStrokeRec.h"
+#include "include/core/SkTextBlob.h"
+#include "include/core/SkVertices.h"
+#include "include/effects/SkTrimPathEffect.h"
+#include "modules/skottie/include/Skottie.h"
+#include "modules/skparagraph/include/Paragraph.h"
+#include "modules/svg/include/SkSVGDOM.h"
 
 namespace RNSkia {
 
 struct CircleCmdProps {
-  std::optional<float> cx;
-  std::optional<float> cy;
-  std::optional<SkPoint> c;
-  float r;
+  Prop<std::optional<float>> cx;
+  Prop<std::optional<float>> cy;
+  Prop<std::optional<SkPoint>> c;
+  Prop<float> r;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("cx", cx);
+    reader("cy", cy);
+    reader("c", c);
+    reader("r", r);
+  }
 };
 
 class CircleCmd : public Command {
 public:
   CircleCmdProps props;
 
-  CircleCmd(jsi::Runtime &runtime, const jsi::Object &object,
-            Variables &variables)
-      : Command(CommandType::DrawCircle) {
-    convertProperty(runtime, object, "cx", props.cx, variables);
-    convertProperty(runtime, object, "cy", props.cy, variables);
-    convertProperty(runtime, object, "c", props.c, variables);
-    convertProperty(runtime, object, "r", props.r, variables);
+  template <typename Reader>
+  explicit CircleCmd(Reader &reader) : Command(CommandType::DrawCircle) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
     const auto &paint = ctx->getPaint();
-    if (props.c.has_value()) {
-      ctx->canvas->drawCircle(props.c.value(), props.r, paint);
+    const auto r = props.r.get(values);
+    if (const auto c = props.c.get(values)) {
+      ctx->canvas->drawCircle(c.value(), r, paint);
     } else {
-      auto cx = props.cx.value_or(0);
-      auto cy = props.cy.value_or(0);
-      auto r = props.r;
+      auto cx = props.cx.get(values).value_or(0);
+      auto cy = props.cy.get(values).value_or(0);
       ctx->canvas->drawCircle(cx, cy, r, paint);
     }
   }
 };
 
 struct RectCmdProps {
-  float x = 0;
-  float y = 0;
-  std::optional<float> width;
-  std::optional<float> height;
-  std::optional<SkRect> rect;
+  Prop<float> x;
+  Prop<float> y;
+  Prop<std::optional<float>> width;
+  Prop<std::optional<float>> height;
+  Prop<std::optional<SkRect>> rect;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("x", x);
+    reader("y", y);
+    reader("width", width);
+    reader("height", height);
+    reader("rect", rect);
+  }
 };
 
 class RectCmd : public Command {
 public:
   RectCmdProps props;
 
-  RectCmd(jsi::Runtime &runtime, const jsi::Object &object,
-          Variables &variables)
-      : Command(CommandType::DrawRect) {
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
-    convertProperty(runtime, object, "width", props.width, variables);
-    convertProperty(runtime, object, "height", props.height, variables);
-    convertProperty(runtime, object, "rect", props.rect, variables);
+  template <typename Reader>
+  explicit RectCmd(Reader &reader) : Command(CommandType::DrawRect) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    const auto &[x, y, width, height, rect] = props;
-    if (rect.has_value()) {
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    if (const auto rect = props.rect.get(values)) {
       ctx->canvas->drawRect(rect.value(), ctx->getPaint());
     } else {
-      auto rct = SkRect::MakeXYWH(x, y, width.value(), height.value());
+      auto rct = SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
+                                  props.width.get(values).value(),
+                                  props.height.get(values).value());
       ctx->canvas->drawRect(rct, ctx->getPaint());
     }
   }
 };
 
 struct PathCmdProps {
-  SkPath path;
-  float start;
-  float end;
-  std::optional<StrokeOpts> stroke;
-  std::optional<SkPathFillType> fillType;
+  Prop<SkPath> path;
+  Prop<float> start;
+  Prop<float> end;
+  Prop<std::optional<StrokeOpts>> stroke;
+  Prop<std::optional<SkPathFillType>> fillType;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("path", path);
+    reader("start", start);
+    reader("end", end);
+    reader("stroke", stroke);
+    reader("fillType", fillType);
+  }
 };
 
 class PathCmd : public Command {
 public:
   PathCmdProps props;
 
-  PathCmd(jsi::Runtime &runtime, const jsi::Object &object,
-          Variables &variables)
-      : Command(CommandType::DrawPath) {
-    convertProperty(runtime, object, "path", props.path, variables);
-    convertProperty(runtime, object, "start", props.start, variables);
-    convertProperty(runtime, object, "end", props.end, variables);
-    convertProperty(runtime, object, "stroke", props.stroke, variables);
-    convertProperty(runtime, object, "fillType", props.fillType, variables);
+  template <typename Reader>
+  explicit PathCmd(Reader &reader) : Command(CommandType::DrawPath) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &path = props.path.get(values);
+    const auto strokeOpts = props.stroke.get(values);
+    const auto fillType = props.fillType.get(values);
     // Saturate start and end values (clamp between 0 and 1)
-    float start = std::clamp(props.start, 0.0f, 1.0f);
-    float end = std::clamp(props.end, 0.0f, 1.0f);
+    float start = std::clamp(props.start.get(values), 0.0f, 1.0f);
+    float end = std::clamp(props.end.get(values), 0.0f, 1.0f);
 
     // Check conditions that require path mutation
     bool hasStartOffset = start != 0.0f;
     bool hasEndOffset = end != 1.0f;
-    bool hasStrokeOptions = props.stroke.has_value();
-    bool hasFillType = props.fillType.has_value();
+    bool hasStrokeOptions = strokeOpts.has_value();
+    bool hasFillType = fillType.has_value();
     bool willMutatePath =
         hasStartOffset || hasEndOffset || hasStrokeOptions || hasFillType;
 
     if (!willMutatePath) {
       // Draw the recorded path directly
-      ctx->canvas->drawPath(props.path, ctx->getPaint());
+      ctx->canvas->drawPath(path, ctx->getPaint());
       return;
     }
 
     // Create a filtered path for modifications
-    SkPath filteredPath(props.path);
+    SkPath filteredPath(path);
 
     // Handle path trimming
     if (hasStartOffset || hasEndOffset) {
@@ -151,12 +179,12 @@ public:
 
     // Set fill type
     if (hasFillType) {
-      filteredPath.setFillType(props.fillType.value());
+      filteredPath.setFillType(fillType.value());
     }
 
     // Handle stroke options
     if (hasStrokeOptions) {
-      const auto &stroke = props.stroke.value();
+      const auto &stroke = strokeOpts.value();
       SkPaint strokePaint;
       // A default SkPaint is fill-style, and FillPathWithPaint only
       // outlines a paint that strokes.
@@ -196,50 +224,60 @@ public:
 };
 
 struct LineCmdProps {
-  SkPoint p1;
-  SkPoint p2;
+  Prop<SkPoint> p1;
+  Prop<SkPoint> p2;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("p1", p1);
+    reader("p2", p2);
+  }
 };
 
 class LineCmd : public Command {
 public:
   LineCmdProps props;
 
-  LineCmd(jsi::Runtime &runtime, const jsi::Object &object,
-          Variables &variables)
-      : Command(CommandType::DrawLine) {
-    convertProperty(runtime, object, "p1", props.p1, variables);
-    convertProperty(runtime, object, "p2", props.p2, variables);
+  template <typename Reader>
+  explicit LineCmd(Reader &reader) : Command(CommandType::DrawLine) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    ctx->canvas->drawLine(props.p1.x(), props.p1.y(), props.p2.x(),
-                          props.p2.y(), ctx->getPaint());
+  void play(DrawingCtx *ctx) const override {
+    const auto p1 = props.p1.get(ctx->values);
+    const auto p2 = props.p2.get(ctx->values);
+    ctx->canvas->drawLine(p1.x(), p1.y(), p2.x(), p2.y(), ctx->getPaint());
   }
 };
 
 struct TextPathProps {
-  std::optional<SkFont> font;
-  std::string text;
-  SkPath path;
-  float initialOffset;
+  Prop<std::optional<SkFont>> font;
+  Prop<std::string> text;
+  Prop<SkPath> path;
+  Prop<float> initialOffset;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("font", font);
+    reader("text", text);
+    reader("path", path);
+    reader("initialOffset", initialOffset);
+  }
 };
 
 class TextPathCmd : public Command {
 public:
   TextPathProps props;
 
-  TextPathCmd(jsi::Runtime &runtime, const jsi::Object &object,
-              Variables &variables)
-      : Command(CommandType::DrawTextPath) {
-    convertProperty(runtime, object, "font", props.font, variables);
-    convertProperty(runtime, object, "text", props.text, variables);
-    convertProperty(runtime, object, "path", props.path, variables);
-    convertProperty(runtime, object, "initialOffset", props.initialOffset,
-                    variables);
+  template <typename Reader>
+  explicit TextPathCmd(Reader &reader) : Command(CommandType::DrawTextPath) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    const auto &[font, text, path, initialOffset] = props;
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &font = props.font.get(values);
+    const auto &text = props.text.get(values);
+    const auto &path = props.path.get(values);
+    const auto initialOffset = props.initialOffset.get(values);
     // Number of bytes of text that end up on the path
     size_t textLength = text.length();
     if (font.has_value()) {
@@ -319,27 +357,32 @@ public:
 };
 
 struct TextCmdProps {
-  std::optional<SkFont> font;
-  std::string text;
-  float x;
-  float y;
+  Prop<std::optional<SkFont>> font;
+  Prop<std::string> text;
+  Prop<float> x;
+  Prop<float> y;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("font", font);
+    reader("text", text);
+    reader("x", x);
+    reader("y", y);
+  }
 };
 
 class TextCmd : public Command {
 public:
   TextCmdProps props;
 
-  TextCmd(jsi::Runtime &runtime, const jsi::Object &object,
-          Variables &variables)
-      : Command(CommandType::DrawText) {
-    convertProperty(runtime, object, "font", props.font, variables);
-    convertProperty(runtime, object, "text", props.text, variables);
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
+  template <typename Reader>
+  explicit TextCmd(Reader &reader) : Command(CommandType::DrawText) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    const auto &[font, text, x, y] = props;
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &font = props.font.get(values);
+    const auto &text = props.text.get(values);
     if (!font.has_value()) {
       return;
     }
@@ -347,36 +390,63 @@ public:
     // that Graphite finds the glyph runs it made for it on the previous frame
     // (it caches them by blob, under any whole pixel translation) and their
     // glyphs in its atlas: drawSimpleText() shapes the text and looks up
-    // every glyph again on each frame. Played under the recorder's lock.
-    if (_blob == nullptr || _blobText != text || _blobFont != font.value()) {
-      _blob = SkTextBlob::MakeFromText(text.c_str(), text.length(),
-                                       font.value(), SkTextEncoding::kUTF8);
-      _blobText = text;
-      _blobFont = font.value();
+    // every glyph again on each frame.
+    sk_sp<SkTextBlob> blob;
+    if (ctx->cache != nullptr) {
+      auto &cached = ctx->cache->entry<Blob>(index);
+      if (cached.blob == nullptr || cached.text != text ||
+          cached.font != font.value()) {
+        cached.blob = makeBlob(text, font.value());
+        cached.text = text;
+        cached.font = font.value();
+      }
+      blob = cached.blob;
+    } else {
+      blob = makeBlob(text, font.value());
     }
     // No blob for a text without glyphs.
-    if (_blob != nullptr) {
-      ctx->canvas->drawTextBlob(_blob, x, y, ctx->getPaint());
+    if (blob != nullptr) {
+      ctx->canvas->drawTextBlob(blob, props.x.get(values), props.y.get(values),
+                                ctx->getPaint());
     }
   }
 
 private:
-  sk_sp<SkTextBlob> _blob;
-  std::string _blobText;
-  SkFont _blobFont;
+  struct Blob : ReplayCache::Entry {
+    sk_sp<SkTextBlob> blob;
+    std::string text;
+    SkFont font;
+  };
+
+  static sk_sp<SkTextBlob> makeBlob(const std::string &text,
+                                    const SkFont &font) {
+    return SkTextBlob::MakeFromText(text.c_str(), text.length(), font,
+                                    SkTextEncoding::kUTF8);
+  }
 };
 
 struct BoxShadowCmdProps {
-  float dx = 0;
-  float dy = 0;
-  float spread = 0;
-  float blur = 0;
-  std::optional<SkColor> color;
-  std::optional<bool> inner;
+  Prop<float> dx;
+  Prop<float> dy;
+  Prop<float> spread;
+  Prop<float> blur;
+  Prop<std::optional<SkColor>> color;
+  Prop<std::optional<bool>> inner;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("dx", dx);
+    reader("dy", dy);
+    reader("spread", spread);
+    reader("blur", blur);
+    reader("color", color);
+    reader("inner", inner);
+  }
 };
 
 struct BoxCmdProps {
-  std::variant<SkRect, SkRRect> box;
+  Prop<std::variant<SkRect, SkRRect>> box;
+
+  template <typename Reader> void read(Reader &reader) { reader("box", box); }
 };
 
 class BoxCmd : public Command {
@@ -385,8 +455,8 @@ public:
   std::vector<BoxShadowCmdProps> shadows;
 
   // Helper function to inflate RRect (deflate is just negative inflation)
-  SkRRect inflate(const SkRRect &box, float dx, float dy, float tx = 0,
-                  float ty = 0) {
+  static SkRRect inflate(const SkRRect &box, float dx, float dy, float tx = 0,
+                         float ty = 0) {
     const auto &rect = box.rect();
     SkRect newRect =
         SkRect::MakeXYWH(rect.x() - dx + tx, rect.y() - dy + ty,
@@ -397,63 +467,51 @@ public:
     return result;
   }
 
-  SkRRect deflate(const SkRRect &box, float dx, float dy, float tx = 0,
-                  float ty = 0) {
+  static SkRRect deflate(const SkRRect &box, float dx, float dy, float tx = 0,
+                         float ty = 0) {
     return inflate(box, -dx, -dy, tx, ty);
   }
 
-  BoxCmd(jsi::Runtime &runtime, const jsi::Object &object,
-         const jsi::Array &shadowsArray, Variables &variables)
-      : Command(CommandType::DrawBox) {
-
-    convertProperty(runtime, object, "box", props.box, variables);
-    size_t shadowCount = shadowsArray.size(runtime);
-    shadows.reserve(shadowCount);
-
-    for (size_t i = 0; i < shadowCount; i++) {
-      auto shadowObj =
-          shadowsArray.getValueAtIndex(runtime, i).asObject(runtime);
-
-      // Create shadow directly in vector to avoid copy
-      shadows.emplace_back();
-      BoxShadowCmdProps &shadow = shadows.back();
-
-      convertProperty(runtime, shadowObj, "dx", shadow.dx, variables);
-      convertProperty(runtime, shadowObj, "dy", shadow.dy, variables);
-      convertProperty(runtime, shadowObj, "spread", shadow.spread, variables);
-      convertProperty(runtime, shadowObj, "blur", shadow.blur, variables);
-      convertProperty(runtime, shadowObj, "color", shadow.color, variables);
-      convertProperty(runtime, shadowObj, "inner", shadow.inner, variables);
-    }
+  template <typename Reader>
+  explicit BoxCmd(Reader &reader) : Command(CommandType::DrawBox) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
+  /** Adds a shadow (a <BoxShadow> child of the box), read from its props. */
+  template <typename Reader> void addShadow(Reader &reader) {
+    shadows.emplace_back().read(reader);
+  }
+
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
 
     // Get current paint properties
     const auto &paint = ctx->getPaint();
     float opacity = paint.getAlphaf();
 
     // Convert box to RRect if needed
+    const auto boxProp = props.box.get(values);
     SkRRect box;
-    if (std::holds_alternative<SkRect>(props.box)) {
-      auto rect = std::get<SkRect>(props.box);
+    if (std::holds_alternative<SkRect>(boxProp)) {
+      auto rect = std::get<SkRect>(boxProp);
       box.setRectXY(rect, 0, 0);
     } else {
-      box = std::get<SkRRect>(props.box);
+      box = std::get<SkRRect>(boxProp);
     }
 
     // Draw outer shadows first
     for (const auto &shadow : shadows) {
-      if (!shadow.inner.value_or(false)) {
+      if (!shadow.inner.get(values).value_or(false)) {
+        const auto spread = shadow.spread.get(values);
         SkPaint shadowPaint;
         shadowPaint.setAntiAlias(true);
-        shadowPaint.setColor(shadow.color.value_or(SK_ColorBLACK));
+        shadowPaint.setColor(shadow.color.get(values).value_or(SK_ColorBLACK));
         shadowPaint.setAlphaf(opacity * shadowPaint.getAlphaf());
         shadowPaint.setMaskFilter(SkMaskFilter::MakeBlur(
-            SkBlurStyle::kNormal_SkBlurStyle, shadow.blur, true));
+            SkBlurStyle::kNormal_SkBlurStyle, shadow.blur.get(values), true));
 
-        auto shadowBox =
-            inflate(box, shadow.spread, shadow.spread, shadow.dx, shadow.dy);
+        auto shadowBox = inflate(box, spread, spread, shadow.dx.get(values),
+                                 shadow.dy.get(values));
         ctx->canvas->drawRRect(shadowBox, shadowPaint);
       }
     }
@@ -463,7 +521,10 @@ public:
 
     // Draw inner shadows
     for (const auto &shadow : shadows) {
-      if (shadow.inner.value_or(false)) {
+      if (shadow.inner.get(values).value_or(false)) {
+        const auto spread = shadow.spread.get(values);
+        const auto dx = shadow.dx.get(values);
+        const auto dy = shadow.dy.get(values);
         ctx->canvas->save();
 
         // Clip to box bounds
@@ -471,15 +532,14 @@ public:
 
         SkPaint shadowPaint;
         shadowPaint.setAntiAlias(true);
-        shadowPaint.setColor(shadow.color.value_or(SK_ColorBLACK));
+        shadowPaint.setColor(shadow.color.get(values).value_or(SK_ColorBLACK));
         shadowPaint.setAlphaf(opacity * shadowPaint.getAlphaf());
         shadowPaint.setMaskFilter(SkMaskFilter::MakeBlur(
-            SkBlurStyle::kNormal_SkBlurStyle, shadow.blur, true));
+            SkBlurStyle::kNormal_SkBlurStyle, shadow.blur.get(values), true));
 
         // Calculate shadow bounds
-        float delta = 10 + std::max(std::abs(shadow.dx), std::abs(shadow.dy));
-        auto inner =
-            deflate(box, shadow.spread, shadow.spread, shadow.dx, shadow.dy);
+        float delta = 10 + std::max(std::abs(dx), std::abs(dy));
+        auto inner = deflate(box, spread, spread, dx, dy);
         auto outer = inflate(box, delta, delta);
 
         ctx->canvas->drawDRRect(outer, inner, shadowPaint);
@@ -490,47 +550,55 @@ public:
 };
 
 struct ImageCmdProps {
-  float x = 0;
-  float y = 0;
-  std::optional<float> width;
-  std::optional<float> height;
-  std::optional<SkRect> rect;
-  std::string fit;
-  std::optional<sk_sp<SkImage>> image;
-  std::optional<SkSamplingOptions> sampling;
+  Prop<float> x;
+  Prop<float> y;
+  Prop<std::optional<float>> width;
+  Prop<std::optional<float>> height;
+  Prop<std::optional<SkRect>> rect;
+  Prop<std::string> fit;
+  Prop<std::optional<sk_sp<SkImage>>> image;
+  Prop<std::optional<SkSamplingOptions>> sampling;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("rect", rect);
+    reader("image", image);
+    reader("sampling", sampling);
+    reader("fit", fit);
+    reader("x", x);
+    reader("y", y);
+    reader("width", width);
+    reader("height", height);
+  }
 };
 
 class ImageCmd : public Command {
 public:
   ImageCmdProps props;
 
-  ImageCmd(jsi::Runtime &runtime, const jsi::Object &object,
-           Variables &variables)
-      : Command(CommandType::DrawImage) {
-    convertProperty(runtime, object, "rect", props.rect, variables);
-    convertProperty(runtime, object, "image", props.image, variables);
-    convertProperty(runtime, object, "sampling", props.sampling, variables);
-
-    convertProperty(runtime, object, "fit", props.fit, variables);
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
-    convertProperty(runtime, object, "width", props.width, variables);
-    convertProperty(runtime, object, "height", props.height, variables);
-    convertProperty(runtime, object, "rect", props.rect, variables);
+  template <typename Reader>
+  explicit ImageCmd(Reader &reader) : Command(CommandType::DrawImage) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    const auto &[x, y, width, height, rect, fit, image, sampling] = props;
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &image = props.image.get(values);
     if (image.has_value()) {
       const auto &img = image.value();
+      const auto rect = props.rect.get(values);
+      const auto width = props.width.get(values);
+      const auto height = props.height.get(values);
+      const auto &sampling = props.sampling.get(values);
       auto hasRect =
           rect.has_value() || (width.has_value() && height.has_value());
       if (hasRect) {
         auto src = SkRect::MakeXYWH(0, 0, img->width(), img->height());
-        auto dst = rect.has_value()
-                       ? rect.value()
-                       : SkRect::MakeXYWH(x, y, width.value(), height.value());
-        auto rects = RNSkiaImage::fitRects(fit, src, dst);
+        auto dst =
+            rect.has_value()
+                ? rect.value()
+                : SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
+                                   width.value(), height.value());
+        auto rects = RNSkiaImage::fitRects(props.fit.get(values), src, dst);
         ctx->canvas->drawImageRect(
             img, rects.src, rects.dst,
             sampling.value_or(SkSamplingOptions(SkFilterMode::kLinear)),
@@ -544,452 +612,525 @@ public:
 };
 
 struct PointsCmdProps {
-  std::vector<SkPoint> points;
-  SkCanvas::PointMode mode;
+  Prop<std::vector<SkPoint>> points;
+  Prop<SkCanvas::PointMode> mode;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("points", points);
+    reader("mode", mode);
+  }
 };
 
 class PointsCmd : public Command {
 public:
   PointsCmdProps props;
 
-  PointsCmd(jsi::Runtime &runtime, const jsi::Object &object,
-            Variables &variables)
-      : Command(CommandType::DrawPoints) {
-    convertProperty(runtime, object, "points", props.points, variables);
-    convertProperty(runtime, object, "mode", props.mode, variables);
+  template <typename Reader>
+  explicit PointsCmd(Reader &reader) : Command(CommandType::DrawPoints) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    auto points = SkSpan(props.points.data(), props.points.size());
-    ctx->canvas->drawPoints(props.mode, points, ctx->getPaint());
+  void play(DrawingCtx *ctx) const override {
+    const auto &list = props.points.get(ctx->values);
+    auto points = SkSpan(list.data(), list.size());
+    ctx->canvas->drawPoints(props.mode.get(ctx->values), points,
+                            ctx->getPaint());
   }
 };
 
 struct RRectCmdProps {
-  std::optional<SkRRect> rect;
-  float x = 0;
-  float y = 0;
-  std::optional<float> width;
-  std::optional<float> height;
-  std::optional<Radius> r;
+  Prop<std::optional<SkRRect>> rect;
+  Prop<float> x;
+  Prop<float> y;
+  Prop<std::optional<float>> width;
+  Prop<std::optional<float>> height;
+  Prop<std::optional<Radius>> r;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("rect", rect);
+    reader("x", x);
+    reader("y", y);
+    reader("width", width);
+    reader("height", height);
+    reader("r", r);
+  }
 };
 
 class RRectCmd : public Command {
 public:
   RRectCmdProps props;
 
-  RRectCmd(jsi::Runtime &runtime, const jsi::Object &object,
-           Variables &variables)
-      : Command(CommandType::DrawRRect) {
-    convertProperty(runtime, object, "rect", props.rect, variables);
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
-    convertProperty(runtime, object, "width", props.width, variables);
-    convertProperty(runtime, object, "height", props.height, variables);
-    convertProperty(runtime, object, "r", props.r, variables);
+  template <typename Reader>
+  explicit RRectCmd(Reader &reader) : Command(CommandType::DrawRRect) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    const auto &[rect, x, y, width, height, r] = props;
-    if (rect.has_value()) {
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    if (const auto rect = props.rect.get(values)) {
       ctx->canvas->drawRRect(rect.value(), ctx->getPaint());
     } else {
+      const auto width = props.width.get(values);
+      const auto height = props.height.get(values);
+      const auto r = props.r.get(values);
       if (!width.has_value() || !height.has_value() || !r.has_value()) {
         throw std::runtime_error("Invalid properties for rounded rect");
       }
       auto rct = SkRRect::MakeRectXY(
-          SkRect::MakeXYWH(x, y, width.value(), height.value()), r.value().rX,
-          r.value().rY);
+          SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
+                           width.value(), height.value()),
+          r.value().rX, r.value().rY);
       ctx->canvas->drawRRect(rct, ctx->getPaint());
     }
   }
 };
 
 struct OvalCmdProps {
-  std::optional<SkRect> rect;
-  float x = 0;
-  float y = 0;
-  std::optional<float> width;
-  std::optional<float> height;
+  Prop<std::optional<SkRect>> rect;
+  Prop<float> x;
+  Prop<float> y;
+  Prop<std::optional<float>> width;
+  Prop<std::optional<float>> height;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("x", x);
+    reader("y", y);
+    reader("width", width);
+    reader("height", height);
+    reader("rect", rect);
+  }
 };
 
 class OvalCmd : public Command {
 public:
   OvalCmdProps props;
 
-  OvalCmd(jsi::Runtime &runtime, const jsi::Object &object,
-          Variables &variables)
-      : Command(CommandType::DrawOval) {
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
-    convertProperty(runtime, object, "width", props.width, variables);
-    convertProperty(runtime, object, "height", props.height, variables);
-    convertProperty(runtime, object, "rect", props.rect, variables);
+  template <typename Reader>
+  explicit OvalCmd(Reader &reader) : Command(CommandType::DrawOval) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    const auto &[rect, x, y, width, height] = props;
-    if (rect.has_value()) {
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    if (const auto rect = props.rect.get(values)) {
       ctx->canvas->drawOval(rect.value(), ctx->getPaint());
     } else {
+      const auto width = props.width.get(values);
+      const auto height = props.height.get(values);
       if (!width.has_value() || !height.has_value()) {
         throw std::runtime_error("Invalid properties received for Oval");
       }
-      auto rct = SkRect::MakeXYWH(x, y, width.value(), height.value());
+      auto rct = SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
+                                  width.value(), height.value());
       ctx->canvas->drawOval(rct, ctx->getPaint());
     }
   }
 };
 
 struct PatchCmdProps {
-  Patch patch;
-  std::optional<std::vector<SkColor>> colors;
-  std::optional<std::vector<SkPoint>> texture;
-  std::optional<SkBlendMode> blendMode;
+  Prop<Patch> patch;
+  Prop<std::optional<std::vector<SkColor>>> colors;
+  Prop<std::optional<std::vector<SkPoint>>> texture;
+  Prop<std::optional<SkBlendMode>> blendMode;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("patch", patch);
+    reader("colors", colors);
+    reader("texture", texture);
+    reader("blendMode", blendMode);
+  }
 };
 
 class PatchCmd : public Command {
 public:
   PatchCmdProps props;
 
-  PatchCmd(jsi::Runtime &runtime, const jsi::Object &object,
-           Variables &variables)
-      : Command(CommandType::DrawPatch) {
-    convertProperty(runtime, object, "patch", props.patch, variables);
-    convertProperty(runtime, object, "colors", props.colors, variables);
-    convertProperty(runtime, object, "texture", props.texture, variables);
-    convertProperty(runtime, object, "blendMode", props.blendMode, variables);
+  template <typename Reader>
+  explicit PatchCmd(Reader &reader) : Command(CommandType::DrawPatch) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto patch = props.patch.get(values);
+    const auto &colors = props.colors.get(values);
+    const auto &texture = props.texture.get(values);
     // Validate colors array has exactly 4 colors if provided
-    if (props.colors.has_value() && props.colors.value().size() != 4) {
+    if (colors.has_value() && colors.value().size() != 4) {
       throw std::invalid_argument(
           "Colors array for patch must have exactly 4 colors");
     }
 
     // Validate texture array has exactly 4 points if provided
-    if (props.texture.has_value() && props.texture.value().size() != 4) {
+    if (texture.has_value() && texture.value().size() != 4) {
       throw std::invalid_argument(
           "Texture coordinates array for patch must have exactly 4 points");
     }
 
     // Determine default blend mode based on presence of colors
-    SkBlendMode defaultBlendMode = props.colors.has_value()
-                                       ? SkBlendMode::kDstOver
-                                       : SkBlendMode::kSrcOver;
+    SkBlendMode defaultBlendMode =
+        colors.has_value() ? SkBlendMode::kDstOver : SkBlendMode::kSrcOver;
 
     ctx->canvas->drawPatch(
-        props.patch.data(),
-        props.colors.has_value() ? props.colors.value().data() : nullptr,
-        props.texture.has_value() ? props.texture.value().data() : nullptr,
-        props.blendMode.value_or(defaultBlendMode), ctx->getPaint());
+        patch.data(), colors.has_value() ? colors.value().data() : nullptr,
+        texture.has_value() ? texture.value().data() : nullptr,
+        props.blendMode.get(values).value_or(defaultBlendMode),
+        ctx->getPaint());
   }
 };
 
 struct VerticesCmdProps {
-  std::vector<SkPoint> vertices;
-  std::optional<std::vector<SkColor>> colors;
-  std::optional<std::vector<SkPoint>> textures;
-  SkVertices::VertexMode mode;
-  std::optional<SkBlendMode> blendMode;
-  std::optional<std::vector<uint16_t>> indices;
+  Prop<std::vector<SkPoint>> vertices;
+  Prop<std::optional<std::vector<SkColor>>> colors;
+  Prop<std::optional<std::vector<SkPoint>>> textures;
+  Prop<SkVertices::VertexMode> mode;
+  Prop<std::optional<SkBlendMode>> blendMode;
+  Prop<std::optional<std::vector<uint16_t>>> indices;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("vertices", vertices);
+    reader("colors", colors);
+    reader("textures", textures);
+    reader("mode", mode);
+    reader("blendMode", blendMode);
+    reader("indices", indices);
+  }
 };
 
 class VerticesCmd : public Command {
 public:
   VerticesCmdProps props;
 
-  VerticesCmd(jsi::Runtime &runtime, const jsi::Object &object,
-              Variables &variables)
-      : Command(CommandType::DrawVertices) {
-    convertProperty(runtime, object, "vertices", props.vertices, variables);
-    convertProperty(runtime, object, "colors", props.colors, variables);
-    convertProperty(runtime, object, "textures", props.textures, variables);
-    convertProperty(runtime, object, "mode", props.mode, variables);
-    convertProperty(runtime, object, "blendMode", props.blendMode, variables);
-    convertProperty(runtime, object, "indices", props.indices, variables);
+  template <typename Reader>
+  explicit VerticesCmd(Reader &reader) : Command(CommandType::DrawVertices) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &positions = props.vertices.get(values);
+    const auto &colors = props.colors.get(values);
+    const auto &textures = props.textures.get(values);
+    const auto &indices = props.indices.get(values);
     // Create vertices using MakeCopy
-    auto vertices = SkVertices::MakeCopy(
-        props.mode, static_cast<int>(props.vertices.size()),
-        props.vertices.data(),
-        props.textures.has_value() ? props.textures.value().data() : nullptr,
-        props.colors.has_value() ? props.colors.value().data() : nullptr,
-        props.indices.has_value()
-            ? static_cast<int>(props.indices.value().size())
-            : 0,
-        props.indices.has_value() ? props.indices.value().data() : nullptr);
+    auto vertices = derive<sk_sp<SkVertices>>(ctx, [&]() {
+      return SkVertices::MakeCopy(
+          props.mode.get(values), static_cast<int>(positions.size()),
+          positions.data(),
+          textures.has_value() ? textures.value().data() : nullptr,
+          colors.has_value() ? colors.value().data() : nullptr,
+          indices.has_value() ? static_cast<int>(indices.value().size()) : 0,
+          indices.has_value() ? indices.value().data() : nullptr);
+    });
 
     // Determine blend mode - use DstOver if colors are provided, SrcOver
     // otherwise
-    const auto defaultBlendMode = props.colors.has_value()
-                                      ? SkBlendMode::kDstOver
-                                      : SkBlendMode::kSrcOver;
+    const auto defaultBlendMode =
+        colors.has_value() ? SkBlendMode::kDstOver : SkBlendMode::kSrcOver;
 
     // Draw the vertices with the determined blend mode
     ctx->canvas->drawVertices(
-        vertices, props.blendMode.value_or(defaultBlendMode), ctx->getPaint());
+        vertices, props.blendMode.get(values).value_or(defaultBlendMode),
+        ctx->getPaint());
   }
 };
 
 struct DiffRectCmdProps {
-  SkRRect outer;
-  SkRRect inner;
+  Prop<SkRRect> outer;
+  Prop<SkRRect> inner;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("outer", outer);
+    reader("inner", inner);
+  }
 };
 
 class DiffRectCmd : public Command {
 public:
   DiffRectCmdProps props;
 
-  DiffRectCmd(jsi::Runtime &runtime, const jsi::Object &object,
-              Variables &variables)
-      : Command(CommandType::DrawDiffRect) {
-    convertProperty(runtime, object, "outer", props.outer, variables);
-    convertProperty(runtime, object, "inner", props.inner, variables);
+  template <typename Reader>
+  explicit DiffRectCmd(Reader &reader) : Command(CommandType::DrawDiffRect) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    ctx->canvas->drawDRRect(props.outer, props.inner, ctx->getPaint());
+  void play(DrawingCtx *ctx) const override {
+    ctx->canvas->drawDRRect(props.outer.get(ctx->values),
+                            props.inner.get(ctx->values), ctx->getPaint());
   }
 };
 
 struct TextBlobCmdProps {
-  sk_sp<SkTextBlob> blob;
-  float x;
-  float y;
+  Prop<sk_sp<SkTextBlob>> blob;
+  Prop<float> x;
+  Prop<float> y;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("blob", blob);
+    reader("x", x);
+    reader("y", y);
+  }
 };
 
 class TextBlobCmd : public Command {
 public:
   TextBlobCmdProps props;
 
-  TextBlobCmd(jsi::Runtime &runtime, const jsi::Object &object,
-              Variables &variables)
-      : Command(CommandType::DrawTextBlob) {
-    convertProperty(runtime, object, "blob", props.blob, variables);
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
+  template <typename Reader>
+  explicit TextBlobCmd(Reader &reader) : Command(CommandType::DrawTextBlob) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    ctx->canvas->drawTextBlob(props.blob, props.x, props.y, ctx->getPaint());
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    ctx->canvas->drawTextBlob(props.blob.get(values), props.x.get(values),
+                              props.y.get(values), ctx->getPaint());
   }
 };
 
 struct GlyphsCmdProps {
-  std::optional<SkFont> font;
-  float x;
-  float y;
-  GlyphData glyphs;
+  Prop<std::optional<SkFont>> font;
+  Prop<float> x;
+  Prop<float> y;
+  Prop<GlyphData> glyphs;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("font", font);
+    reader("x", x);
+    reader("y", y);
+    reader("glyphs", glyphs);
+  }
 };
 
 class GlyphsCmd : public Command {
 public:
   GlyphsCmdProps props;
 
-  GlyphsCmd(jsi::Runtime &runtime, const jsi::Object &object,
-            Variables &variables)
-      : Command(CommandType::DrawGlyphs) {
-    convertProperty(runtime, object, "font", props.font, variables);
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
-    convertProperty(runtime, object, "glyphs", props.glyphs, variables);
+  template <typename Reader>
+  explicit GlyphsCmd(Reader &reader) : Command(CommandType::DrawGlyphs) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    if (props.font.has_value()) {
-      auto glyphs =
-          SkSpan(props.glyphs.glyphIds.data(), props.glyphs.glyphIds.size());
-      auto positions =
-          SkSpan(props.glyphs.positions.data(), props.glyphs.positions.size());
-      ctx->canvas->drawGlyphs(glyphs, positions,
-                              SkPoint::Make(props.x, props.y),
-                              props.font.value(), ctx->getPaint());
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &font = props.font.get(values);
+    if (font.has_value()) {
+      const auto &data = props.glyphs.get(values);
+      auto glyphs = SkSpan(data.glyphIds.data(), data.glyphIds.size());
+      auto positions = SkSpan(data.positions.data(), data.positions.size());
+      ctx->canvas->drawGlyphs(
+          glyphs, positions,
+          SkPoint::Make(props.x.get(values), props.y.get(values)), font.value(),
+          ctx->getPaint());
     }
   }
 };
 
 struct PictureCmdProps {
-  sk_sp<SkPicture> picture;
+  Prop<sk_sp<SkPicture>> picture;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("picture", picture);
+  }
 };
 
 class PictureCmd : public Command {
 public:
   PictureCmdProps props;
 
-  PictureCmd(jsi::Runtime &runtime, const jsi::Object &object,
-             Variables &variables)
-      : Command(CommandType::DrawPicture) {
-    convertProperty(runtime, object, "picture", props.picture, variables);
+  template <typename Reader>
+  explicit PictureCmd(Reader &reader) : Command(CommandType::DrawPicture) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    ctx->canvas->drawPicture(props.picture);
+  void play(DrawingCtx *ctx) const override {
+    ctx->canvas->drawPicture(props.picture.get(ctx->values));
   }
 };
 
 struct ImageSVGCmdProps {
-  sk_sp<SkSVGDOM> svg;
-  std::optional<float> x;
-  std::optional<float> y;
-  std::optional<float> width;
-  std::optional<float> height;
-  std::optional<SkRect> rect;
+  Prop<sk_sp<SkSVGDOM>> svg;
+  Prop<std::optional<float>> x;
+  Prop<std::optional<float>> y;
+  Prop<std::optional<float>> width;
+  Prop<std::optional<float>> height;
+  Prop<std::optional<SkRect>> rect;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("svg", svg);
+    reader("x", x);
+    reader("y", y);
+    reader("width", width);
+    reader("height", height);
+    reader("rect", rect);
+  }
 };
 
 class ImageSVGCmd : public Command {
 public:
   ImageSVGCmdProps props;
 
-  ImageSVGCmd(jsi::Runtime &runtime, const jsi::Object &object,
-              Variables &variables)
-      : Command(CommandType::DrawImageSVG) {
-    // Convert other properties
-    convertProperty(runtime, object, "svg", props.svg, variables);
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
-    convertProperty(runtime, object, "width", props.width, variables);
-    convertProperty(runtime, object, "height", props.height, variables);
-    convertProperty(runtime, object, "rect", props.rect, variables);
+  template <typename Reader>
+  explicit ImageSVGCmd(Reader &reader) : Command(CommandType::DrawImageSVG) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    if (props.svg != nullptr) {
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &svg = props.svg.get(values);
+    if (svg != nullptr) {
+      // The container size is set on the document itself.
+      const auto lock = ctx->lockStatefulResources();
       ctx->canvas->save();
 
-      if (props.rect.has_value()) {
+      if (const auto rectProp = props.rect.get(values)) {
         // If rect is provided, use it for translation and container size
-        auto rect = props.rect.value();
+        auto rect = rectProp.value();
         ctx->canvas->translate(rect.x(), rect.y());
-        props.svg->setContainerSize(SkSize::Make(rect.width(), rect.height()));
+        svg->setContainerSize(SkSize::Make(rect.width(), rect.height()));
       } else {
         // Otherwise use individual x, y, width, height properties
-        float x = props.x.value_or(-1);
-        float y = props.y.value_or(-1);
-        float width = props.width.value_or(-1);
-        float height = props.height.value_or(-1);
+        float x = props.x.get(values).value_or(-1);
+        float y = props.y.get(values).value_or(-1);
+        float width = props.width.get(values).value_or(-1);
+        float height = props.height.get(values).value_or(-1);
 
         if (x != -1 && y != -1) {
           ctx->canvas->translate(x, y);
         }
 
         if (width != -1 && height != -1) {
-          props.svg->setContainerSize(SkSize::Make(width, height));
+          svg->setContainerSize(SkSize::Make(width, height));
         }
       }
 
       // Render the SVG
-      props.svg->render(ctx->canvas);
+      svg->render(ctx->canvas);
       ctx->canvas->restore();
     }
   }
 };
 
 struct ParagraphCmdProps {
-  std::shared_ptr<JsiSkParagraph> paragraph;
-  float x;
-  float y;
-  float width;
+  Prop<std::shared_ptr<skia::textlayout::Paragraph>> paragraph;
+  Prop<float> x;
+  Prop<float> y;
+  Prop<float> width;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("paragraph", paragraph);
+    reader("x", x);
+    reader("y", y);
+    reader("width", width);
+  }
 };
 
 class ParagraphCmd : public Command {
 public:
   ParagraphCmdProps props;
 
-  ParagraphCmd(jsi::Runtime &runtime, const jsi::Object &object,
-               Variables &variables)
-      : Command(CommandType::DrawParagraph) {
-    convertProperty(runtime, object, "paragraph", props.paragraph, variables);
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
-    convertProperty(runtime, object, "width", props.width, variables);
+  template <typename Reader>
+  explicit ParagraphCmd(Reader &reader) : Command(CommandType::DrawParagraph) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    if (props.paragraph) {
-      auto paragraph = props.paragraph->getObject();
-      paragraph->layout(props.width);
-      paragraph->paint(ctx->canvas, props.x, props.y);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &paragraph = props.paragraph.get(values);
+    if (paragraph) {
+      // Laying the paragraph out changes it.
+      const auto lock = ctx->lockStatefulResources();
+      paragraph->layout(props.width.get(values));
+      paragraph->paint(ctx->canvas, props.x.get(values), props.y.get(values));
     }
   }
 };
 
 struct SkottieCmdProps {
-  sk_sp<skottie::Animation> animation;
-  float frame;
+  Prop<sk_sp<skottie::Animation>> animation;
+  Prop<float> frame;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("animation", animation);
+    reader("frame", frame);
+  }
 };
 
 class SkottieCmd : public Command {
 public:
   SkottieCmdProps props;
 
-  SkottieCmd(jsi::Runtime &runtime, const jsi::Object &object,
-             Variables &variables)
-      : Command(CommandType::DrawSkottie) {
-    convertProperty(runtime, object, "animation", props.animation, variables);
-    convertProperty(runtime, object, "frame", props.frame, variables);
+  template <typename Reader>
+  explicit SkottieCmd(Reader &reader) : Command(CommandType::DrawSkottie) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    props.animation->seekFrame(props.frame);
-    props.animation->render(ctx->canvas);
+  void play(DrawingCtx *ctx) const override {
+    const auto &animation = props.animation.get(ctx->values);
+    // Seeking changes the animation.
+    const auto lock = ctx->lockStatefulResources();
+    animation->seekFrame(props.frame.get(ctx->values));
+    animation->render(ctx->canvas);
   }
 };
 
 struct AtlasCmdProps {
-  sk_sp<SkImage> image;
-  std::vector<SkRect> sprites;
-  std::vector<SkRSXform> transforms;
-  std::optional<std::vector<SkColor>> colors;
-  std::optional<SkBlendMode> blendMode;
-  std::optional<SkSamplingOptions> sampling;
+  Prop<sk_sp<SkImage>> image;
+  Prop<std::vector<SkRect>> sprites;
+  Prop<std::vector<SkRSXform>> transforms;
+  Prop<std::optional<std::vector<SkColor>>> colors;
+  Prop<std::optional<SkBlendMode>> blendMode;
+  Prop<std::optional<SkSamplingOptions>> sampling;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("image", image);
+    reader("sprites", sprites);
+    reader("transforms", transforms);
+    reader("colors", colors);
+    reader("colorBlendMode", blendMode);
+    reader("sampling", sampling);
+  }
 };
 
 class AtlasCmd : public Command {
 public:
   AtlasCmdProps props;
 
-  AtlasCmd(jsi::Runtime &runtime, const jsi::Object &object,
-           Variables &variables)
-      : Command(CommandType::DrawAtlas) {
-    convertProperty(runtime, object, "image", props.image, variables);
-    convertProperty(runtime, object, "sprites", props.sprites, variables);
-    convertProperty(runtime, object, "transforms", props.transforms, variables);
-    convertProperty(runtime, object, "colors", props.colors, variables);
-    convertProperty(runtime, object, "colorBlendMode", props.blendMode,
-                    variables);
-    convertProperty(runtime, object, "sampling", props.sampling, variables);
+  template <typename Reader>
+  explicit AtlasCmd(Reader &reader) : Command(CommandType::DrawAtlas) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    if (props.image) {
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &image = props.image.get(values);
+    if (image) {
+      const auto &xforms = props.transforms.get(values);
+      const auto &rects = props.sprites.get(values);
+      const auto &tints = props.colors.get(values);
       // Validate transforms and sprites have the same size
-      if (props.transforms.size() != props.sprites.size()) {
+      if (xforms.size() != rects.size()) {
         throw std::invalid_argument(
             "transforms and sprites arrays must have the same length");
       }
 
       // Validate colors array matches if provided
-      if (props.colors.has_value() &&
-          props.colors.value().size() != props.transforms.size()) {
+      if (tints.has_value() && tints.value().size() != xforms.size()) {
         throw std::invalid_argument(
             "colors array must have the same length as transforms/sprites");
       }
 
-      auto colors = SkSpan(
-          props.colors.has_value() ? props.colors.value().data() : nullptr,
-          props.colors.has_value() ? props.colors.value().size() : 0);
-      auto blendMode = props.blendMode.value_or(SkBlendMode::kDstOver);
+      auto colors = SkSpan(tints.has_value() ? tints.value().data() : nullptr,
+                           tints.has_value() ? tints.value().size() : 0);
+      auto blendMode =
+          props.blendMode.get(values).value_or(SkBlendMode::kDstOver);
+      const auto &samplingProp = props.sampling.get(values);
       auto sampling =
-          props.sampling.value_or(SkSamplingOptions(SkFilterMode::kLinear));
-      auto transforms =
-          SkSpan(props.transforms.data(), props.transforms.size());
-      auto sprites = SkSpan(props.sprites.data(), props.sprites.size());
-      drawAtlasAsVertices(ctx->canvas, props.image.get(), transforms, sprites,
-                          colors, blendMode, sampling, &(ctx->getPaint()));
+          samplingProp.value_or(SkSamplingOptions(SkFilterMode::kLinear));
+      auto transforms = SkSpan(xforms.data(), xforms.size());
+      auto sprites = SkSpan(rects.data(), rects.size());
+      drawAtlasAsVertices(ctx->canvas, image.get(), transforms, sprites, colors,
+                          blendMode, sampling, &(ctx->getPaint()));
     }
   }
 };

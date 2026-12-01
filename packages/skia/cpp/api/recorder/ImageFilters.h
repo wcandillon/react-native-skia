@@ -4,16 +4,24 @@
 #include <string>
 #include <variant>
 
+#include "include/core/SkBlurTypes.h"
+
 #include "Command.h"
-#include "Convertor.h"
 #include "DrawingCtx.h"
+#include "PropTypes.h"
 
 namespace RNSkia {
 
 struct BlurMaskFilterCmdProps {
-  float blur;
-  SkBlurStyle style;
-  bool respectCTM;
+  Prop<float> blur;
+  Prop<SkBlurStyle> style;
+  Prop<bool> respectCTM;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("blur", blur);
+    reader("style", style);
+    reader("respectCTM", respectCTM);
+  }
 };
 
 class BlurMaskFilterCmd : public Command {
@@ -21,24 +29,30 @@ private:
   BlurMaskFilterCmdProps props;
 
 public:
-  BlurMaskFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                    Variables &variables)
+  template <typename Reader>
+  explicit BlurMaskFilterCmd(Reader &reader)
       : Command(CommandType::PushBlurMaskFilter) {
-    convertProperty(runtime, object, "blur", props.blur, variables);
-    convertProperty(runtime, object, "style", props.style, variables);
-    convertProperty(runtime, object, "respectCTM", props.respectCTM, variables);
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    auto [blur, style, respectCTM] = props;
-    auto maskFilter = SkMaskFilter::MakeBlur(style, blur, respectCTM);
-    ctx->getPaint().setMaskFilter(maskFilter);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    ctx->getPaint().setMaskFilter(derive<sk_sp<SkMaskFilter>>(ctx, [&]() {
+      return SkMaskFilter::MakeBlur(props.style.get(values),
+                                    props.blur.get(values),
+                                    props.respectCTM.get(values));
+    }));
   }
 };
 
 struct BlurImageFilterProps {
-  Radius blur;
-  SkTileMode mode;
+  Prop<Radius> blur;
+  Prop<SkTileMode> mode;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("blur", blur);
+    reader("mode", mode);
+  }
 };
 
 class BlurImageFilterCmd : public Command {
@@ -46,23 +60,29 @@ private:
   BlurImageFilterProps props;
 
 public:
-  BlurImageFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                     Variables &variables)
+  template <typename Reader>
+  explicit BlurImageFilterCmd(Reader &reader)
       : Command(CommandType::PushImageFilter) {
-    convertProperty(runtime, object, "blur", props.blur, variables);
-    convertProperty(runtime, object, "mode", props.mode, variables);
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    auto imgf =
-        SkImageFilters::Blur(props.blur.rX, props.blur.rY, props.mode, nullptr);
-    ctx->imageFilters.push_back(imgf);
+  void play(DrawingCtx *ctx) const override {
+    ctx->imageFilters.push_back(derive<sk_sp<SkImageFilter>>(ctx, [&]() {
+      const auto blur = props.blur.get(ctx->values);
+      return SkImageFilters::Blur(blur.rX, blur.rY, props.mode.get(ctx->values),
+                                  nullptr);
+    }));
   }
 };
 
 struct OffsetImageFilterProps {
-  float x;
-  float y;
+  Prop<float> x;
+  Prop<float> y;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("x", x);
+    reader("y", y);
+  }
 };
 
 class OffsetImageFilterCmd : public Command {
@@ -70,23 +90,30 @@ private:
   OffsetImageFilterProps props;
 
 public:
-  OffsetImageFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                       Variables &variables)
+  template <typename Reader>
+  explicit OffsetImageFilterCmd(Reader &reader)
       : Command(CommandType::PushImageFilter) {
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    auto imgf = SkImageFilters::Offset(props.x, props.y, nullptr);
-    ctx->imageFilters.push_back(imgf);
+  void play(DrawingCtx *ctx) const override {
+    ctx->imageFilters.push_back(derive<sk_sp<SkImageFilter>>(ctx, [&]() {
+      return SkImageFilters::Offset(props.x.get(ctx->values),
+                                    props.y.get(ctx->values), nullptr);
+    }));
   }
 };
 
 struct DisplacementMapImageFilterProps {
-  SkColorChannel channelX;
-  SkColorChannel channelY;
-  float scale;
+  Prop<SkColorChannel> channelX;
+  Prop<SkColorChannel> channelY;
+  Prop<float> scale;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("channelX", channelX);
+    reader("channelY", channelY);
+    reader("scale", scale);
+  }
 };
 
 class DisplacementMapImageFilterCmd : public Command {
@@ -94,41 +121,52 @@ private:
   DisplacementMapImageFilterProps props;
 
 public:
-  DisplacementMapImageFilterCmd(jsi::Runtime &runtime,
-                                const jsi::Object &object, Variables &variables)
+  template <typename Reader>
+  explicit DisplacementMapImageFilterCmd(Reader &reader)
       : Command(CommandType::PushImageFilter) {
-    convertProperty(runtime, object, "channelX", props.channelX, variables);
-    convertProperty(runtime, object, "channelY", props.channelY, variables);
-    convertProperty(runtime, object, "scale", props.scale, variables);
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    auto shader = ctx->shaders.back();
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const sk_sp<SkShader> shader[1] = {ctx->shaders.back()};
     ctx->shaders.pop_back();
-    auto map = SkImageFilters::Shader(shader, nullptr);
-    auto imgf = SkImageFilters::DisplacementMap(props.channelX, props.channelY,
-                                                props.scale, map, nullptr);
-    ctx->imageFilters.push_back(imgf);
+    ctx->imageFilters.push_back(derive<sk_sp<SkImageFilter>, sk_sp<SkShader>>(
+        ctx, SkSpan<const sk_sp<SkShader>>(shader), [&]() {
+          auto map = SkImageFilters::Shader(shader[0], nullptr);
+          return SkImageFilters::DisplacementMap(
+              props.channelX.get(values), props.channelY.get(values),
+              props.scale.get(values), map, nullptr);
+        }));
   }
 };
 
 struct DropShadowImageFilterProps {
-  float dx;
-  float dy;
-  float blur;
-  SkColor color;
-  std::optional<bool> inner;
-  std::optional<bool> shadowOnly;
+  Prop<float> dx;
+  Prop<float> dy;
+  Prop<float> blur;
+  Prop<SkColor> color;
+  Prop<std::optional<bool>> inner;
+  Prop<std::optional<bool>> shadowOnly;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("dx", dx);
+    reader("dy", dy);
+    reader("blur", blur);
+    reader("color", color);
+    reader("inner", inner);
+    reader("shadowOnly", shadowOnly);
+  }
 };
 
 class DropShadowImageFilterCmd : public Command {
 private:
   DropShadowImageFilterProps props;
 
-  sk_sp<SkImageFilter> MakeInnerShadow(bool shadowOnly, float dx, float dy,
-                                       float sigmaX, float sigmaY,
-                                       SkColor color,
-                                       sk_sp<SkImageFilter> input) {
+  static sk_sp<SkImageFilter> MakeInnerShadow(bool shadowOnly, float dx,
+                                              float dy, float sigmaX,
+                                              float sigmaY, SkColor color,
+                                              sk_sp<SkImageFilter> input) {
     auto sourceGraphic = SkImageFilters::ColorFilter(
         SkColorFilters::Blend(SK_ColorBLACK, SkBlendMode::kDst), nullptr);
 
@@ -165,41 +203,41 @@ private:
   }
 
 public:
-  DropShadowImageFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                           Variables &variables)
+  template <typename Reader>
+  explicit DropShadowImageFilterCmd(Reader &reader)
       : Command(CommandType::PushImageFilter) {
-    convertProperty(runtime, object, "dx", props.dx, variables);
-    convertProperty(runtime, object, "dy", props.dy, variables);
-    convertProperty(runtime, object, "blur", props.blur, variables);
-    convertProperty(runtime, object, "color", props.color, variables);
-    convertProperty(runtime, object, "inner", props.inner, variables);
-    convertProperty(runtime, object, "shadowOnly", props.shadowOnly, variables);
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    auto shadowOnly = props.shadowOnly.value_or(false);
-    auto inner = props.inner.value_or(false);
-
-    sk_sp<SkImageFilter> imgf;
-    if (inner) {
-      imgf = MakeInnerShadow(shadowOnly, props.dx, props.dy, props.blur,
-                             props.blur, props.color, nullptr);
-    } else {
-      if (shadowOnly) {
-        imgf = SkImageFilters::DropShadowOnly(props.dx, props.dy, props.blur,
-                                              props.blur, props.color, nullptr);
-      } else {
-        imgf = SkImageFilters::DropShadow(props.dx, props.dy, props.blur,
-                                          props.blur, props.color, nullptr);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    ctx->imageFilters.push_back(derive<sk_sp<SkImageFilter>>(ctx, [&]() {
+      auto shadowOnly = props.shadowOnly.get(values).value_or(false);
+      auto inner = props.inner.get(values).value_or(false);
+      const auto dx = props.dx.get(values);
+      const auto dy = props.dy.get(values);
+      const auto blur = props.blur.get(values);
+      const auto color = props.color.get(values);
+      if (inner) {
+        return MakeInnerShadow(shadowOnly, dx, dy, blur, blur, color, nullptr);
       }
-    }
-    ctx->imageFilters.push_back(imgf);
+      if (shadowOnly) {
+        return SkImageFilters::DropShadowOnly(dx, dy, blur, blur, color,
+                                              nullptr);
+      }
+      return SkImageFilters::DropShadow(dx, dy, blur, blur, color, nullptr);
+    }));
   }
 };
 
 struct MorphologyImageFilterProps {
-  std::string op; // "erode" or "dilate"
-  Radius radius;
+  Prop<std::string> op; // "erode" or "dilate"
+  Prop<Radius> radius;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("operator", op);
+    reader("radius", radius);
+  }
 };
 
 class MorphologyImageFilterCmd : public Command {
@@ -207,28 +245,27 @@ private:
   MorphologyImageFilterProps props;
 
 public:
-  MorphologyImageFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                           Variables &variables)
+  template <typename Reader>
+  explicit MorphologyImageFilterCmd(Reader &reader)
       : Command(CommandType::PushImageFilter) {
-    convertProperty(runtime, object, "operator", props.op, variables);
-    convertProperty(runtime, object, "radius", props.radius, variables);
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    if (props.op == "erode") {
-      auto imgf =
-          SkImageFilters::Erode(props.radius.rX, props.radius.rY, nullptr);
-      ctx->imageFilters.push_back(imgf);
-    } else {
-      auto imgf =
-          SkImageFilters::Dilate(props.radius.rX, props.radius.rY, nullptr);
-      ctx->imageFilters.push_back(imgf);
-    }
+  void play(DrawingCtx *ctx) const override {
+    ctx->imageFilters.push_back(derive<sk_sp<SkImageFilter>>(ctx, [&]() {
+      const auto radius = props.radius.get(ctx->values);
+      if (props.op.get(ctx->values) == "erode") {
+        return SkImageFilters::Erode(radius.rX, radius.rY, nullptr);
+      }
+      return SkImageFilters::Dilate(radius.rX, radius.rY, nullptr);
+    }));
   }
 };
 
 struct BlendImageFilterProps {
-  SkBlendMode mode;
+  Prop<SkBlendMode> mode;
+
+  template <typename Reader> void read(Reader &reader) { reader("mode", mode); }
 };
 
 class BlendImageFilterCmd : public Command {
@@ -236,25 +273,28 @@ private:
   BlendImageFilterProps props;
 
 public:
-  BlendImageFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                      Variables &variables)
+  template <typename Reader>
+  explicit BlendImageFilterCmd(Reader &reader)
       : Command(CommandType::PushImageFilter) {
-    convertProperty(runtime, object, "mode", props.mode, variables);
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
+  void play(DrawingCtx *ctx) const override {
+    const auto mode = props.mode.get(ctx->values);
     // Get all filters
     auto filters = std::move(ctx->imageFilters);
     ctx->imageFilters.clear();
 
     // Create composer function
-    auto composer = [this](sk_sp<SkImageFilter> outer,
+    auto composer = [mode](sk_sp<SkImageFilter> outer,
                            sk_sp<SkImageFilter> inner) {
-      return SkImageFilters::Blend(props.mode, outer, inner);
+      return SkImageFilters::Blend(mode, outer, inner);
     };
 
     // Compose filters
-    auto composedFilter = composeEffects<SkImageFilter>(filters, composer);
+    auto composedFilter = derive<sk_sp<SkImageFilter>, sk_sp<SkImageFilter>>(
+        ctx, SkSpan<const sk_sp<SkImageFilter>>(filters),
+        [&]() { return composeEffects<SkImageFilter>(filters, composer); });
 
     if (composedFilter) {
       ctx->imageFilters.push_back(composedFilter);
@@ -263,8 +303,13 @@ public:
 };
 
 struct RuntimeShaderImageFilterProps {
-  sk_sp<SkRuntimeEffect> source;
-  std::optional<Uniforms> uniforms;
+  Prop<sk_sp<SkRuntimeEffect>> source;
+  Prop<std::optional<Uniforms>> uniforms;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("source", source);
+    reader("uniforms", uniforms);
+  }
 };
 
 class RuntimeShaderImageFilterCmd : public Command {
@@ -272,39 +317,47 @@ private:
   RuntimeShaderImageFilterProps props;
 
 public:
-  RuntimeShaderImageFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                              Variables &variables)
+  template <typename Reader>
+  explicit RuntimeShaderImageFilterCmd(Reader &reader)
       : Command(CommandType::PushImageFilter) {
-    convertProperty(runtime, object, "source", props.source, variables);
-    convertProperty(runtime, object, "uniforms", props.uniforms, variables);
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    if (props.source) {
-      // Create the runtime shader builder
-      SkRuntimeShaderBuilder builder(props.source);
-
-      // Process uniforms if present
-      if (props.uniforms.has_value()) {
-        processUniforms(builder, props.source, props.uniforms.value());
-      }
-
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &source = props.source.get(values);
+    if (source) {
       // Get the input filter (if any)
-      sk_sp<SkImageFilter> input = nullptr;
+      sk_sp<SkImageFilter> input[1];
       if (!ctx->imageFilters.empty()) {
-        input = ctx->imageFilters.back();
+        input[0] = ctx->imageFilters.back();
         ctx->imageFilters.pop_back();
       }
 
       // Create and push the runtime shader image filter
-      auto imgf = SkImageFilters::RuntimeShader(builder, "", input);
-      ctx->imageFilters.push_back(imgf);
+      ctx->imageFilters.push_back(
+          derive<sk_sp<SkImageFilter>, sk_sp<SkImageFilter>>(
+              ctx, SkSpan<const sk_sp<SkImageFilter>>(input), [&]() {
+                // Create the runtime shader builder
+                SkRuntimeShaderBuilder builder(source);
+
+                // Process uniforms if present
+                const auto &uniforms = props.uniforms.get(values);
+                if (uniforms.has_value()) {
+                  processUniforms(builder, source, uniforms.value());
+                }
+                return SkImageFilters::RuntimeShader(builder, "", input[0]);
+              }));
     }
   }
 };
 
 struct ImageFilterCmdProps {
-  sk_sp<SkImageFilter> filter;
+  Prop<sk_sp<SkImageFilter>> filter;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("filter", filter);
+  }
 };
 
 class ImageFilterCmd : public Command {
@@ -312,14 +365,14 @@ private:
   ImageFilterCmdProps props;
 
 public:
-  ImageFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                 Variables &variables)
+  template <typename Reader>
+  explicit ImageFilterCmd(Reader &reader)
       : Command(CommandType::PushImageFilter) {
-    convertProperty(runtime, object, "filter", props.filter, variables);
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    ctx->imageFilters.push_back(props.filter);
+  void play(DrawingCtx *ctx) const override {
+    ctx->imageFilters.push_back(props.filter.get(ctx->values));
   }
 };
 

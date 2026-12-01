@@ -4,45 +4,61 @@
 #include <string>
 #include <variant>
 
+#include "include/core/SkM44.h"
+#include "include/core/SkMatrix.h"
+#include "include/utils/SkParsePath.h"
+
 #include "../CustomBlendModes.h"
 #include "Command.h"
-#include "Convertor.h"
 #include "DrawingCtx.h"
+#include "PropTypes.h"
 
 namespace RNSkia {
 
 struct TransformProps {
-  std::optional<SkM44> transform;
-  std::optional<SkPoint> origin;
-  std::optional<SkMatrix> matrix;
+  Prop<std::optional<SkM44>> transform;
+  Prop<std::optional<SkPoint>> origin;
+  Prop<std::optional<SkMatrix>> matrix;
+
+  template <typename Reader> void readTransform(Reader &reader) {
+    reader("transform", transform);
+    reader("origin", origin);
+    reader("matrix", matrix);
+  }
+
+  /** The matrix of the transform (or of `matrix`) around the origin. */
+  SkMatrix localMatrix(const ValueBlock *values) const {
+    const auto pivot = origin.get(values);
+    SkMatrix m3;
+    if (const auto m = matrix.get(values)) {
+      m3 = *m;
+      if (pivot.has_value()) {
+        m3.postTranslate(pivot->x(), pivot->y());
+        m3.preTranslate(-pivot->x(), -pivot->y());
+      }
+    } else if (const auto t = transform.get(values)) {
+      auto m4 = *t;
+      if (pivot.has_value()) {
+        m4.postTranslate(pivot->x(), pivot->y());
+        m4.preTranslate(-pivot->x(), -pivot->y());
+      }
+      m3 = m4.asM33();
+    }
+    return m3;
+  }
 };
 
-// TODO: can we avoid a copy here?
-inline SkMatrix processTransform(std::optional<SkMatrix> &matrix,
-                                 std::optional<SkM44> &transform,
-                                 std::optional<SkPoint> &origin) {
-  SkMatrix m3;
-  if (matrix.has_value()) {
-    m3 = matrix.value();
-    if (origin.has_value()) {
-      m3.postTranslate(origin.value().x(), origin.value().y());
-      m3.preTranslate(-origin.value().x(), -origin.value().y());
-    }
-  } else if (transform.has_value()) {
-    auto m4 = transform.value();
-    if (origin.has_value()) {
-      m4.postTranslate(origin.value().x(), origin.value().y());
-      m4.preTranslate(-origin.value().x(), -origin.value().y());
-    }
-    m3 = m4.asM33();
-  }
-  return m3;
-}
-
 struct CTMCmdProps : TransformProps {
-  std::optional<ClipDef> clip;
-  std::optional<bool> invertClip;
-  std::optional<Layer> layer;
+  Prop<std::optional<ClipDef>> clip;
+  Prop<std::optional<bool>> invertClip;
+  Prop<std::optional<Layer>> layer;
+
+  template <typename Reader> void read(Reader &reader) {
+    readTransform(reader);
+    reader("clip", clip);
+    reader("invertClip", invertClip);
+    reader("layer", layer);
+  }
 };
 
 class SaveCTMCmd : public Command {
@@ -50,28 +66,23 @@ private:
   CTMCmdProps props;
 
 public:
-  SaveCTMCmd(jsi::Runtime &runtime, const jsi::Object &object,
-             Variables &variables)
-      : Command(CommandType::SaveCTM) {
-    convertProperty(runtime, object, "transform", props.transform, variables);
-    convertProperty(runtime, object, "origin", props.origin, variables);
-    convertProperty(runtime, object, "matrix", props.matrix, variables);
-    convertProperty(runtime, object, "clip", props.clip, variables);
-    convertProperty(runtime, object, "invertClip", props.invertClip, variables);
-    convertProperty(runtime, object, "layer", props.layer, variables);
+  template <typename Reader>
+  explicit SaveCTMCmd(Reader &reader) : Command(CommandType::SaveCTM) {
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    const auto &clip = props.clip;
-    const auto &invertClip = props.invertClip;
-    const auto &layer = props.layer;
-    auto hasTransform = props.matrix.has_value() || props.transform.has_value();
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &clip = props.clip.get(values);
+    const auto invertClip = props.invertClip.get(values);
+    const auto &layer = props.layer.get(values);
+    auto hasTransform = props.matrix.get(values).has_value() ||
+                        props.transform.get(values).has_value();
     auto hasClip = clip.has_value();
     auto op = invertClip.has_value() && invertClip.value()
                   ? SkClipOp::kDifference
                   : SkClipOp::kIntersect;
     auto shouldSave = hasTransform || hasClip || layer.has_value();
-    SkMatrix m3 = processTransform(props.matrix, props.transform, props.origin);
     if (shouldSave) {
       if (layer.has_value()) {
         if (std::holds_alternative<bool>(layer.value())) {
@@ -83,7 +94,7 @@ public:
       } else {
         ctx->canvas->save();
       }
-      ctx->canvas->concat(m3);
+      ctx->canvas->concat(props.localMatrix(values));
     }
     if (clip.has_value()) {
       const auto &c = clip.value();
@@ -110,17 +121,31 @@ public:
 };
 
 struct PaintCmdProps {
-  std::optional<SkColor> color;
-  std::optional<BlendModeValue> blendMode;
-  std::optional<SkPaint::Style> style;
-  std::optional<SkPaint::Join> strokeJoin;
-  std::optional<SkPaint::Cap> strokeCap;
-  std::optional<float> strokeMiter;
-  std::optional<float> strokeWidth;
-  std::optional<float> opacity;
-  std::optional<bool> antiAlias;
-  std::optional<bool> dither;
-  std::optional<SkPaint> paint;
+  Prop<std::optional<SkColor>> color;
+  Prop<std::optional<BlendModeValue>> blendMode;
+  Prop<std::optional<SkPaint::Style>> style;
+  Prop<std::optional<SkPaint::Join>> strokeJoin;
+  Prop<std::optional<SkPaint::Cap>> strokeCap;
+  Prop<std::optional<float>> strokeMiter;
+  Prop<std::optional<float>> strokeWidth;
+  Prop<std::optional<float>> opacity;
+  Prop<std::optional<bool>> antiAlias;
+  Prop<std::optional<bool>> dither;
+  Prop<std::optional<SkPaint>> paint;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("color", color);
+    reader("blendMode", blendMode);
+    reader("style", style);
+    reader("strokeJoin", strokeJoin);
+    reader("strokeCap", strokeCap);
+    reader("strokeMiter", strokeMiter);
+    reader("strokeWidth", strokeWidth);
+    reader("opacity", opacity);
+    reader("antiAlias", antiAlias);
+    reader("dither", dither);
+    reader("paint", paint);
+  }
 };
 
 class SavePaintCmd : public Command {
@@ -129,27 +154,17 @@ private:
   bool standalone;
 
 public:
-  SavePaintCmd(jsi::Runtime &runtime, const jsi::Object &object,
-               Variables &variables, bool lStandalone)
+  template <typename Reader>
+  SavePaintCmd(Reader &reader, bool lStandalone)
       : Command(CommandType::SavePaint), standalone(lStandalone) {
-    convertProperty(runtime, object, "color", props.color, variables);
-    convertProperty(runtime, object, "blendMode", props.blendMode, variables);
-    convertProperty(runtime, object, "style", props.style, variables);
-    convertProperty(runtime, object, "strokeJoin", props.strokeJoin, variables);
-    convertProperty(runtime, object, "strokeCap", props.strokeCap, variables);
-    convertProperty(runtime, object, "strokeMiter", props.strokeMiter,
-                    variables);
-    convertProperty(runtime, object, "strokeWidth", props.strokeWidth,
-                    variables);
-    convertProperty(runtime, object, "opacity", props.opacity, variables);
-    convertProperty(runtime, object, "antiAlias", props.antiAlias, variables);
-    convertProperty(runtime, object, "dither", props.dither, variables);
-    convertProperty(runtime, object, "paint", props.paint, variables);
+    props.read(reader);
   }
 
-  void play(DrawingCtx *ctx) override {
-    if (props.paint.has_value()) {
-      ctx->pushPaint(props.paint.value());
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &paintRef = props.paint.get(values);
+    if (paintRef.has_value()) {
+      ctx->pushPaint(paintRef.value());
       return;
     }
     ctx->savePaint();
@@ -165,40 +180,40 @@ public:
       ctx->getPaint() = freshPaint;
     }
     auto &paint = ctx->getPaint();
-    if (props.opacity.has_value()) {
+    if (const auto opacity = props.opacity.get(values)) {
       if (standalone) {
-        paint.setAlphaf(paint.getAlphaf() * props.opacity.value());
+        paint.setAlphaf(paint.getAlphaf() * opacity.value());
       } else {
-        ctx->setOpacity(ctx->getOpacity() * props.opacity.value());
+        ctx->setOpacity(ctx->getOpacity() * opacity.value());
       }
     }
-    if (props.color.has_value()) {
+    if (const auto color = props.color.get(values)) {
       paint.setShader(nullptr);
-      paint.setColor(props.color.value());
+      paint.setColor(color.value());
     }
-    if (props.blendMode.has_value()) {
-      applyBlendMode(paint, props.blendMode.value().value);
+    if (const auto blendMode = props.blendMode.get(values)) {
+      applyBlendMode(paint, blendMode.value().value);
     }
-    if (props.style.has_value()) {
-      paint.setStyle(props.style.value());
+    if (const auto style = props.style.get(values)) {
+      paint.setStyle(style.value());
     }
-    if (props.strokeJoin.has_value()) {
-      paint.setStrokeJoin(props.strokeJoin.value());
+    if (const auto strokeJoin = props.strokeJoin.get(values)) {
+      paint.setStrokeJoin(strokeJoin.value());
     }
-    if (props.strokeCap.has_value()) {
-      paint.setStrokeCap(props.strokeCap.value());
+    if (const auto strokeCap = props.strokeCap.get(values)) {
+      paint.setStrokeCap(strokeCap.value());
     }
-    if (props.strokeMiter.has_value()) {
-      paint.setStrokeMiter(props.strokeMiter.value());
+    if (const auto strokeMiter = props.strokeMiter.get(values)) {
+      paint.setStrokeMiter(strokeMiter.value());
     }
-    if (props.strokeWidth.has_value()) {
-      paint.setStrokeWidth(props.strokeWidth.value());
+    if (const auto strokeWidth = props.strokeWidth.get(values)) {
+      paint.setStrokeWidth(strokeWidth.value());
     }
-    if (props.antiAlias.has_value()) {
-      paint.setAntiAlias(props.antiAlias.value());
+    if (const auto antiAlias = props.antiAlias.get(values)) {
+      paint.setAntiAlias(antiAlias.value());
     }
-    if (props.dither.has_value()) {
-      paint.setDither(props.dither.value());
+    if (const auto dither = props.dither.get(values)) {
+      paint.setDither(dither.value());
     }
   }
 };

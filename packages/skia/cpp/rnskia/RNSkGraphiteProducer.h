@@ -28,11 +28,11 @@ class RNSkGraphiteTarget;
  * pool.
  *
  * Three threads meet here. The JS thread hands over the content. A Reanimated
- * mapper, on the UI runtime, reads the shared values into the recorder's
- * pending writes: that is the only step that needs a JS runtime, and it never
- * waits for a replay. A pool thread, the same one for every frame of the view
- * (see RNSkThreadPool::acquireLane), replays the commands (the recorder
- * writes the pending values into them first) into a deferred canvas of the
+ * mapper, on the UI runtime, reads the shared values into a block of values
+ * and publishes it (see Recording): that is the only step that needs a JS
+ * runtime, and it never waits for a replay. A pool thread, the same one for
+ * every frame of the view (see RNSkThreadPool::acquireLane), replays the
+ * commands with the block published last into a deferred canvas of the
  * view's target, on the Graphite recorder of that thread (a view holds none
  * of its own, see RNSkGraphiteTarget::beginRecording), and submits the
  * recording; the main thread presents it on the next vsync.

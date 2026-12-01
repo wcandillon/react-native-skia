@@ -1,8 +1,8 @@
 #pragma once
 
 #include <algorithm>
-#include <functional>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <stdexcept>
 #include <utility>
@@ -17,19 +17,16 @@
 #include "include/core/SkShader.h"
 #include "include/effects/SkImageFilters.h"
 
+#include "ReplayCache.h"
+#include "Values.h"
+
 namespace RNSkia {
 
-// Generic composer type using std::function
-template <typename T>
-using Composer = std::function<sk_sp<T>(sk_sp<T>, sk_sp<T>)>;
-
-// Generic composition function
-template <typename T>
-using Composer = std::function<sk_sp<T>(sk_sp<T>, sk_sp<T>)>;
-// Generic composition function
-template <typename T>
+// Generic composition function: `composer` makes one effect of an outer and
+// an inner one.
+template <typename T, typename Composer>
 sk_sp<T> composeEffects(const std::vector<sk_sp<T>> &effects,
-                        const Composer<T> &composer) {
+                        Composer &&composer) {
   if (effects.empty()) {
     return nullptr;
   }
@@ -79,7 +76,7 @@ public:
     opacities.back() = std::clamp(newOpacity, 0.0f, 1.0f);
   }
 
-  void pushPaint(SkPaint &paint) {
+  void pushPaint(const SkPaint &paint) {
     paints.push_back(paint);
     opacities.push_back(opacities.back());
   }
@@ -148,42 +145,6 @@ public:
     return result;
   }
 
-  void composeImageFilter() {
-    if (imageFilters.size() >= 2) {
-      auto outer = imageFilters.back();
-      imageFilters.pop_back();
-      auto inner = imageFilters.back();
-      imageFilters.pop_back();
-
-      auto imgf = SkImageFilters::Compose(outer, inner);
-      imageFilters.push_back(imgf);
-    }
-  }
-
-  void composePathEffect() {
-    if (pathEffects.size() >= 2) {
-      auto outer = pathEffects.back();
-      pathEffects.pop_back();
-      auto inner = pathEffects.back();
-      pathEffects.pop_back();
-
-      auto pe = SkPathEffect::MakeCompose(outer, inner);
-      pathEffects.push_back(pe);
-    }
-  }
-
-  void composeColorFilter() {
-    if (colorFilters.size() >= 2) {
-      auto outer = colorFilters.back();
-      colorFilters.pop_back();
-      auto inner = colorFilters.back();
-      colorFilters.pop_back();
-
-      auto cf = SkColorFilters::Compose(outer, inner);
-      colorFilters.push_back(cf);
-    }
-  }
-
   void materializePaint() {
     if (!colorFilters.empty()) {
       getPaint().setColorFilter(
@@ -218,6 +179,24 @@ public:
   }
 
   SkCanvas *canvas;
+  /** The animated values of the recording being replayed, when it has any. */
+  const ValueBlock *values = nullptr;
+  /** What the commands keep between replays, when this replay has it. */
+  ReplayCache *cache = nullptr;
+  /**
+   * Held by a command while it draws through an object that drawing changes
+   * (a paragraph is laid out, an SVG sized, a Skottie animation sought): two
+   * replays of a recording can run at once (a snapshot while the render
+   * thread draws), and such an object is not made for two threads. Set by
+   * the recording for the time of a replay.
+   */
+  std::mutex *statefulResources = nullptr;
+
+  std::unique_lock<std::mutex> lockStatefulResources() const {
+    return statefulResources != nullptr
+               ? std::unique_lock<std::mutex>(*statefulResources)
+               : std::unique_lock<std::mutex>();
+  }
   std::vector<SkPaint> paints;
   std::vector<sk_sp<SkMaskFilter>> maskFilters;
   std::vector<sk_sp<SkColorFilter>> colorFilters;
