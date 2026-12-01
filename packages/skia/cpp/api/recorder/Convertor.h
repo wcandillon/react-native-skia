@@ -315,6 +315,16 @@ public:
                  Variables &variables)
       : _runtime(runtime), _props(props), _variables(variables) {}
 
+  /**
+   * A reader whose properties share the version cell `version` (-1 for none
+   * yet): for a command read from several props objects (Box and its
+   * shadows).
+   */
+  JsiPropsReader(jsi::Runtime &runtime, const jsi::Object &props,
+                 Variables &variables, int32_t version)
+      : _runtime(runtime), _props(props), _variables(variables),
+        _version(version) {}
+
   template <typename T> void operator()(const char *name, Prop<T> &prop) {
     convertProperty(_runtime, _props, name, prop, _variables, _version);
   }

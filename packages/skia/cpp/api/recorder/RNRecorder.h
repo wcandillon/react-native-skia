@@ -221,13 +221,18 @@ public:
                const jsi::Array &shadows) {
     JsiPropsReader reader(runtime, props, variables);
     auto box = std::make_unique<BoxCmd>(reader);
+    // The box and its shadows are one command: one version cell for all of
+    // their properties, as record() gives a command.
+    auto version = reader.version();
     const auto shadowCount = shadows.size(runtime);
     box->shadows.reserve(shadowCount);
     for (size_t i = 0; i < shadowCount; i++) {
       auto shadow = shadows.getValueAtIndex(runtime, i).asObject(runtime);
-      JsiPropsReader shadowReader(runtime, shadow, variables);
+      JsiPropsReader shadowReader(runtime, shadow, variables, version);
       box->addShadow(shadowReader);
+      version = shadowReader.version();
     }
+    box->versionCell = version;
     pushCommand(std::move(box));
   }
 
@@ -346,20 +351,19 @@ public:
    * values from the mapper instead. Errors as readUpdates().
    */
   std::optional<std::string> readSharedValues(jsi::Runtime &runtime) {
-    if (variables.empty()) {
+    // getSharedValues() takes every shared value at once, and only then can
+    // a mapper read them: returning here keeps the two reads from ever
+    // running on the same recording, where the read published last would
+    // undo the other one (each publishes a whole block).
+    if (variables.empty() || variables.sharedValue(0) == nullptr) {
       return std::nullopt;
     }
     auto next = beginRead();
     std::optional<std::string> error;
-    size_t count = 0;
     for (size_t slot = 0; slot < variables.size(); slot++) {
-      if (const auto *sharedValue = variables.sharedValue(slot)) {
-        readSlot(runtime, slot, *sharedValue, *next, error);
-        count++;
-      }
+      readSlot(runtime, slot, *variables.sharedValue(slot), *next, error);
     }
-    return endRead(std::move(next), std::move(error),
-                   count == variables.size());
+    return endRead(std::move(next), std::move(error), true);
   }
 
 private:

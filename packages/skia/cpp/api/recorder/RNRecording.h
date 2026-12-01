@@ -49,15 +49,22 @@ public:
     // next one.
     const auto values = publishedValues();
     CacheLease lease(*this);
+    // Unset before `values` and `lease` go, even when a command throws: the
+    // context must not point into them past the replay.
+    struct Unset {
+      DrawingCtx *ctx;
+      ~Unset() {
+        ctx->values = nullptr;
+        ctx->cache = nullptr;
+        ctx->statefulResources = nullptr;
+      }
+    } unset{ctx};
     ctx->values = values.get();
     ctx->cache = lease.cache();
     ctx->statefulResources = &_statefulResources;
     for (const auto &cmd : _commands) {
       playCommand(ctx, cmd.get());
     }
-    ctx->values = nullptr;
-    ctx->cache = nullptr;
-    ctx->statefulResources = nullptr;
   }
 
   /**

@@ -1067,6 +1067,11 @@ public:
 
   void play(DrawingCtx *ctx) const override {
     const auto &animation = props.animation.get(ctx->values);
+    // Unset when the prop is missing, or selected by a key that is not there
+    // (yet).
+    if (!animation) {
+      return;
+    }
     // Seeking changes the animation.
     const auto lock = ctx->lockStatefulResources();
     animation->seekFrame(props.frame.get(ctx->values));

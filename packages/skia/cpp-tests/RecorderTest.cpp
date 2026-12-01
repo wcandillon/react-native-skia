@@ -20,6 +20,8 @@
 
 #include "api/recorder/JsiRecorder.h"
 
+#include "include/core/SkBitmap.h"
+#include "include/core/SkCanvas.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkSurface.h"
 
@@ -287,6 +289,70 @@ void testPicture(jsi::Runtime &runtime) {
   expect(threw, "makePicture() throws once the values were taken unread");
 }
 
+void testPictureAfterMapper(jsi::Runtime &runtime) {
+  // Once the mapper reads the values, a JS read has nothing to read: it must
+  // not publish, or it could undo a read of the mapper, and its error stays.
+  Scene scene(runtime, kMovingSquare);
+  scene.set("x", "20");
+  scene.read();
+  scene.set("x", "'nope'");
+  scene.read();
+  expect(!scene.recorder->readSharedValues(runtime).has_value(),
+         "a JS read without shared values reads nothing");
+  expect(scene.recorder->readError().has_value(),
+         "a JS read without shared values keeps the error of the mapper");
+  expect(scene.draw(25, 5) == SK_ColorRED,
+         "a JS read without shared values keeps the values of the mapper");
+}
+
+void testThrowingReplay(jsi::Runtime &runtime) {
+  // A command that throws during the replay: the context lets go of the
+  // values of the replay all the same.
+  Scene scene(runtime, R"JS(
+    rect({ x: sv(0), y: 0, width: 10, height: 10, color: "red" });
+    recorder.drawRRect({});
+    return { values: recorder.getSharedValues() };
+  )JS");
+  scene.read();
+  SkCanvas canvas(SkBitmap{});
+  RNSkia::DrawingCtx ctx(&canvas);
+  bool threw = false;
+  try {
+    scene.recorder->play(&ctx);
+  } catch (const std::exception &) {
+    threw = true;
+  }
+  expect(threw, "the invalid rounded rect throws");
+  expect(ctx.values == nullptr && ctx.cache == nullptr &&
+             ctx.statefulResources == nullptr,
+         "a replay that throws unsets the context");
+}
+
+void testMissingChildren(jsi::Runtime &runtime) {
+  // A Skottie whose animation is selected by a key that is not there yet,
+  // and a displacement map without its shader: both draw nothing.
+  Scene scene(runtime, R"JS(
+    var anim = sv({});
+    recorder.saveGroup();
+    recorder.drawSkottie({ animation: { __sv: anim, __key: "anim" },
+                           frame: 0 });
+    recorder.restoreGroup();
+    recorder.saveGroup();
+    recorder.savePaint({ color: "red" }, false);
+    recorder.pushImageFilter("skDisplacementMapImageFilter",
+                             { channelX: "r", channelY: "g", scale: 10 });
+    recorder.materializePaint();
+    recorder.drawRect({ x: 0, y: 0, width: 10, height: 10 });
+    recorder.restorePaint();
+    recorder.restoreGroup();
+    return { values: recorder.getSharedValues() };
+  )JS");
+  expect(!scene.read().has_value(), "a missing key is not an error");
+  expect(scene.recorder->isReady(), "the recording is ready");
+  expect(scene.draw(5, 5) == SK_ColorRED,
+         "the rect without the displacement map is drawn");
+}
+
 } // namespace
 
 int main() {
@@ -299,6 +365,9 @@ int main() {
   testSelector(runtime);
   testObjectValues(runtime);
   testPicture(runtime);
+  testPictureAfterMapper(runtime);
+  testThrowingReplay(runtime);
+  testMissingChildren(runtime);
   if (failures > 0) {
     return 1;
   }

@@ -128,6 +128,11 @@ public:
   }
 
   void play(DrawingCtx *ctx) const override {
+    // The displacement is the shader child: without one, there is no filter
+    // to make.
+    if (ctx->shaders.empty()) {
+      return;
+    }
     const auto *values = ctx->values;
     const sk_sp<SkShader> shader[1] = {ctx->shaders.back()};
     ctx->shaders.pop_back();
