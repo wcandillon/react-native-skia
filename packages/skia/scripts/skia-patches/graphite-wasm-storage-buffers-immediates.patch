@@ -19,9 +19,9 @@ diff --git a/src/gpu/graphite/dawn/DawnCaps.cpp b/src/gpu/graphite/dawn/DawnCaps
 -#if !defined(__EMSCRIPTEN__)
 +#if defined(__EMSCRIPTEN__)
 +    // Immediates are optional on the web (Chrome 149 and later have them, with the WGSL immediate
-+    // address space). A browser without them does not report maxImmediateSize, which leaves it
-+    // undefined. The WGSL language feature is not queried: emdawnwebgpu reads navigator.gpu for
-+    // it, which WebGPU implementations outside the browser (Node) do not have. Without
++    // address space). A browser without them does not report maxImmediateSize, and emdawnwebgpu
++    // reads a missing limit as 0. The WGSL language feature is not queried: emdawnwebgpu reads
++    // navigator.gpu for it, which WebGPU outside the browser (Node) does not have. Without
 +    // immediates, every change of uniforms creates a new bind group.
 +    fResourceBindingReqs.fUsePushConstantsForIntrinsicConstants =
 +            limits.maxImmediateSize != WGPU_LIMIT_U32_UNDEFINED &&
