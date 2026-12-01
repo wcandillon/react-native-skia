@@ -1,4 +1,4 @@
-import { execSync, spawn } from "child_process";
+import { execFileSync, execSync, spawn } from "child_process";
 import fs from "fs";
 import path from "path";
 
@@ -40,8 +40,12 @@ export type DawnTarget = {
 // Monolithic Dawn, as react-native-webgpu has always linked it: one shared
 // library on Android (both react-native-skia and react-native-webgpu load the
 // same copy) and one static library per Apple slice. Vulkan only on Android
-// and Metal only on Apple. OpenGL ES is deliberately left out.
-const commonArgs: Record<string, string> = {
+// and Metal only on Apple. OpenGL ES is deliberately left out, and so is the
+// Null backend: Dawn's no-op backend for its own tests is never a usable
+// adapter, and listed as one it read as if Dawn had found a GPU on devices
+// without a usable driver (#4488). assertDawnBackends fails the build if a
+// library contains any backend but its platform's.
+export const commonArgs: Record<string, string> = {
   CMAKE_BUILD_TYPE: "Release",
   BUILD_SHARED_LIBS: "OFF",
   DAWN_BUILD_SAMPLES: "OFF",
@@ -51,6 +55,7 @@ const commonArgs: Record<string, string> = {
   DAWN_USE_GLFW: "OFF",
   DAWN_ENABLE_DESKTOP_GL: "OFF",
   DAWN_ENABLE_OPENGLES: "OFF",
+  DAWN_ENABLE_NULL: "OFF",
   DAWN_ENABLE_SWIFTSHADER: "OFF",
   DAWN_ENABLE_INSTALL: "OFF",
   TINT_BUILD_TESTS: "OFF",
@@ -234,6 +239,64 @@ const assertSharedCxxRuntime = (libPath: string) => {
   }
 };
 
+// Dawn's native backends, each in its own namespace (dawn::native::<name>).
+const dawnBackendNames = [
+  "d3d",
+  "d3d11",
+  "d3d12",
+  "metal",
+  "null",
+  "opengl",
+  "vulkan",
+  "webgpu",
+] as const;
+export type DawnBackend = (typeof dawnBackendNames)[number];
+
+// The one backend each library may contain (see commonArgs).
+export const dawnPlatformBackend: Record<DawnOS, DawnBackend> = {
+  android: "vulkan",
+  apple: "metal",
+};
+
+/**
+ * The Dawn backends whose code is in a library, from its symbol names: those
+ * with a symbol in their namespace, which the Itanium mangling spells
+ * 4dawn6native<length><name>.
+ */
+export const dawnBackendsInSymbols = (symbols: string): DawnBackend[] =>
+  dawnBackendNames.filter((backend) =>
+    symbols.includes(`4dawn6native${backend.length}${backend}`)
+  );
+
+/**
+ * Fails the build unless the library contains its platform's backend and no
+ * other: a Dawn update that renames a DAWN_ENABLE_* option or changes its
+ * default must not bring a backend back without anyone noticing. Run on the
+ * library as built, before stripping.
+ */
+export const assertDawnBackends = (libPath: string, os: DawnOS) => {
+  const symbols =
+    os === "android"
+      ? execFileSync(
+          path.join(ndkBin(), "llvm-nm"),
+          ["--defined-only", "-j", libPath],
+          { encoding: "utf8", maxBuffer: Infinity }
+        )
+      : execFileSync("xcrun", ["nm", "-U", "-j", libPath], {
+          encoding: "utf8",
+          maxBuffer: Infinity,
+        });
+  const found = dawnBackendsInSymbols(symbols);
+  const expected = [dawnPlatformBackend[os]];
+  if (found.join() !== expected.join()) {
+    throw new Error(
+      `${libPath} contains the Dawn backends [${found.join(", ")}], ` +
+        `expected only [${expected.join(", ")}]: check the DAWN_ENABLE_* ` +
+        "options in dawn-configuration.ts"
+    );
+  }
+};
+
 export const buildDawnTarget = async (name: string) => {
   const target = dawnTargets[name];
   if (!target) {
@@ -265,6 +328,8 @@ export const buildDawnTarget = async (name: string) => {
   if (!fs.existsSync(built)) {
     throw new Error(`${built} was not produced`);
   }
+  assertDawnBackends(built, target.os);
+  console.log(`${label} ✅ only the ${dawnPlatformBackend[target.os]} backend`);
   if (target.os === "apple") {
     // Each target is one SDK/architecture; inspect it before copying or lipo.
     validateAppleArchive(built, target.sdk, [target.architecture]);
