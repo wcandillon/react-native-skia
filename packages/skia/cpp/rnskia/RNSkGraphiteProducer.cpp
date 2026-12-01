@@ -162,7 +162,7 @@ bool RNSkGraphiteProducer::applyUpdatesTo(
   if (recorder == nullptr || recorder->id != recorderId) {
     return false;
   }
-  // The values are written into the commands by the next replay, which the
+  // The values are published for the next replay to draw with, which the
   // caller schedules: the mapper never waits for a draw. A value the
   // recording cannot read (invalid for its prop) leaves its property unset
   // and is reported here, once: an error escaping into the mapper would be
