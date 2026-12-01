@@ -26,6 +26,7 @@
 #include "RNDawnUtils.h"
 #include "RNImageProvider.h"
 #include "RNSkGpuActivity.h"
+#include "RNSkGpuBudgets.h"
 #include "RNSkPipelineWarmup.h"
 #include "RNSkThreadPool.h"
 #include "rnwgpu/DawnBlobCache.h"
@@ -425,7 +426,7 @@ public:
    Throws when no recorder can be made.
    */
   skgpu::graphite::Recorder *getRecorder() {
-    return currentRecorder(threadSlot());
+    return drawingRecorder(threadSlot());
   }
 
   /** A thread's recorder with the generation it was made for. */
@@ -442,7 +443,7 @@ public:
    */
   RecorderRef getThreadRecorder() {
     auto &slot = threadSlot();
-    auto *recorder = currentRecorder(slot);
+    auto *recorder = drawingRecorder(slot);
     return {recorder, slot.generation};
   }
 
@@ -1028,6 +1029,42 @@ public:
     return dawn::native::ReduceMemoryUsage(device.Get());
   }
 
+  /** What a GPU memory cache holds and its budget, in bytes. */
+  struct MemoryUsage {
+    size_t bytes = 0;
+    size_t budget = 0;
+  };
+
+  /**
+   Gives the Graphite context of the device in use the budget JS set (see
+   RNSkGpuBudgets, which a replacement device reads when made). Lowered, the
+   context frees the oldest of what it keeps. Any thread.
+   */
+  void setContextBudget(size_t bytes) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _current.load(std::memory_order_acquire)
+        ->context->setMaxBudgetedBytes(bytes);
+  }
+
+  /** What the Graphite context of the device in use holds. Any thread. */
+  MemoryUsage contextMemory() {
+    std::lock_guard<std::mutex> lock(_mutex);
+    auto *context = _current.load(std::memory_order_acquire)->context.get();
+    return {context->currentBudgetedBytes(), context->maxBudgetedBytes()};
+  }
+
+  /**
+   Has the drawing recorder of the calling thread adopt the budget JS set
+   (see RNSkGpuBudgets), now rather than at its next use. Never makes a
+   recorder. Any thread.
+   */
+  static void updateThreadRecorderBudget() {
+    auto &slot = threadSlot();
+    if (slot.recorder != nullptr) {
+      slot.budget.update(*slot.recorder);
+    }
+  }
+
 private:
   struct Probe {
     DawnContext *instance = nullptr;
@@ -1069,6 +1106,9 @@ private:
     uint64_t generation = 0;
     // The latest trim (see trimThreadIfDue).
     std::chrono::steady_clock::time_point lastTrim{};
+    // The drawing recorder's budget (see RNSkGpuBudgets); unused for the
+    // upload recorder.
+    RNSkRecorderBudget budget;
     ~ThreadRecorder() {
       if (recorder == nullptr) {
         return;
@@ -1293,6 +1333,8 @@ private:
     skgpu::graphite::ContextOptionsPriv contextOptionsPriv;
     ctxOptions.fOptionsPriv = &contextOptionsPriv;
     ctxOptions.fOptionsPriv->fStoreContextRefInRecorder = true;
+    // The budget JS set (Skia.setGpuBudgets), on a replacement device too.
+    ctxOptions.fGpuBudgetInBytes = RNSkGpuBudgets::context();
     // Records the pipelines the frames compile, for the next launch (see
     // RNSkPipelineWarmup).
     RNSkPipelineWarmup::getInstance().install(ctxOptions);
@@ -1333,12 +1375,13 @@ private:
 
   /**
    A recorder for the device in use; `forUploads` for the upload recorder of
-   a thread (see upload()). Called with the context lock held.
+   a thread (see upload()). A drawing recorder gets the recorder budget JS
+   set, `budget` at most (see RNSkGpuBudgets). Called with the context lock
+   held.
    */
-  std::unique_ptr<skgpu::graphite::Recorder> makeRecorderLocked(
-      bool forUploads = false,
-      size_t budget =
-          skgpu::graphite::RecorderOptions::kDefaultRecorderBudget) {
+  std::unique_ptr<skgpu::graphite::Recorder>
+  makeRecorderLocked(bool forUploads = false,
+                     size_t budget = RNSkGpuBudgets::kNoLimit) {
     auto *current = _current.load(std::memory_order_acquire);
     if (forUploads) {
       // Skia's default image provider, and no budget: the textures it makes
@@ -1351,7 +1394,7 @@ private:
       return current->context->makeRecorder(options);
     }
     skgpu::graphite::RecorderOptions options;
-    options.fGpuBudgetInBytes = budget;
+    options.fGpuBudgetInBytes = RNSkGpuBudgets::recorder(budget);
     // The provider uploads through upload() (see ImageProvider), and serves
     // the recorder textures of the device in use only. The context is never
     // destroyed, so the capture is safe.
@@ -1424,6 +1467,17 @@ private:
   }
 
   /**
+   currentRecorder() for the drawing recorder of a thread, with the budget JS
+   set (see RNSkGpuBudgets): applied, and what it holds published, at each
+   use.
+   */
+  skgpu::graphite::Recorder *drawingRecorder(ThreadRecorder &slot) {
+    auto *recorder = currentRecorder(slot);
+    slot.budget.update(*recorder);
+    return recorder;
+  }
+
+  /**
    The generation a thread's recorder was made for (see currentRecorder); 0
    for any other recorder. Called with the context lock held.
    */
@@ -1471,6 +1525,9 @@ private:
       uploads.recorder->freeGpuResources();
     }
     instance->checkFinishedWork();
+    if (drawing.recorder != nullptr) {
+      drawing.budget.update(*drawing.recorder);
+    }
   }
 
   /** The recorder of a thread that ended (see ThreadRecorder). */
