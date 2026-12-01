@@ -23,12 +23,15 @@ jest.doMock("../../external/reanimated/ReanimatedProxy", () => ({
 
 jest.doMock("../../external", () => ({ HAS_REANIMATED_3: true }));
 
+const mockWhenFrameReady = jest.fn((_nativeId: number) => Promise.resolve());
+
 jest.doMock("../../views/api", () => {
   let nextNativeId = 1000;
   return {
     SkiaViewApi: {
       allocateNativeId: () => nextNativeId++,
       setJsiProperty: () => {},
+      whenFrameReady: (nativeId: number) => mockWhenFrameReady(nativeId),
     },
   };
 });
@@ -86,6 +89,20 @@ describe("Canvas ref", () => {
     canvas.render(<Canvas ref={recordHandle} />);
     canvas.unmount();
     expect(recordHandle.mock.calls).toEqual([[expect.anything()], [null]]);
+  });
+
+  it("waits for a frame of its own view", async () => {
+    const ref = createRef<CanvasRef>();
+    const canvas = mount(<Canvas ref={ref} />);
+    const handle = ref.current;
+    if (handle === null) {
+      throw new Error("Canvas did not attach its ref");
+    }
+    mockWhenFrameReady.mockClear();
+    await expect(handle.whenFrameReady()).resolves.toBeUndefined();
+    expect(mockWhenFrameReady).toHaveBeenCalledTimes(1);
+    expect(mockWhenFrameReady).toHaveBeenCalledWith(handle.getNativeId());
+    canvas.unmount();
   });
 
   it("can keep its handle in state", () => {

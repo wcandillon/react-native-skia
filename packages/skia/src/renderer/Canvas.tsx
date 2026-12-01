@@ -28,6 +28,21 @@ import { Skia } from "../skia";
 export interface CanvasRef {
   makeImageSnapshot(rect?: SkRect): SkImage;
   redraw(): void;
+  /**
+   * Resolves once the canvas has a frame of its content ready to show: the
+   * content it holds when this is called (its children and the current
+   * values of its shared values), or newer content, has been recorded with
+   * its GPU pipelines compiled. Use it to reveal a screen, or hide a splash
+   * screen, only once the canvas can show its content without a blank or
+   * stale first frame.
+   *
+   * It does not wait for the frame to be on screen: on Android a canvas gets
+   * its surface only once its window draws, which a splash screen can hold
+   * back. Called before the canvas has any content, it waits for its first
+   * content. The promise is rejected if the canvas unmounts first, and stays
+   * pending while the GPU is unavailable (see `Skia.gpu`).
+   */
+  whenFrameReady(): Promise<void>;
   getNativeId(): number;
   measure(callback: MeasureOnSuccessCallback): void;
   measureInWindow(callback: MeasureInWindowOnSuccessCallback): void;
@@ -154,6 +169,9 @@ const useCanvasRoot = ({
 
       redraw: () => {
         SkiaViewApi.requestRedraw(nativeId);
+      },
+      whenFrameReady: () => {
+        return SkiaViewApi.whenFrameReady(nativeId);
       },
       getNativeId: () => {
         return nativeId;

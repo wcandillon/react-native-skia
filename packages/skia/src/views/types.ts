@@ -93,6 +93,12 @@ export interface ISkiaViewApi {
    * with its latest values; otherwise the current frame is.
    */
   makeImageSnapshot: (nativeId: number, rect?: SkRect) => SkImage;
+  /**
+   * Resolves once a frame of the content the view holds now, or of newer
+   * content, was recorded (see `CanvasRef.whenFrameReady`). Rejected when the
+   * view unmounts first.
+   */
+  whenFrameReady: (nativeId: number) => Promise<void>;
   size: (nativeId: number) => SkSize;
   /**
    * The recording side of a view: its native id, the layout size in points,

@@ -1079,6 +1079,45 @@ void withoutAWindowFramesAreRecordedAndWait() {
               "no window: nothing is presented");
 }
 
+void aFrameSomebodyWaitsForIsRecordedWithoutRoomForIt() {
+  // No window: the first frame is recorded and waits, the next has no room.
+  FrameScheduler scheduler({PresentMode::kNone, WaitForPreviousWork::kNever,
+                            FramesInFlight::kAdaptive});
+  expect(scheduler.onRecordingRequested(0).startRecording,
+         "forced: the first recording starts by itself");
+  expect(!scheduler.onRecordingForced(10).startRecording,
+         "forced: none is forced while one is in flight");
+  expect(scheduler.onRecordingFinished(100, 100, true).queueRecording,
+         "forced: the first frame is the ready one");
+  expect(!scheduler.onRecordingRequested(200).startRecording,
+         "forced: the next has no room, the window took nothing");
+  // Somebody waits for it.
+  expect(scheduler.onRecordingForced(300).startRecording,
+         "forced: it is recorded all the same");
+  expect(scheduler.isRecording(), "forced: and is in flight");
+  auto finished = scheduler.onRecordingFinished(400, 100, true);
+  expect(!finished.queueRecording && scheduler.hasWaitingRecording(),
+         "forced: its frame waits behind the ready one");
+  expect(!finished.startRecording,
+         "forced: the request it answered starts nothing else");
+  // Somebody waits again, for newer content: the caller queues the frame
+  // that waited, and the new one waits in its place.
+  expect(!scheduler.onRecordingRequested(500).startRecording,
+         "forced: no room behind a frame that waits either");
+  expect(scheduler.onRecordingForced(600).startRecording,
+         "forced: a second wait records a second frame");
+  expect(!scheduler.onRecordingFinished(700, 100, true).queueRecording &&
+             scheduler.hasWaitingRecording() && scheduler.hasReadyFrame(),
+         "forced: which waits, the ready frame still the ready one");
+  // The window shows up and takes the ready frame.
+  auto taken = scheduler.onReadyFrameTaken(800);
+  expect(taken.queueRecording && scheduler.hasReadyFrame() &&
+             !scheduler.hasWaitingRecording(),
+         "forced: the frame that waited is the ready one once it is taken");
+  expect(!taken.startRecording,
+         "forced: and nothing is recorded that nobody asked for");
+}
+
 void aWindowThatCannotShowAFrameIsLeftAloneUntilItCan() {
   Sim sim(eachFrame(WaitForPreviousWork::kNever));
   // The app is in the background.
@@ -1184,6 +1223,7 @@ int main() {
   anUrgentFrameReplacesTheOneATextureViewHasNotDrawn();
   aFrameWithoutAWindowTextureIsTriedOnTheNextAnimationFrame();
   withoutAWindowFramesAreRecordedAndWait();
+  aFrameSomebodyWaitsForIsRecordedWithoutRoomForIt();
   aWindowThatCannotShowAFrameIsLeftAloneUntilItCan();
   anIdleViewAsksForNoAnimationFrames();
   cancelForgetsTheAnimationFrameAndTheFrameInTheWindow();

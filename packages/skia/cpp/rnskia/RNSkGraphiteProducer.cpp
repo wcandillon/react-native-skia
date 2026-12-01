@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -102,6 +105,9 @@ void RNSkGraphiteProducer::setTarget(
     _waiting = nullptr;
     _taken.reset();
     _dirty = true;
+    // Nor is it the frame somebody waits for: that one is recorded for the
+    // new target.
+    _readiness.advance();
     applyLocked(_scheduler.onRecordingsForgotten(rnsurface::frameClockNow()));
     requestRecordingLocked();
   }
@@ -131,6 +137,7 @@ void RNSkGraphiteProducer::replaceContent(std::shared_ptr<Recorder> recorder,
     retiredPicture = std::exchange(_picture, std::move(picture));
     _dirty = dirty;
     if (dirty) {
+      _readiness.advance();
       requestRecordingLocked();
     }
   }
@@ -196,6 +203,10 @@ bool RNSkGraphiteProducer::applyUpdates(jsi::Runtime &runtime,
   }
   std::lock_guard<std::mutex> lock(_mutex);
   _dirty = true;
+  // After the read: a job that started in between replays the new values
+  // under the previous revision, and a wait for them takes one more frame
+  // rather than one too few.
+  _readiness.advance();
   requestRecordingLocked();
   return true;
 }
@@ -256,6 +267,29 @@ void RNSkGraphiteProducer::requestRecordingLocked() {
   }
   forgetUnpresentableLocked();
   applyLocked(_scheduler.onRecordingRequested(rnsurface::frameClockNow()));
+  forceRecordingLocked();
+}
+
+void RNSkGraphiteProducer::whenFrameReady(std::function<void()> callback) {
+  {
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (_readiness.wait(callback)) {
+      forceRecordingLocked();
+      return;
+    }
+  }
+  callback();
+}
+
+void RNSkGraphiteProducer::forceRecordingLocked() {
+  // A wait that is still there is for a frame no job has recorded. One in
+  // flight may be that frame, or is asked about again when it finishes (see
+  // produce); without one, the scheduler had no room for it.
+  if (!_readiness.hasWaiters() || _target == nullptr || !hasContentLocked() ||
+      _scheduler.isRecording()) {
+    return;
+  }
+  applyLocked(_scheduler.onRecordingForced(rnsurface::frameClockNow()));
 }
 
 void RNSkGraphiteProducer::forgetUnpresentableLocked() {
@@ -303,9 +337,11 @@ void RNSkGraphiteProducer::produce() {
   std::shared_ptr<RNSkGraphiteTarget> target;
   std::shared_ptr<Recorder> recorder;
   sk_sp<SkPicture> picture;
+  uint64_t revision = 0;
   {
     std::lock_guard<std::mutex> lock(_mutex);
     target = _target;
+    revision = _readiness.revision();
     // A commit may have replaced the content this job was started for with a
     // recording that has not read its values yet: nothing to replay until it
     // has (the read schedules the job), and the content stays dirty below.
@@ -346,7 +382,10 @@ void RNSkGraphiteProducer::produce() {
       }
     }
   }
-  std::lock_guard<std::mutex> lock(_mutex);
+  // The waits this frame ends (see whenFrameReady), called back outside the
+  // lock.
+  std::vector<std::function<void()>> ready;
+  std::unique_lock<std::mutex> lock(_mutex);
   const auto now = rnsurface::frameClockNow();
   if (recording != nullptr && target == _target) {
     const auto actions = _scheduler.onRecordingFinished(now, now - startedAt,
@@ -355,16 +394,32 @@ void RNSkGraphiteProducer::produce() {
       _ready = std::move(recording);
       queueReadyLocked();
     } else {
+      // A recording waits here already when this one was recorded for
+      // somebody who waits for it, with no room left (see
+      // forceRecordingLocked): it goes to the queue, behind the ready one
+      // and ahead of this one, off the scheduler's books like a client's.
+      if (_waiting != nullptr) {
+        target->submit(std::move(_waiting));
+      }
       // The window has not taken the recording before this one: it waits
       // here, and no job starts meanwhile (see onFramesTaken).
       _waiting = std::move(recording);
     }
+    // Recorded for the target the view is bound to, checked under the lock
+    // that binds it: a frame of a target the view left ends no wait.
+    ready = _readiness.onFrameRecorded(revision);
     // Values that arrived during the replay start the next job right away
     // when the view runs a frame deeper than the window, once the window
     // took the ready recording otherwise.
     Scheduler::Actions next;
     next.startRecording = actions.startRecording;
     applyLocked(next);
+    // A wait made while this job ran is for content it did not replay.
+    forceRecordingLocked();
+    lock.unlock();
+    for (auto &callback : ready) {
+      callback();
+    }
     return;
   }
   if (recording != nullptr) {
