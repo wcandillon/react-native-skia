@@ -1,6 +1,11 @@
 import React from "react";
 
-import { checkImage, docPath, itRunsE2eOnly } from "../../../__tests__/setup";
+import {
+  checkImage,
+  docPath,
+  itRunsE2eOnly,
+  decodeBase64PNG,
+} from "../../../__tests__/setup";
 import { AlphaType, ColorType } from "../../../skia/types";
 import { Circle } from "../../components";
 import { nameColor, surface, importSkia } from "../setup";
@@ -25,9 +30,7 @@ describe("Offscreen Drawings", () => {
       { width, height }
     );
     const { Skia } = importSkia();
-    const data = Skia.Data.fromBase64(raw);
-    const image = Skia.Image.MakeFromEncoded(data)!;
-    expect(data).toBeDefined();
+    const image = decodeBase64PNG(Skia, raw);
     await checkImage(image, docPath("offscreen/circle.png"));
   });
   it("Should transfer one surface image to another", async () => {
@@ -52,9 +55,7 @@ describe("Offscreen Drawings", () => {
       { width, height }
     );
     const { Skia } = importSkia();
-    const data = Skia.Data.fromBase64(raw);
-    const image = Skia.Image.MakeFromEncoded(data)!;
-    expect(data).toBeDefined();
+    const image = decodeBase64PNG(Skia, raw);
     await checkImage(image, docPath("offscreen/circle.png"));
   });
 
@@ -92,9 +93,7 @@ describe("Offscreen Drawings", () => {
       { width, height }
     );
     const { Skia } = importSkia();
-    const data = Skia.Data.fromBase64(raw);
-    const image = Skia.Image.MakeFromEncoded(data)!;
-    expect(data).toBeDefined();
+    const image = decodeBase64PNG(Skia, raw);
     await checkImage(image, docPath("offscreen/multiple_circles.png"));
   });
   it("Should use the React API to build an image", async () => {

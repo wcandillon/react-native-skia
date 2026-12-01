@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 
-import { processResult } from "../../__tests__/setup";
+import { processResult, decodePNG } from "../../__tests__/setup";
 import type { SkCanvas } from "../types/Canvas";
 
 import { setupSkia } from "./setup";
@@ -71,11 +71,10 @@ const testImageTransform = async (
     CARD_WIDTH,
     CARD_HEIGHT
   );
-  const image = Skia.Image.MakeFromEncoded(
-    Skia.Data.fromBytes(
-      fs.readFileSync(path.resolve(__dirname, "./assets/card.png"))
-    )
-  )!;
+  const image = decodePNG(
+    Skia,
+    fs.readFileSync(path.resolve(__dirname, "./assets/card.png"))
+  );
   const imgRect = Skia.XYWHRect(0, 0, image.width(), image.height());
   canvas.save();
 

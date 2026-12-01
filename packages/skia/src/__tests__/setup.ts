@@ -5,7 +5,8 @@ import { PNG } from "pngjs";
 import blazediff from "@blazediff/core";
 import { diff } from "jest-diff";
 
-import type { SkSurface, SkImage } from "../skia/types";
+import type { Skia, SkSurface, SkImage } from "../skia/types";
+import { AlphaType, ColorType } from "../skia/types";
 
 export const E2E = process.env.E2E === "true";
 export const CI = process.env.CI === "true";
@@ -18,6 +19,52 @@ export const itRunsCIAndNodeOnly = CI || !E2E ? it : it.skip;
 
 export const docPath = (relPath: string) =>
   path.resolve(process.cwd(), `../../apps/docs/static/img/${relPath}`);
+
+// The images of the tests are PNG files, decoded and encoded with pngjs: the
+// test suite does not depend on the image codecs of Skia. The JPEG photos of
+// skia/__tests__/assets have PNG copies for it (oslo and zurich downscaled to
+// 1024 px).
+
+/** An image from the bytes of a PNG file. */
+export const decodePNG = (Skia: Skia, bytes: Uint8Array): SkImage => {
+  const png = PNG.sync.read(Buffer.from(bytes));
+  const image = Skia.Image.MakeRaster(
+    {
+      width: png.width,
+      height: png.height,
+      colorType: ColorType.RGBA_8888,
+      alphaType: AlphaType.Unpremul,
+    },
+    Skia.Data.fromBytes(new Uint8Array(png.data)),
+    png.width * 4
+  );
+  if (image === null) {
+    throw new Error("Could not make an image from the PNG");
+  }
+  return image;
+};
+
+/** An image from a base64 PNG, as images come back from a device. */
+export const decodeBase64PNG = (Skia: Skia, base64: string) =>
+  decodePNG(Skia, Buffer.from(base64, "base64"));
+
+/** The pixels of an image as a PNG file. */
+export const encodePNG = async (image: SkImage) => {
+  const width = image.width();
+  const height = image.height();
+  const pixels = await image.readPixels(0, 0, {
+    width,
+    height,
+    colorType: ColorType.RGBA_8888,
+    alphaType: AlphaType.Unpremul,
+  });
+  if (pixels === null) {
+    throw new Error("Could not read the pixels of the image");
+  }
+  const png = new PNG({ width, height });
+  png.data = Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+  return PNG.sync.write(png);
+};
 
 // Asynchronous: the snapshot is encoded by a promise, and it must not be
 // disposed before then.
@@ -58,7 +105,7 @@ export const checkImage = async (
 ) => {
   const options = { ...defaultCheckImageOptions, ...opts };
   const { overwrite, threshold, mute, maxPixelDiff, shouldFail } = options;
-  const png = await image.encodeToBytes();
+  const png = await encodePNG(image);
   const p = path.resolve(__dirname, relPath);
   if (fs.existsSync(p) && !overwrite) {
     const ref = fs.readFileSync(p);

@@ -1,5 +1,6 @@
 import React from "react";
 
+import { FilterMode, MipmapMode } from "../../../../skia/types";
 import {
   images,
   surface,
@@ -62,7 +63,15 @@ describe("Color Filter Composition", () => {
       },
       rect
     );
-    canvas.drawImageRect(oslo, src, dst, paint);
+    // Sampled as <Image> samples, so that only the color filters differ.
+    canvas.drawImageRectOptions(
+      oslo,
+      src,
+      dst,
+      FilterMode.Linear,
+      MipmapMode.None,
+      paint
+    );
     await processResult(
       ckSurface,
       "snapshots/color-filter/color-filter-composition.png"

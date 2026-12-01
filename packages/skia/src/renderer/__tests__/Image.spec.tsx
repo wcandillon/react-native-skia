@@ -3,7 +3,7 @@ import path from "path";
 
 import React from "react";
 
-import { processResult } from "../../__tests__/setup";
+import { processResult, decodePNG } from "../../__tests__/setup";
 import { Fill, ImageShader, Shader } from "../components";
 
 import { drawOnNode, width, height, importSkia } from "./setup";
@@ -11,13 +11,12 @@ import { drawOnNode, width, height, importSkia } from "./setup";
 describe("Test Image Component", () => {
   it("Should display the image with a filter", async () => {
     const { Skia } = importSkia();
-    const image = Skia.Image.MakeFromEncoded(
-      Skia.Data.fromBytes(
-        fs.readFileSync(
-          path.resolve(__dirname, "../../skia/__tests__/assets/zurich.jpg")
-        )
+    const image = decodePNG(
+      Skia,
+      fs.readFileSync(
+        path.resolve(__dirname, "../../skia/__tests__/assets/zurich.png")
       )
-    )!;
+    );
     const filter = Skia.RuntimeEffect.Make(`
 uniform shader image;
 uniform float r;

@@ -3,7 +3,7 @@ import nodePath from "path";
 
 import React from "react";
 
-import { processResult } from "../../__tests__/setup";
+import { processResult, decodePNG } from "../../__tests__/setup";
 import { Circle, FitBox, Rect, Image, Group, fitbox } from "../components";
 
 import { drawOnNode, width, height, importSkia } from "./setup";
@@ -43,13 +43,12 @@ describe("FitBox", () => {
   });
   it("Should scale the image (1)", async () => {
     const { Skia, rect } = importSkia();
-    const image = Skia.Image.MakeFromEncoded(
-      Skia.Data.fromBytes(
-        fs.readFileSync(
-          nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
-        )
+    const image = decodePNG(
+      Skia,
+      fs.readFileSync(
+        nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
       )
-    )!;
+    );
     const surface = await drawOnNode(
       <Group
         transform={fitbox(
@@ -71,13 +70,12 @@ describe("FitBox", () => {
   });
   it("Should scale the image (2)", async () => {
     const { Skia, rect } = importSkia();
-    const image = Skia.Image.MakeFromEncoded(
-      Skia.Data.fromBytes(
-        fs.readFileSync(
-          nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
-        )
+    const image = decodePNG(
+      Skia,
+      fs.readFileSync(
+        nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
       )
-    )!;
+    );
     const screen = rect(256, 128, 256, 512);
     const surface = await drawOnNode(
       <Group>
@@ -100,13 +98,12 @@ describe("FitBox", () => {
   });
   it("Should rotate and scale the image", async () => {
     const { Skia, rect } = importSkia();
-    const image = Skia.Image.MakeFromEncoded(
-      Skia.Data.fromBytes(
-        fs.readFileSync(
-          nodePath.resolve(__dirname, "../../skia/__tests__/assets/box2.png")
-        )
+    const image = decodePNG(
+      Skia,
+      fs.readFileSync(
+        nodePath.resolve(__dirname, "../../skia/__tests__/assets/box2.png")
       )
-    )!;
+    );
     const screen = rect(256, 128, 256, 512);
     const imageRect = rect(0, 0, image.width(), image.height());
     const transform = fitbox("contain", imageRect, screen, 270);
