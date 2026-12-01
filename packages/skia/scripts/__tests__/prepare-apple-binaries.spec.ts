@@ -16,7 +16,7 @@ const walk = (directory: string): string[] =>
 
 // Runs the assembly and linker staging steps of the Xcode phase against a
 // local archive. The macOS-only ditto and plutil are stubbed so the test also
-// runs on Linux.
+// runs on Linux. Windows has no /bin/bash, so the suite is skipped there.
 const prepare = (root: string) =>
   execFileSync(
     "/bin/bash",
@@ -40,10 +40,12 @@ stage_module`,
     { stdio: "pipe" }
   );
 
+const describeUnix = process.platform === "win32" ? describe.skip : describe;
+
 // Xcode collects *.signature files from build products into the archive, and
 // App Store Connect rejects any that is not an XCFramework code signature
 // (ITMS-91063, #4539). Build bookkeeping must never use that extension.
-describe("prepare-apple-binaries.sh", () => {
+describeUnix("prepare-apple-binaries.sh", () => {
   let root: string;
 
   beforeEach(() => {
