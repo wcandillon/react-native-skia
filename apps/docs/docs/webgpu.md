@@ -453,90 +453,12 @@ There is one path on both platforms, whatever the format of the frame. It needs 
 
 ### Playing a video
 
-[`createTestVideoPlayer()`](https://wcandillon.github.io/react-native-webgpu/api/video-player) from React Native WebGPU decodes a video into native buffers, with the playback controls of an `HTMLMediaElement` (`play()`, `pause()`, `currentTime`, `loop`, `volume`).
-`copyLatestFrame()` returns the most recently decoded frame, or `null` when no new frame was decoded since the last call.
-Copy each new frame into a texture, wrap the texture into an image, and publish the image through a shared value:
+Skia has no video player of its own, and the player React Native WebGPU ships is meant for tests and examples.
+To play a video in an app, use a library built on this path, such as [`@azzapp/react-native-skia-video`](https://github.com/AzzappApp/react-native-skia-video): it decodes the video, copies each frame into a texture of the shared device, and its `useVideoPlayer()` hook returns a shared value whose current frame holds a Skia image.
+It also composes and exports videos.
 
-```tsx
-import React, { useEffect } from "react";
-import { useSharedValue } from "react-native-reanimated";
-import type { SkImage } from "react-native-skia";
-import { Canvas, Image, Skia, useCanvasSize } from "react-native-skia";
-import { createTestVideoPlayer, importDevice } from "react-native-webgpu";
-
-export const Video = ({ url }: { url: string }) => {
-  const { size, onLayout } = useCanvasSize();
-  const image = useSharedValue<SkImage | null>(null);
-
-  useEffect(() => {
-    const device = importDevice(Skia.getNativeDevice());
-    const player = createTestVideoPlayer(url);
-    let texture: GPUTexture | null = null;
-    let raf = 0;
-    const render = () => {
-      const frame = player.copyLatestFrame();
-      if (frame) {
-        // The frame is upright once rotated; a 90 or 270 degree rotation
-        // swaps its width and height
-        const rotated = player.rotation === 90 || player.rotation === 270;
-        const width = rotated ? frame.height : frame.width;
-        const height = rotated ? frame.width : frame.height;
-        if (!texture || texture.width !== width || texture.height !== height) {
-          const previous = image.value;
-          image.value = null;
-          previous?.dispose();
-          texture?.destroy();
-          texture = device.createTexture({
-            size: [width, height],
-            format: navigator.gpu.getPreferredCanvasFormat(),
-            usage:
-              GPUTextureUsage.RENDER_ATTACHMENT |
-              GPUTextureUsage.TEXTURE_BINDING,
-          });
-        }
-        // Convert and rotate the frame into the texture on the GPU
-        device.queue.copyExternalImageToTexture(
-          { source: frame, rotation: player.rotation },
-          { texture },
-          [width, height]
-        );
-        frame.release();
-        // A new image is what makes the canvas redraw
-        const previous = image.value;
-        image.value = Skia.Image.MakeFromGPUTexture(texture);
-        previous?.dispose();
-      }
-      raf = requestAnimationFrame(render);
-    };
-    player.play();
-    raf = requestAnimationFrame(render);
-    return () => {
-      cancelAnimationFrame(raf);
-      player.release();
-      const last = image.value;
-      image.value = null;
-      last?.dispose();
-      texture?.destroy();
-    };
-  }, [url, image]);
-
-  return (
-    <Canvas onLayout={onLayout} style={{ flex: 1 }}>
-      <Image
-        image={image}
-        x={0}
-        y={0}
-        width={size.width}
-        height={size.height}
-        fit="cover"
-      />
-    </Canvas>
-  );
-};
-```
-
-The result is a regular Skia image: use it in an `Image`, an `ImageShader`, or as the input of an image filter.
-The copy and the Skia drawing are submitted on the same queue, in order, so the image is complete by the time Skia samples it.
+The image is a regular Skia image: use it in an `Image`, an `ImageShader`, or as the input of an image filter.
+To see the path by hand, the [Video example](https://github.com/wcandillon/react-native-skia/blob/main/apps/example/src/Examples/WebGPU/Video.tsx) copies the frames of a test player into a texture and draws them in a canvas.
 
 ### Camera frames
 
@@ -601,20 +523,30 @@ export const StaticPicture = ({ picture, width, height }: StaticPictureProps) =>
     const texture = memory.createTexture();
     // false: a new buffer, nothing in it to keep
     memory.beginAccess(texture, false);
-    // 3. Draw with Skia. The picture is in points, the buffer in pixels.
-    const surface = Skia.Surface.MakeFromGPUTexture(texture);
-    const canvas = surface.getCanvas();
-    canvas.clear(Skia.Color("transparent"));
-    canvas.scale(size.width / width, size.height / height);
-    canvas.drawPicture(picture);
-    surface.flush();
-    // 4. Shown once the GPU is done drawing
-    ref.current.present(buffer, memory.endAccess(texture));
-    // The view keeps its own reference on the buffer
-    surface.dispose();
-    texture.destroy();
-    memory.destroy();
-    buffer.release();
+    let accessing = true;
+    try {
+      // 3. Draw with Skia. The picture is in points, the buffer in pixels.
+      const surface = Skia.Surface.MakeFromGPUTexture(texture);
+      const canvas = surface.getCanvas();
+      canvas.clear(Skia.Color("transparent"));
+      canvas.scale(size.width / width, size.height / height);
+      canvas.drawPicture(picture);
+      surface.flush();
+      const done = memory.endAccess(texture);
+      accessing = false;
+      // 4. Shown once the GPU is done drawing
+      ref.current.present(buffer, done);
+      surface.dispose();
+    } finally {
+      // A draw that throws still ends the access
+      if (accessing) {
+        memory.endAccess(texture);
+      }
+      // The view keeps its own reference on the buffer
+      texture.destroy();
+      memory.destroy();
+      buffer.release();
+    }
   }, [picture, width, height, size]);
 
   return (
@@ -646,6 +578,7 @@ A few things to know:
 
 - **A presented buffer is never drawn again.** The system reads it whenever it composites the screen. To update the drawing, draw into a new buffer and present that one, as the effect above does when the picture or the size changes.
 - **The view keeps the buffer.** It holds its own reference on the buffer and on the fences: dispose the surface, destroy the texture and the memory, and release the buffer right after `present()`.
+- **End the access, whatever happens.** The `finally` block ends the access and releases the texture, the memory and the buffer when the drawing throws, on a lost device for instance.
 - **The size is in pixels.** `useNativeBufferSize()` reports the size of the view in physical pixels, and a new size only once a resize has settled. Meanwhile the view scales the buffer it has, according to its [`resizeMode`](https://wcandillon.github.io/react-native-webgpu/api/native-buffer#resize-modes).
 - **Android 8 and 9.** The view copies the pixels of each buffer through the CPU. From Android 10 on, it shows the buffer without a copy.
 
