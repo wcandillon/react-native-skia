@@ -202,6 +202,40 @@ void testErrors(jsi::Runtime &runtime) {
   expect(unread.recorder->isReady(), "ready after it");
 }
 
+// The width of a rectangle may be unset (it can be given as a rect), but an
+// update must not be able to unset it with a value that is not a number.
+const char *kGrowingSquare = R"JS(
+  var width = sv(10);
+  rect({ x: 0, y: 0, width: width, height: 10, color: "red" });
+  return { width: width, values: recorder.getSharedValues() };
+)JS";
+
+void testInvalidOptionalValue(jsi::Runtime &runtime) {
+  Scene scene(runtime, kGrowingSquare);
+  scene.set("width", "30");
+  expect(!scene.read().has_value(), "a size reads");
+  expect(scene.draw(25, 5) == SK_ColorRED, "the size is drawn");
+
+  for (const char *invalid : {"'nope'", "({})"}) {
+    scene.set("width", invalid);
+    expect(scene.read().has_value(), "an invalid size is reported");
+    expect(scene.draw(25, 5) == SK_ColorRED,
+           "an invalid size leaves the property as it was");
+    scene.set("width", "30");
+    scene.read();
+  }
+
+  scene.set("width", "null");
+  expect(!scene.read().has_value(), "null unsets a property that may be unset");
+  bool threw = false;
+  try {
+    scene.draw(25, 5);
+  } catch (const std::runtime_error &error) {
+    threw = std::string(error.what()) == "Invalid properties received for Rect";
+  }
+  expect(threw, "a rectangle without a size says so when it replays");
+}
+
 void testSelector(jsi::Runtime &runtime) {
   Scene scene(runtime, R"JS(
     var position = sv({ x: 20 });
@@ -362,6 +396,7 @@ int main() {
   testStaticScene(runtime);
   testSharedByProps(runtime);
   testErrors(runtime);
+  testInvalidOptionalValue(runtime);
   testSelector(runtime);
   testObjectValues(runtime);
   testPicture(runtime);
