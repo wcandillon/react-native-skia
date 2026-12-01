@@ -256,8 +256,11 @@ constexpr auto kPlatformBackendType = wgpu::BackendType::Vulkan;
 // message tells a device without Vulkan apart from one whose driver falls
 // short of the WebGPU core requirements, followed by what Dawn reported while
 // dropping adapters (see InstanceWarnings), which says why a driver is
-// missing from that list. On Android it names v2, which renders with OpenGL
-// ES on such devices.
+// missing from that list. The Null backend is left out: it is Dawn's no-op
+// backend for its own tests, never a GPU, and listed alone it read as if Dawn
+// had found one (#4488). The Dawn build no longer includes it (see
+// scripts/dawn-configuration.ts); this covers binaries that still do. On
+// Android it names v2, which renders with OpenGL ES on such devices.
 inline std::string describeMissingAdapter(dawn::native::Instance *instance) {
   std::string message = "React Native Skia renders with ";
   message += backendTypeName(kPlatformBackendType);
@@ -268,19 +271,25 @@ inline std::string describeMissingAdapter(dawn::native::Instance *instance) {
              "on this device.";
   wgpu::RequestAdapterOptions options;
   options.featureLevel = wgpu::FeatureLevel::Compatibility;
-  auto adapters = instance->EnumerateAdapters(&options);
-  if (adapters.empty()) {
-    message += " No adapter is available on any backend.";
-  } else {
-    message += " Adapters found:";
-    for (const auto &adapter : adapters) {
-      auto info = describeAdapter(adapter.Get());
-      message += " [" + info.backend + ": " + info.device;
-      if (!info.description.empty()) {
-        message += ", " + info.description;
-      }
-      message += "]";
+  std::string found;
+  for (const auto &adapter : instance->EnumerateAdapters(&options)) {
+    wgpu::Adapter wgpuAdapter = adapter.Get();
+    wgpu::AdapterInfo backendInfo;
+    wgpuAdapter.GetInfo(&backendInfo);
+    if (backendInfo.backendType == wgpu::BackendType::Null) {
+      continue;
     }
+    auto info = describeAdapter(wgpuAdapter);
+    found += " [" + info.backend + ": " + info.device;
+    if (!info.description.empty()) {
+      found += ", " + info.description;
+    }
+    found += "]";
+  }
+  if (found.empty()) {
+    message += " Dawn found no GPU adapter on any backend.";
+  } else {
+    message += " Adapters found:" + found;
   }
   // After the enumeration above, so that a reason Dawn only reports there is
   // included too.
