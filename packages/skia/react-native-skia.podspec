@@ -47,7 +47,18 @@ install_apple_skia_libs = lambda do |base_dir, packages|
     Pod::UI.puts "react-native-skia: installing #{platform} Skia frameworks (#{version})"
     FileUtils.rm_rf(dest)
     FileUtils.mkdir_p(dest)
-    Dir.glob(File.join(src, '*.xcframework')).each { |xcf| FileUtils.cp_r(xcf, dest) }
+    Dir.glob(File.join(src, '*.xcframework')).each do |xcf|
+      if RUBY_PLATFORM.include?('darwin')
+        # Share blocks with the binary package on APFS. cp falls back to a normal
+        # copy across filesystems or when cloning is unsupported. -H matches
+        # cp_r's handling of a symlink at the root of the source framework.
+        unless system('/bin/cp', '-cRH', xcf, dest)
+          raise "react-native-skia: failed to copy #{xcf} to #{dest}"
+        end
+      else
+        FileUtils.cp_r(xcf, dest)
+      end
+    end
     File.write(marker, version)
   end
 end
