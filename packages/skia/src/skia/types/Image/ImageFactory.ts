@@ -1,4 +1,5 @@
 import type { SkData } from "../Data";
+import type { SkiaDecodeError } from "../Errors";
 import type { GPUTextureHandle } from "../GPUTexture";
 
 import type { ColorType } from "./ColorType";
@@ -33,6 +34,15 @@ export interface ImageFactory {
    *  image, nullptr is returned.
    */
   MakeFromEncoded: (encoded: SkData) => SkImage | null;
+
+  /**
+   * Decodes the given bytes off the JS thread and resolves to the decoded
+   * image (a raster image: drawing it uploads it to the GPU on the first
+   * frame that draws it). Rejects with a {@link SkiaDecodeError} (format
+   * "image") when the bytes are not an image Skia can decode.
+   * @param encoded - Data object with the bytes of an image file
+   */
+  MakeFromEncodedAsync: (encoded: SkData) => Promise<SkImage>;
 
   /**
    * Web only. Creates an image from a `CanvasImageSource`: an

@@ -8,6 +8,8 @@ import type {
   GPUTextureHandle,
 } from "../types";
 
+import { SkiaDecodeError } from "../types/Errors";
+
 import { Host, getEnum, throwNotImplementedOnRNWeb } from "./Host";
 import { JsiSkImage } from "./JsiSkImage";
 import { JsiSkData } from "./JsiSkData";
@@ -74,6 +76,19 @@ export class JsiSkImageFactory extends Host implements ImageFactory {
       return null;
     }
     return new JsiSkImage(this.CanvasKit, image);
+  }
+
+  // CanvasKit decodes on the calling thread: the promise is settled with
+  // what MakeFromEncoded makes.
+  MakeFromEncodedAsync(encoded: SkData) {
+    return new Promise<SkImage>((resolve, reject) => {
+      const image = this.MakeFromEncoded(encoded);
+      if (image === null) {
+        reject(new SkiaDecodeError("Could not decode the image", "image"));
+      } else {
+        resolve(image);
+      }
+    });
   }
 
   MakeRaster(info: ImageInfo, data: SkData, bytesPerRow: number) {

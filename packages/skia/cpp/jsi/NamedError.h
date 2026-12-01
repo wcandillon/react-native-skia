@@ -105,6 +105,19 @@ private:
 };
 
 /**
+ Bytes that cannot be decoded: a SkiaDecodeError of `format` (a
+ SkiaDecodeFormat of src/skia/types/Errors.ts, "image" for instance).
+ */
+inline NamedError decodeError(const std::string &message,
+                              const std::string &format) {
+  return NamedError(
+      "SkiaDecodeError", message, "format", [format](jsi::Runtime &runtime) {
+        return jsi::Value(runtime,
+                          jsi::String::createFromUtf8(runtime, format));
+      });
+}
+
+/**
  Runs `body`, the work of a host function, and turns a NamedError it throws
  into the JS error of that name. Other exceptions pass through as they are:
  the runtime turns a std::exception into an Error with its message.
