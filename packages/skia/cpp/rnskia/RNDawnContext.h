@@ -84,6 +84,12 @@ public:
     bool available = false;
     /** The adapter Skia renders on; empty when unavailable. */
     DawnUtils::AdapterDescription adapter;
+    /**
+     The WebGPU feature level the device runs at: "core", or "compatibility"
+     on a device without a core adapter (see FeatureLevel); empty when no
+     device was created, and kept while a lost device is replaced.
+     */
+    std::string featureLevel;
     /** Why the GPU is unavailable; empty when it is. */
     std::string error;
     /** The device in use (see generation()); 0 without one. */
@@ -814,7 +820,7 @@ public:
   // DawnUtils::requestDevice) is only atomic against an in-flight submit
   // through it.
   wgpu::Device createSecondaryDevice() {
-    auto adapter = DawnUtils::getMatchedAdapter(instance.get());
+    auto matched = DawnUtils::getMatchedAdapter(instance.get());
 
     std::vector<wgpu::FeatureName> features = {
         wgpu::FeatureName::ImplicitDeviceSynchronization,
@@ -828,7 +834,8 @@ public:
 #endif
     };
 
-    return DawnUtils::requestDevice(adapter, features, /* listener= */ nullptr);
+    return DawnUtils::requestDevice(matched.adapter, matched.featureLevel,
+                                    features, /* listener= */ nullptr);
   }
 
   // Create an SkImage from a WebGPU texture
@@ -1176,8 +1183,18 @@ private:
         probe->instance = new DawnContext();
         probedInstance().store(probe->instance, std::memory_order_release);
         probe->info.available = true;
-        probe->info.adapter = DawnUtils::describeAdapter(
-            probe->instance->getWGPUDevice().GetAdapter());
+        const auto device = probe->instance->getWGPUDevice();
+        probe->info.adapter = DawnUtils::describeAdapter(device.GetAdapter());
+        const auto level = featureLevelOfDevice(
+            device.HasFeature(wgpu::FeatureName::CoreFeaturesAndLimits));
+        probe->info.featureLevel = featureLevelName(level);
+        if (level == FeatureLevel::Compatibility) {
+          RNSkLogger::logToConsole(
+              "React Native Skia found no GPU adapter meeting the WebGPU core "
+              "requirements on this device and renders on %s at the WebGPU "
+              "compatibility feature level.",
+              probe->info.adapter.device.c_str());
+        }
       } catch (const std::exception &e) {
         probe->info.error = e.what();
         RNSkLogger::logToConsole(probe->info.error);
