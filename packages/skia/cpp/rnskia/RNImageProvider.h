@@ -89,7 +89,10 @@ public:
    */
   using Uploader = std::function<Upload(const SkImage *image, bool mipmapped)>;
 
-  /** Bytes of textures the cache keeps before releasing the oldest. */
+  /**
+   Bytes of textures the cache keeps before releasing the oldest, unless JS
+   set another budget (Skia.setGpuBudgets, see setBudget).
+   */
   static constexpr size_t kDefaultBudgetInBytes = 128 * 1024 * 1024;
   /** An entry not drawn for that long is released. */
   static constexpr std::chrono::seconds kMaxUnusedAge{10};
@@ -151,8 +154,19 @@ public:
     return shared.endUpload(lookup.key, std::move(upload));
   }
 
-  /** Bytes of textures held, for tests and diagnostics. */
+  /** Bytes of textures held (Skia.getGpuMemory). */
   static size_t bytesUsed() { return cache().bytesUsed(); }
+
+  /** The budget of the cache, in bytes (see kDefaultBudgetInBytes). */
+  static size_t budget() { return cache().budget(); }
+
+  /**
+   Skia.setGpuBudgets(): sets the budget of the cache. Lowered, the textures
+   used least recently are released until the cache is within it, all of
+   them for a budget of 0; what draws them uploads them again, keeping the
+   newest one (see endUpload). Any thread.
+   */
+  static void setBudget(size_t bytes) { cache().setBudget(bytes); }
 
   /** Number of textures held, for tests and diagnostics. */
   static size_t count() { return cache().count(); }
@@ -327,6 +341,32 @@ private:
     size_t bytesUsed() {
       std::lock_guard<std::mutex> lock(_mutex);
       return _bytes;
+    }
+
+    size_t budget() {
+      std::lock_guard<std::mutex> lock(_mutex);
+      return _budget;
+    }
+
+    void setBudget(size_t bytes) {
+      // Released outside the lock, and the listener told after, as in
+      // endUpload().
+      std::vector<sk_sp<SkImage>> released;
+      std::function<void()> listener;
+      {
+        std::lock_guard<std::mutex> lock(_mutex);
+        _budget = bytes;
+        while (_bytes > _budget && !_entries.empty()) {
+          eraseLocked(std::prev(_entries.end()), released);
+        }
+        if (!released.empty()) {
+          listener = _releaseListener;
+        }
+      }
+      released.clear();
+      if (listener) {
+        listener();
+      }
     }
 
     size_t count() {
