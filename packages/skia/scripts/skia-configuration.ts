@@ -282,6 +282,9 @@ export const configurations: {
       // A module with threads needs a shared memory, which browsers only give
       // to cross-origin isolated pages.
       ["skia_wasm_enable_pthreads", false],
+      // setjmp/longjmp as wasm exceptions, not as calls into JS: see the
+      // cflags of wasmMetadata() in wasm-configuration.ts.
+      ["extra_cflags", `["-sSUPPORT_LONGJMP=wasm"]`],
       // No system fonts on the web: FreeType with fonts supplied as data.
       ["skia_use_freetype", true],
       ["skia_use_system_freetype2", false],

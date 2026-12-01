@@ -253,10 +253,21 @@ export const writeWasmMetadata = () => {
     },
     emscripten: emscriptenVersion(),
     // What every object in lib/ was compiled with, beyond the defines.
-    cflags: ["-std=c++20", "-fno-exceptions", "-fno-rtti"],
+    // SjLj as wasm exceptions: FreeType, libpng and libjpeg use setjmp, and
+    // a consumer that catches C++ exceptions (-fwasm-exceptions) can only
+    // link archives whose SjLj is wasm's too.
+    cflags: [
+      "-std=c++20",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-sSUPPORT_LONGJMP=wasm",
+    ],
     defines: consumerDefines(),
     // Linking needs the JS half of WebGPU: emdawnwebgpu/emdawnwebgpu.port.py.
-    ldflags: ["--use-port=emdawnwebgpu/emdawnwebgpu.port.py"],
+    ldflags: [
+      "--use-port=emdawnwebgpu/emdawnwebgpu.port.py",
+      "-sSUPPORT_LONGJMP=wasm",
+    ],
     libraries: wasmOutputNames,
     gnArgs,
   };
