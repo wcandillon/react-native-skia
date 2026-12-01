@@ -5,6 +5,7 @@
 #endif
 
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -135,6 +136,84 @@ inline std::string toString(wgpu::StringView view) {
   return std::string(std::string_view(view));
 }
 
+// Dawn's instance-level warnings, which say why it dropped an adapter while
+// enumerating them: a Vulkan loader or instance that failed to initialize, a
+// driver reporting no physical device, or a physical device missing a feature
+// or limit Dawn requires at every feature level (PhysicalDeviceVk.cpp,
+// InitializeImpl). Dawn never returns these from EnumerateAdapters(); it
+// hands each one, once, to the instance logging callback, whose default only
+// writes it to logcat. DawnContext installs onInstanceLog() as that callback,
+// so that describeMissingAdapter() can name the reason in the error raised to
+// JS, where the app's own crash and RUM reporting picks it up.
+//
+// Only the first line of each message is kept: the rest is Dawn's context
+// and backtrace, which still reach the system log through onInstanceLog().
+class InstanceWarnings {
+public:
+  // Leaked on purpose: the Dawn instance logs into it for as long as the
+  // process lives (DawnContext is never destroyed), static destruction
+  // included.
+  static InstanceWarnings &get() {
+    static auto *warnings = new InstanceWarnings();
+    return *warnings;
+  }
+
+  void add(std::string_view message) {
+    auto end = message.find('\n');
+    std::string firstLine(message.substr(0, end));
+    if (firstLine.empty()) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(_mutex);
+    // Dawn already reports each message once per instance; the bound only
+    // keeps a misbehaving driver from growing the error without limit.
+    if (_messages.size() < kMaxMessages) {
+      _messages.push_back(std::move(firstLine));
+    }
+  }
+
+  std::vector<std::string> messages() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _messages;
+  }
+
+private:
+  static constexpr size_t kMaxMessages = 8;
+
+  InstanceWarnings() = default;
+
+  mutable std::mutex _mutex;
+  std::vector<std::string> _messages;
+};
+
+// The Dawn instance logging callback (see InstanceWarnings), for
+// DawnInstanceDescriptor::loggingCallbackInfo. Everything still goes to the
+// system log, as with Dawn's default callback; warnings and errors are also
+// kept for describeMissingAdapter().
+inline void onInstanceLog(WGPULoggingType type, WGPUStringView message,
+                          void * /* userdata1 */, void * /* userdata2 */) {
+  std::string text = toString(wgpu::StringView(message));
+  const char *level = "info";
+  switch (static_cast<wgpu::LoggingType>(type)) {
+  case wgpu::LoggingType::Verbose:
+    level = "verbose";
+    break;
+  case wgpu::LoggingType::Info:
+    break;
+  case wgpu::LoggingType::Warning:
+    level = "warning";
+    InstanceWarnings::get().add(text);
+    break;
+  case wgpu::LoggingType::Error:
+    level = "error";
+    InstanceWarnings::get().add(text);
+    break;
+  default:
+    break;
+  }
+  RNSkia::RNSkLogger::logToConsole(std::string("Dawn ") + level + ": " + text);
+}
+
 // What an adapter reports about itself, in the terms of GPUAdapterInfo.
 struct AdapterDescription {
   std::string backend;
@@ -175,8 +254,13 @@ constexpr auto kPlatformBackendType = wgpu::BackendType::Vulkan;
 // Why no adapter was found, for the error raised to JS: every adapter Dawn
 // can see on any backend and at the compatibility feature level, so that the
 // message tells a device without Vulkan apart from one whose driver falls
-// short of the WebGPU core requirements. On Android it names v2, which renders
-// with OpenGL ES on such devices.
+// short of the WebGPU core requirements, followed by what Dawn reported while
+// dropping adapters (see InstanceWarnings), which says why a driver is
+// missing from that list. The Null backend is left out: it is Dawn's no-op
+// backend for its own tests, never a GPU, and listed alone it read as if Dawn
+// had found one (#4488). The Dawn build no longer includes it (see
+// scripts/dawn-configuration.ts); this covers binaries that still do. On
+// Android it names v2, which renders with OpenGL ES on such devices.
 inline std::string describeMissingAdapter(dawn::native::Instance *instance) {
   std::string message = "React Native Skia renders with ";
   message += backendTypeName(kPlatformBackendType);
@@ -187,18 +271,33 @@ inline std::string describeMissingAdapter(dawn::native::Instance *instance) {
              "on this device.";
   wgpu::RequestAdapterOptions options;
   options.featureLevel = wgpu::FeatureLevel::Compatibility;
-  auto adapters = instance->EnumerateAdapters(&options);
-  if (adapters.empty()) {
-    message += " No adapter is available on any backend.";
+  std::string found;
+  for (const auto &adapter : instance->EnumerateAdapters(&options)) {
+    wgpu::Adapter wgpuAdapter = adapter.Get();
+    wgpu::AdapterInfo backendInfo;
+    wgpuAdapter.GetInfo(&backendInfo);
+    if (backendInfo.backendType == wgpu::BackendType::Null) {
+      continue;
+    }
+    auto info = describeAdapter(wgpuAdapter);
+    found += " [" + info.backend + ": " + info.device;
+    if (!info.description.empty()) {
+      found += ", " + info.description;
+    }
+    found += "]";
+  }
+  if (found.empty()) {
+    message += " Dawn found no GPU adapter on any backend.";
   } else {
-    message += " Adapters found:";
-    for (const auto &adapter : adapters) {
-      auto info = describeAdapter(adapter.Get());
-      message += " [" + info.backend + ": " + info.device;
-      if (!info.description.empty()) {
-        message += ", " + info.description;
-      }
-      message += "]";
+    message += " Adapters found:" + found;
+  }
+  // After the enumeration above, so that a reason Dawn only reports there is
+  // included too.
+  auto warnings = InstanceWarnings::get().messages();
+  if (!warnings.empty()) {
+    message += " Dawn reported:";
+    for (const auto &warning : warnings) {
+      message += " [" + warning + "]";
     }
   }
 #ifdef __ANDROID__

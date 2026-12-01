@@ -1678,6 +1678,13 @@ private:
     instanceToggles.enabledToggles = kInstanceToggles;
     instanceDesc.nextInChain = &instanceToggles;
 
+    // Dawn reports why it drops an adapter only through this callback (see
+    // DawnUtils::InstanceWarnings); it replaces Dawn's default, which wrote
+    // to the system log only.
+    dawn::native::DawnInstanceDescriptor dawnInstanceDesc;
+    dawnInstanceDesc.loggingCallbackInfo.callback = &DawnUtils::onInstanceLog;
+    instanceToggles.nextInChain = &dawnInstanceDesc;
+
     instance = std::make_unique<dawn::native::Instance>(&instanceDesc);
 
     // The first device skips Dawn's validation in release builds; the ones
