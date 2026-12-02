@@ -13,7 +13,10 @@
 #include "JsiSkImageInfo.h"
 #include "JsiSkNativeObjects.h"
 
+#include "jsi/NamedError.h"
 #include "rnskia/RNDawnContext.h"
+#include "rnskia/RNSkAsync.h"
+#include "rnskia/RNSkWorker.h"
 
 namespace RNSkia {
 
@@ -34,6 +37,31 @@ public:
       return nullptr;
     }
     return std::make_shared<JsiSkImage>(getContext(), std::move(image));
+  }
+
+  // Decodes on the worker thread. Resolves to the decoded (raster) image,
+  // rejects with a SkiaDecodeError when the bytes are not an image Skia can
+  // decode.
+  JSI_HOST_FUNCTION(MakeFromEncodedAsync) {
+    auto data = JsiSkData::fromValue(runtime, arguments[0]);
+    auto context = getContext();
+    return RNSkAsync::run(
+        runtime, context,
+        [data = std::move(data), context](RNSkAsync::Complete complete) {
+          RNSkWorker::getInstance().post([=]() {
+            auto encoded = SkImages::DeferredFromEncodedData(data);
+            auto image = encoded != nullptr ? encoded->makeRasterImage(nullptr)
+                                            : nullptr;
+            complete([context, image = std::move(image)](
+                         jsi::Runtime &runtime, RNSkAsync::Promise &promise) {
+              if (image == nullptr) {
+                throw RNJsi::decodeError("Could not decode the image", "image");
+              }
+              promise.resolve(makeJsiObject(
+                  runtime, std::make_shared<JsiSkImage>(context, image)));
+            });
+          });
+        });
   }
 
   // Native buffers (camera and video frames) are not imported by Skia: they
@@ -117,6 +145,8 @@ public:
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
     installMethod(runtime, prototype, "MakeFromEncoded",
                   &JsiSkImageFactory::MakeFromEncoded);
+    installHostMethod(runtime, prototype, "MakeFromEncodedAsync",
+                      &JsiSkImageFactory::MakeFromEncodedAsync);
     installHostMethod(runtime, prototype, "MakeFromNativeBuffer",
                       &JsiSkImageFactory::MakeFromNativeBuffer);
     installMethod(runtime, prototype, "MakeRaster",

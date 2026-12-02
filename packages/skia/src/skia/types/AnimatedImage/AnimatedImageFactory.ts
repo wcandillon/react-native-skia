@@ -1,4 +1,5 @@
 import type { SkData } from "../Data";
+import type { SkiaDecodeError } from "../Errors";
 
 import type { SkAnimatedImage } from "./AnimatedImage";
 
@@ -12,4 +13,13 @@ export interface AnimatedImageFactory {
    * @param encoded
    */
   MakeFromEncoded: (encoded: SkData) => SkAnimatedImage | null;
+
+  /**
+   * Decodes the given bytes off the JS thread, the first frame included, and
+   * resolves to the animated image. Rejects with a {@link SkiaDecodeError}
+   * (format "animated-image") when the bytes are not an image Skia can
+   * decode.
+   * @param encoded - Data object with the bytes of an image file
+   */
+  MakeFromEncodedAsync: (encoded: SkData) => Promise<SkAnimatedImage>;
 }

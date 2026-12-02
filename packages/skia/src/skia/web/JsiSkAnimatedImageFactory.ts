@@ -1,6 +1,7 @@
 import type { CanvasKit } from "canvaskit-wasm";
 
-import type { SkData } from "../types";
+import type { SkAnimatedImage, SkData } from "../types";
+import { SkiaDecodeError } from "../types/Errors";
 import type { AnimatedImageFactory } from "../types/AnimatedImage/AnimatedImageFactory";
 
 import { Host } from "./Host";
@@ -23,5 +24,23 @@ export class JsiSkAnimatedImageFactory
       return null;
     }
     return new JsiSkAnimatedImage(this.CanvasKit, image);
+  }
+
+  // CanvasKit decodes on the calling thread: the promise is settled with
+  // what MakeFromEncoded makes.
+  MakeFromEncodedAsync(encoded: SkData) {
+    return new Promise<SkAnimatedImage>((resolve, reject) => {
+      const image = this.MakeFromEncoded(encoded);
+      if (image === null) {
+        reject(
+          new SkiaDecodeError(
+            "Could not decode the animated image",
+            "animated-image"
+          )
+        );
+      } else {
+        resolve(image);
+      }
+    });
   }
 }
