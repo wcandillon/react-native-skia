@@ -151,7 +151,7 @@
     "ts-jest": "29.4.3",
     "tsx": "^4.21.0",
     "typescript": "^5.2.2",
-    "ws": "8.21.0"
+    "ws": "8.23.0"
   },
   "dependencies": {
     "canvaskit-wasm": "0.41.1",
