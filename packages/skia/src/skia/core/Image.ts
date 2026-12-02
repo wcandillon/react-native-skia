@@ -23,7 +23,9 @@ export const loadImage = async (source: DataSourceParam) => {
 
 /**
  * Returns a Skia Image object, decoded off the JS thread (see `loadImage`).
- * Null until loaded, or when loading fails: `onError` is then called.
+ * Null until loaded, or when loading fails: `onError` is then called with
+ * the error (a `SkiaDecodeError` for bytes that are not an image), or the
+ * error is logged when there is no `onError`.
  * */
 export const useImage = (
   source: DataSourceParam,

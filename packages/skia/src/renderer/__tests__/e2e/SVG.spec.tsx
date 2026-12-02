@@ -74,22 +74,40 @@ describe("Displays SVGs", () => {
     }
   );
 
-  itRunsE2eOnly("should return null for malformed SVG strings", async () => {
-    const isNull = await surface.eval((Skia) => {
-      return Skia.SVG.MakeFromString("<not-svg>") === null;
-    });
-    expect(isNull).toBe(true);
-  });
+  itRunsE2eOnly(
+    "should throw a SkiaDecodeError for malformed SVG strings",
+    async () => {
+      const error = await surface.eval((Skia) => {
+        try {
+          Skia.SVG.MakeFromString("<not-svg>");
+          return null;
+        } catch (e) {
+          const err = e as Error & { format?: string };
+          return { name: err.name, format: err.format };
+        }
+      });
+      expect(error).toEqual({ name: "SkiaDecodeError", format: "svg" });
+    }
+  );
 
-  itRunsE2eOnly("should return null for malformed SVG data", async () => {
-    const isNull = await surface.eval((Skia) => {
-      const data = Skia.Data.fromBytes(
-        new Uint8Array([60, 110, 111, 116, 45, 115, 118, 103, 62])
-      );
-      return Skia.SVG.MakeFromData(data) === null;
-    });
-    expect(isNull).toBe(true);
-  });
+  itRunsE2eOnly(
+    "should throw a SkiaDecodeError for malformed SVG data",
+    async () => {
+      const error = await surface.eval((Skia) => {
+        const data = Skia.Data.fromBytes(
+          new Uint8Array([60, 110, 111, 116, 45, 115, 118, 103, 62])
+        );
+        try {
+          Skia.SVG.MakeFromData(data);
+          return null;
+        } catch (e) {
+          const err = e as Error & { format?: string };
+          return { name: err.name, format: err.format };
+        }
+      });
+      expect(error).toEqual({ name: "SkiaDecodeError", format: "svg" });
+    }
+  );
 
   itRunsE2eOnly("should render the SVG scaled properly", async () => {
     const { rect } = importSkia();
