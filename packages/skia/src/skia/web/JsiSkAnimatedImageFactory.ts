@@ -21,16 +21,21 @@ export class JsiSkAnimatedImageFactory
       JsiSkData.fromValue(encoded)
     );
     if (image === null) {
-      return null;
+      throw new SkiaDecodeError(
+        "AnimatedImage.MakeFromEncoded: the data is not an image format Skia can decode",
+        "animated-image"
+      );
     }
     return new JsiSkAnimatedImage(this.CanvasKit, image);
   }
 
   // CanvasKit decodes on the calling thread: the promise is settled with
-  // what MakeFromEncoded makes.
+  // what it decodes, and rejects with the error the native backend uses.
   MakeFromEncodedAsync(encoded: SkData) {
     return new Promise<SkAnimatedImage>((resolve, reject) => {
-      const image = this.MakeFromEncoded(encoded);
+      const image = this.CanvasKit.MakeAnimatedImageFromEncoded(
+        JsiSkData.fromValue(encoded)
+      );
       if (image === null) {
         reject(
           new SkiaDecodeError(
@@ -39,7 +44,7 @@ export class JsiSkAnimatedImageFactory
           )
         );
       } else {
-        resolve(image);
+        resolve(new JsiSkAnimatedImage(this.CanvasKit, image));
       }
     });
   }
