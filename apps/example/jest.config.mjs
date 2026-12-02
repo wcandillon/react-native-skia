@@ -16,8 +16,13 @@ const config = {
   ],
   preset: "@react-native/jest-preset",
   resolver: "react-native-reanimated/jest/resolver",
+  transform: {
+    // skia-wasm and webgpu are ES modules: see react-native-skia/jest/esm-to-cjs.js.
+    "node_modules/(skia-wasm/dist/lib|webgpu)/.+\\.js$":
+      "react-native-skia/jest/esm-to-cjs.js",
+  },
   transformIgnorePatterns: [
-    "node_modules/(?!(@react-native|react-native|react-native.*|@?react-navigation.*|three)/)",
+    "node_modules/(?!(@react-native|react-native|react-native.*|@?react-navigation.*|three|skia-wasm|webgpu)/)",
   ],
 };
 

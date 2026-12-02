@@ -151,4 +151,3 @@ test("WebGLContexts: more canvases than the context limit", async ({
   expect(evictions).toEqual([]);
   expect(errors, errors.join("\n")).toEqual([]);
 });
-
