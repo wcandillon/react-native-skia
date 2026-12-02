@@ -1649,10 +1649,15 @@ private:
   // the context lock held, because the tick also runs the Dawn callbacks of
   // Graphite, which belong to the thread using the context. A poll that
   // finds the lock taken leaves it at that: whoever holds it is drawing or
-  // submitting, and a submit ticks the device too. On the pump's thread.
+  // submitting, and a submit ticks the device too. So does one made during a
+  // warmup step: the tick would wait for Dawn's device lock, which the step
+  // holds to its end, with the context lock held, and hold up the frames of
+  // every view meanwhile (see RNSkGpuActivity::BackgroundStep). On the pump's
+  // thread.
   bool pollDevice(Generation *generation) {
     std::unique_lock<std::mutex> lock(_mutex, std::try_to_lock);
-    if (!lock.owns_lock()) {
+    if (!lock.owns_lock() ||
+        RNSkGpuActivity::getInstance().isBackgroundStepRunning()) {
       return true;
     }
     return dawn::native::DeviceTick(generation->backendContext.fDevice.Get());
