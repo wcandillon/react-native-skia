@@ -7,14 +7,14 @@ import { useTextureImage } from "../web/textureImages";
 // The web version of useAssets.ts: images come from GPU textures (see
 // web/textureImages.ts).
 const SkiaLogo = require("./assets/skia_logo.png");
-const SkiaLogoJpeg = require("./assets/skia_logo_jpeg.jpg");
+const SkiaLogoJpeg = require("./assets/skia_logo_jpeg.png");
 const NotoColorEmojiSrc = require("./assets/NotoColorEmoji.ttf");
 
 export const useAssets = () => {
   const [error, setError] = useState<Error | null>(null);
   const errorHandler = useCallback((e: Error) => setError(e), []);
   const mask = useTextureImage(require("./assets/mask.png"), errorHandler);
-  const osloImage = useTextureImage(require("./assets/oslo.jpg"), errorHandler);
+  const osloImage = useTextureImage(require("./assets/oslo.png"), errorHandler);
   const oslo = useSharedValue(osloImage);
   useEffect(() => {
     oslo.value = osloImage;
