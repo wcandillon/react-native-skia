@@ -200,6 +200,7 @@ describe("Readback", () => {
     );
     expect(result.same).toBe(false);
     expect(result.size).toEqual([oslo.width(), oslo.height()]);
-    expect(result.pixel).toEqual([171, 188, 198, 255]);
+    // The top left corner of oslo-mini.png.
+    expect(result.pixel).toEqual([171, 187, 200, 255]);
   });
 });

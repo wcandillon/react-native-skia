@@ -2,14 +2,12 @@ import { useImage, useImageAsTexture, useTypeface } from "react-native-skia";
 import { useCallback, useState } from "react";
 import { Platform } from "react-native";
 
-// const SkiaLogo =
-//   Platform.OS === "web" ? require("./assets/skia_logo.png") : "skia_logo";
+// The test images are the PNG copies that the test suite decodes with pngjs
+// (see decodePNG in packages/skia/src/__tests__/setup.ts), so that the device
+// draws the same pixels as the references: oslo is the 1024 px copy of the
+// photo, and skiaLogoJpeg the PNG copy of the JPEG logo.
 const SkiaLogo = require("./assets/skia_logo.png");
-// const SkiaLogoJpeg =
-//   Platform.OS === "web"
-//     ? require("./assets/skia_logo_jpeg.jpg")
-//     : "skia_logo_jpeg";
-const SkiaLogoJpeg = require("./assets/skia_logo_jpeg.jpg");
+const SkiaLogoJpeg = require("./assets/skia_logo_jpeg.png");
 
 // CoreText cannot load this NotoColorEmoji font; use Roboto on Apple platforms.
 const NotoColorEmojiSrc =
@@ -21,7 +19,7 @@ export const useAssets = () => {
   const [error, setError] = useState<Error | null>(null);
   const errorHandler = useCallback((e: Error) => setError(e), []);
   const mask = useImage(require("./assets/mask.png"), errorHandler);
-  const oslo = useImageAsTexture(require("./assets/oslo.jpg"));
+  const oslo = useImageAsTexture(require("./assets/oslo.png"));
   const skiaLogoJpeg = useImage(SkiaLogoJpeg, errorHandler);
   const skiaLogoPng = useImage(SkiaLogo, errorHandler);
   const RobotoMedium = useTypeface(
