@@ -40,6 +40,32 @@ public:
   };
 
   /**
+   Marks, for its scope, a step of the work that stays behind the frames
+   (a warmup compile, a store of the pipeline cache): it holds Dawn's device
+   lock from start to end. Any thread.
+   */
+  class BackgroundStep {
+  public:
+    BackgroundStep() {
+      getInstance()._backgroundSteps.fetch_add(1, std::memory_order_acq_rel);
+    }
+    ~BackgroundStep() {
+      getInstance()._backgroundSteps.fetch_sub(1, std::memory_order_acq_rel);
+    }
+    BackgroundStep(const BackgroundStep &) = delete;
+    BackgroundStep &operator=(const BackgroundStep &) = delete;
+  };
+
+  /**
+   Whether a background step is running: what needs Dawn's device lock now
+   would wait for the rest of the step. For a thread that can as well come
+   back later, and must not wait with a lock the frames need. Any thread.
+   */
+  bool isBackgroundStepRunning() const {
+    return _backgroundSteps.load(std::memory_order_acquire) > 0;
+  }
+
+  /**
    Blocks until no work is marked and none has been for `idle`, or until
    `stop` is set, in which case it returns false. Any thread that marks no
    work itself. Before the first mark the device is idle: nothing has used
@@ -94,6 +120,7 @@ private:
   std::mutex _mutex;
   std::condition_variable _condition;
   int _inFlight = 0;
+  std::atomic<int> _backgroundSteps{0};
   // When the last marked work ended; the epoch until any did.
   std::chrono::steady_clock::time_point _lastEnd{};
 };

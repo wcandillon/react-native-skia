@@ -89,7 +89,8 @@ public:
 
   // flush() as a promise of the GPU being done with the draws, rejected when
   // they were lost (see DawnContext::submitRecordingAsync). Nothing blocks:
-  // the readback thread waits for the GPU.
+  // the readback thread is told when the GPU is done (see
+  // DawnContext::workDone).
   JSI_HOST_FUNCTION(flushAsync) {
     auto surface = getObject();
     if (!_recorder) {
