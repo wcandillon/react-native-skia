@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <deque>
 #include <functional>
 #include <map>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -30,6 +32,7 @@
 #include "RNSkPipelineWarmup.h"
 #include "RNSkThreadPool.h"
 #include "rnwgpu/DawnBlobCache.h"
+#include "rnwgpu/DawnEventPump.h"
 #include "utils/RNSkLog.h"
 
 #include "include/core/SkColorSpace.h"
@@ -307,11 +310,11 @@ public:
   // Graphite reads pixels back asynchronously: the request goes to the GPU
   // with the next submit and the result is delivered by the context once it
   // sees the GPU done with it, from checkAsyncWorkCompletion() or from any
-  // later submit. A thread of its own waits for the GPU through Dawn and
-  // then has the context deliver (see awaitReadbacks), so that no caller
-  // waits inside the context lock (which would hold up the frames of every
-  // view meanwhile). There is no synchronous readback: JS awaits a Promise
-  // (see RNSkAsync), which is what the GPU offers.
+  // later submit. A thread of its own is told when the GPU is done and then
+  // has the context deliver (see awaitReadbacks), so that no caller waits
+  // inside the context lock (which would hold up the frames of every view
+  // meanwhile). There is no synchronous readback: JS awaits a Promise (see
+  // RNSkAsync), which is what the GPU offers.
 
   /**
    Reads `srcRect` of a Graphite image back into CPU memory, in the color
@@ -589,11 +592,11 @@ public:
    was lost, before or since. It runs on whichever thread sees the work
    done, inside the context lock, or right away, outside of it, when nothing
    was submitted: it must not use the context nor a JS runtime (hand the
-   result to the right thread instead). The readback thread waits for the
-   GPU (see awaitReadbacks), so that the callback runs even when nothing
-   else submits. `generation` as for submitRecording(): the one a recorder of
-   its own was made for (see makeRecorder), or none for a thread's, looked
-   up. Never trims (see RNSkSurfaceRecorder). Called on the recorder's
+   result to the right thread instead). The readback thread is told when
+   the GPU is done (see awaitReadbacks), so that the callback runs even when
+   nothing else submits. `generation` as for submitRecording(): the one a
+   recorder of its own was made for (see makeRecorder), or none for a thread's,
+   looked up. Never trims (see RNSkSurfaceRecorder). Called on the recorder's
    thread.
    */
   void submitRecordingAsync(skgpu::graphite::Recorder *recorder,
@@ -1102,6 +1105,10 @@ private:
     std::string lostMessage;
     // Why the last attempt to replace the device failed, if it did.
     std::string recoveryFailure;
+    // Whether Dawn has to be asked for the device's queue to complete its
+    // events (see workDone): nothing reports the GPU's completions to it, on
+    // every backend but Metal. Set once, as the generation is created.
+    bool polled = false;
   };
 
   /**
@@ -1345,6 +1352,7 @@ private:
     };
     generation->backendContext = DawnUtils::createDawnBackendContext(
         instance.get(), &generation->listener, validate);
+    generation->polled = needsPolling(generation->backendContext.fDevice);
 
     skgpu::graphite::ContextOptions ctxOptions;
     skgpu::graphite::ContextOptionsPriv contextOptionsPriv;
@@ -1555,20 +1563,93 @@ private:
 
   // Readbacks ----------------------------------------------------------------
 
-  // A future that completes once the GPU is done with everything submitted
-  // on the generation's queue so far, waited for with WaitAny (see
-  // awaitReadbacks); right away once the device is lost. Called with the
-  // context lock held.
-  static wgpu::Future workDone(Generation *generation) {
-    return generation->backendContext.fQueue.OnSubmittedWorkDone(
-        wgpu::CallbackMode::WaitAnyOnly,
-        [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
+  // Whether Dawn has to be asked for the device's queue to complete its
+  // events. Not when it completes them as the GPU finishes, which it says
+  // with a toggle that only the Metal backend sets (its command buffers
+  // report their completion), and not for a device that could not be made.
+  static bool needsPolling(const wgpu::Device &device) {
+    if (device == nullptr) {
+      return false;
+    }
+    for (const char *toggle : dawn::native::GetTogglesUsed(device.Get())) {
+      if (std::strcmp(toggle, "spontaneous_queue_events") == 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // What the readback thread is told (see workDone).
+  struct WorkDone {
+    // Set by Dawn's callback, with _readbacksMutex held.
+    std::atomic<bool> done{false};
+    // Has the device asked until then, where nothing reports the GPU's
+    // completions (see rnwgpu::DawnEventPump). Set before the callback is
+    // registered, and let go of by it.
+    std::shared_ptr<void> polling;
+  };
+
+  // Has the readback thread told once the GPU is done with everything
+  // submitted on the generation's queue so far; right away once the device
+  // is lost. Nothing waits in Dawn for it: on Vulkan a wait for the queue
+  // holds the list of its fences for as long as it lasts, which a submit
+  // needs, so that a thread waiting there for a readback held up the frames
+  // of every view (see isDone, and rnwgpu::DawnEventPump). Dawn calls back
+  // instead, as soon as it learns that the work is done: by itself on Metal,
+  // and elsewhere from a tick of the device, which the pump makes for as
+  // long as the callback has not run. Called with the context lock held.
+  std::shared_ptr<WorkDone> workDone(Generation *generation) {
+    auto work = std::make_shared<WorkDone>();
+    if (generation->polled) {
+      try {
+        work->polling = rnwgpu::DawnEventPump::shared().operationStarted(
+            {generation->backendContext.fDevice.Get(), nullptr},
+            [this, generation]() { return pollDevice(generation); });
+      } catch (const std::system_error &) {
+        // No thread to poll with: the readback thread asks the context
+        // itself, shortly and again (see awaitReadbacks).
+        work->done.store(true, std::memory_order_release);
+        return work;
+      }
+    }
+    // The callback runs on any thread, also right here and inside Dawn's
+    // device lock: it only tells the readback thread.
+    auto future = generation->backendContext.fQueue.OnSubmittedWorkDone(
+        wgpu::CallbackMode::AllowSpontaneous,
+        [this, work](wgpu::QueueWorkDoneStatus, wgpu::StringView) {
+          work->polling.reset();
+          {
+            std::lock_guard<std::mutex> lock(_readbacksMutex);
+            work->done.store(true, std::memory_order_release);
+          }
+          _readbacksCondition.notify_all();
+        });
+    // Asked once, without waiting: Dawn submits the commands of its own that
+    // the work may still wait for (what another thread had it write since
+    // the last submit), which nothing else would do in an app that goes
+    // idle, on Metal least of all, where nothing polls.
+    wgpu::Instance(instance->Get()).WaitAny(future, 0);
+    return work;
+  }
+
+  // A poll of the pump (see workDone): a tick of the generation's device,
+  // which never waits, and returns whether Dawn has work left on it. With
+  // the context lock held, because the tick also runs the Dawn callbacks of
+  // Graphite, which belong to the thread using the context. A poll that
+  // finds the lock taken leaves it at that: whoever holds it is drawing or
+  // submitting, and a submit ticks the device too. On the pump's thread.
+  bool pollDevice(Generation *generation) {
+    std::unique_lock<std::mutex> lock(_mutex, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      return true;
+    }
+    return dawn::native::DeviceTick(generation->backendContext.fDevice.Get());
   }
 
   // What the readback thread waits for (see _readbacks).
   struct Readback {
     Generation *generation = nullptr;
-    wgpu::Future done;
+    std::shared_ptr<WorkDone> done;
     // Set by the readback's callback (see readPixels), once it ran.
     std::shared_ptr<std::atomic<bool>> delivered;
     // The readback as GPU work in flight, until the last copy of this
@@ -1587,21 +1668,20 @@ private:
     std::call_once(_readbackThreadOnce, [this]() {
       std::thread([this]() { awaitReadbacks(); }).detach();
     });
-    _readbacksCondition.notify_one();
+    _readbacksCondition.notify_all();
   }
 
-  // The readback thread: for each readback, in order, waits for the GPU to
-  // be done with it, then has its context (the one it was asked of: a
-  // generation since lost delivers its own) deliver the result. The wait is
-  // Dawn's own (Instance::WaitAny, on the queue's completion), so the thread
-  // sleeps until the GPU is done rather than polling the context.
+  // The readback thread: for each readback, in order, sleeps until told that
+  // the GPU is done with it (see workDone), then has its context (the one it
+  // was asked of: a generation since lost delivers its own) deliver the
+  // result. In order is enough: the work of one queue completes in the order
+  // it was submitted.
   void awaitReadbacks() {
 #if defined(__APPLE__)
     pthread_setname_np("RNSkia Readback");
 #elif defined(__ANDROID__)
     pthread_setname_np(pthread_self(), "RNSkia Readback");
 #endif
-    wgpu::Instance waiter(instance->Get());
     for (;;) {
       Readback readback;
       {
@@ -1610,14 +1690,9 @@ private:
                                  [this]() { return !_readbacks.empty(); });
         readback = _readbacks.front();
         _readbacks.pop_front();
-      }
-      auto status = waiter.WaitAny(readback.done, UINT64_MAX);
-      if (status != wgpu::WaitStatus::Success) {
-        // Not waited for (an error, or a timed wait Dawn turned down): the
-        // context is asked all the same, and again shortly if need be.
-        RNSkLogger::logToConsole(
-            "React Native Skia: waiting for a readback failed (%d).",
-            static_cast<int>(status));
+        _readbacksCondition.wait(lock, [&readback]() {
+          return readback.done->done.load(std::memory_order_acquire);
+        });
       }
       {
         std::lock_guard<std::mutex> lock(_mutex);
