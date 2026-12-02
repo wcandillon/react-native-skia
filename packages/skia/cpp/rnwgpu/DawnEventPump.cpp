@@ -60,9 +60,15 @@ std::shared_ptr<void> DawnEventPump::operationStarted(const Source &source,
     startThread();
     const auto now = Clock::now();
     Entry &entry = entryFor(source, poll, now);
-    entry.awaited++;
-    entry.awaitedSince = now;
-    entry.due = now + _policy.awaitedInterval(Duration::zero());
+    if (entry.awaited++ == 0) {
+      entry.awaitedSince = now;
+    }
+    // Asked about soon, as short work may be (a pipeline made off the
+    // queue): the polls after that go by how long the device has been
+    // awaited, so that a stream of operations over long GPU work does not
+    // keep it polled often.
+    entry.due =
+        std::min(entry.due, now + _policy.awaitedInterval(Duration::zero()));
     wakeFor(entry.due);
   }
   // The pump itself as the token's address: it is only there to make the

@@ -70,9 +70,10 @@ public:
 
   // When to poll.
   struct Policy {
-    // While an operation is awaited: the interval between polls, by the time
-    // since the latest operation started. Short work is learned of at once,
-    // long work without spinning for it. The last step has no end.
+    // While an operation is awaited: the interval between polls, by how long
+    // operations have been awaited on the device without a break (a new one
+    // is asked about once at the first step's). Short work is learned of at
+    // once, long work without spinning for it. The last step has no end.
     struct Step {
       Duration until;
       Duration interval;
@@ -135,7 +136,7 @@ private:
 
   struct Entry {
     std::shared_ptr<const Poll> poll;
-    // Operations in flight, and when the latest of them started.
+    // Operations in flight, and since when the source has had some.
     int awaited = 0;
     Clock::time_point awaitedSince;
     // Lazy polls made since the latest work, kNoIdlePolls when none is due.
