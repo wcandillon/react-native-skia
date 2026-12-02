@@ -7404,15 +7404,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/react@npm:^19.2.0":
-  version: 19.3.3
-  resolution: "@types/react@npm:19.3.3"
-  dependencies:
-    csstype: ^3.2.2
-  checksum: 9be36f93a7334a6a3e0efec5aa600ea3ef85a553687eae7b7f644f80dc90ff376c5483ea1d4474bfce55873ceb07171348bce52178c6c7a7cea70d9549ec93c7
-  languageName: node
-  linkType: hard
-
 "@types/stack-utils@npm:^2.0.0, @types/stack-utils@npm:^2.0.3":
   version: 2.0.3
   resolution: "@types/stack-utils@npm:2.0.3"
@@ -10528,7 +10519,7 @@ __metadata:
     "@tailwindcss/postcss": ^4.1.8
     "@types/mdx": ^2.0.13
     "@types/node": ^22.13.9
-    "@types/react": ^19.2.0
+    "@types/react": ^19.0.0
     "@types/react-dom": ^19.1.0
     eslint: 9.36.0
     eslint-config-react-native-wcandillon: 5.0.1

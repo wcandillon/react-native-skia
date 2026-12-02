@@ -7,6 +7,12 @@ export default [
   },
   {
     files: ['**/*.{ts,tsx,js,jsx}'],
+    settings: {
+      // The tsconfig.json aliases. collections/* points to .source/, which
+      // fumadocs-mdx generates: without this, the import order depends on
+      // whether it was generated before the lint.
+      'import/internal-regex': '^(@/|collections/)',
+    },
     rules: {
       'prefer-destructuring': [
         'error',

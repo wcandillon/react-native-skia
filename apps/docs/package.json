@@ -24,7 +24,7 @@
     "@tailwindcss/postcss": "^4.1.8",
     "@types/mdx": "^2.0.13",
     "@types/node": "^22.13.9",
-    "@types/react": "^19.2.0",
+    "@types/react": "^19.0.0",
     "@types/react-dom": "^19.1.0",
     "eslint": "9.36.0",
     "eslint-config-react-native-wcandillon": "5.0.1",

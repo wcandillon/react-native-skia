@@ -3,10 +3,11 @@ const { resolve: defaultResolve } = require("metro-resolver");
 const { makeMetroConfig } = require("@rnx-kit/metro-config");
 
 const root = path.resolve(__dirname, "../..");
-const rnwPath = path.resolve(root, "node_modules/react-native-web");
+// Wherever Yarn installs it: hoisted to the root or kept in this workspace.
+const rnwPath = path.dirname(require.resolve("react-native-web/package.json"));
 const assetRegistryPath = path.resolve(
-  root,
-  "node_modules/react-native-web/dist/modules/AssetRegistry/index",
+  rnwPath,
+  "dist/modules/AssetRegistry/index",
 );
 const threePackagePath = path.resolve(root, "node_modules/three");
 
