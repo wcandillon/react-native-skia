@@ -46,6 +46,9 @@ public:
 
   skgpu::graphite::Recorder *get() const { return _recorder.get(); }
 
+  /** The GPU device the recorder was made for (see DawnContext::generation). */
+  uint64_t generation() const { return _generation; }
+
   /** Something is about to be drawn into the surface (see flushIfDirty). */
   void markDirty() { _dirty = true; }
 
