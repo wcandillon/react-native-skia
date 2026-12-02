@@ -2,18 +2,14 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cmath>
 #include <cstdint>
-#include <map>
+#include <exception>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
-#include <vector>
+#include <utility>
 
 #include <jsi/jsi.h>
-
-#include "include/core/SkPictureRecorder.h"
 
 #include "ColorFilters.h"
 #include "Command.h"
@@ -23,799 +19,406 @@
 #include "ImageFilters.h"
 #include "Paint.h"
 #include "PathEffects.h"
+#include "RNRecording.h"
 #include "Shaders.h"
 #include "rnskia/RNSkPlatformContext.h"
 
 namespace RNSkia {
 
-class Recorder {
+/**
+ * Records a scene from the JS props of the scene graph, on the JS thread,
+ * and reads the shared values that drive it (see Variables). A view takes
+ * ownership of the recording and replays it on a render thread (see
+ * Recording); the Reanimated mapper reads the shared values into it
+ * meanwhile.
+ */
+class Recorder : public Recording {
 private:
-  using CommandList = std::vector<std::unique_ptr<Command>>;
-
   static double nextId() {
     static std::atomic<uint64_t> counter{0};
     return static_cast<double>(++counter);
   }
 
-  struct PendingGroup {
-    GroupCommand *group;
-    float zIndex;
-    int order;
-  };
-
-  CommandList commands;
-  std::vector<CommandList *> commandStack;
-
-  // Once a view owns the recording, the Reanimated mapper reads the shared
-  // values into pending writes (readUpdates, UI thread) and whoever replays
-  // the commands writes them into the commands first (play, under this
-  // lock). Nothing else holds this lock, so it never nests with a view's
-  // lock.
-  std::mutex _commandsMutex;
-
-  // The pending writes, one slot per conversion function: a value read
-  // several times between two replays is written once (the last read wins),
-  // and the memory stays bounded whatever the ratio of updates to replays.
-  // The slots are assigned on the first read, once the recording, and thus
-  // `variables`, is complete.
-  std::mutex _pendingMutex;
-  std::vector<PendingWrite> _pendingWrites;
-  std::map<std::string, size_t> _slotBase;
-  bool _hasPendingWrites = false;
-
-  size_t slotBase(const std::string &name) {
-    std::lock_guard<std::mutex> lock(_pendingMutex);
-    if (_slotBase.empty()) {
-      size_t count = 0;
-      for (const auto &entry : variables) {
-        _slotBase[entry.first] = count;
-        count += entry.second.size();
-      }
-      _pendingWrites.resize(count);
-    }
-    return _slotBase.at(name);
+  /** Records a command whose properties are read from the props of a node. */
+  template <typename Cmd, typename... Args>
+  void record(jsi::Runtime &runtime, const jsi::Object &props, Args &&...args) {
+    JsiPropsReader reader(runtime, props, variables);
+    auto command = std::make_unique<Cmd>(reader, std::forward<Args>(args)...);
+    command->versionCell = reader.version();
+    pushCommand(std::move(command));
   }
 
-  /** Writes the pending values into the commands. Under _commandsMutex. */
-  void flushPendingWritesLocked() {
-    std::lock_guard<std::mutex> lock(_pendingMutex);
-    if (!_hasPendingWrites) {
-      return;
-    }
-    for (auto &write : _pendingWrites) {
-      if (write) {
-        write();
-        write = nullptr;
-      }
-    }
-    _hasPendingWrites = false;
+  void record(CommandType type) {
+    pushCommand(std::make_unique<Command>(type));
   }
-
-  CommandList &currentCommands() { return *commandStack.back(); }
-
-  void pushCommand(std::unique_ptr<Command> command) {
-    currentCommands().push_back(std::move(command));
-  }
-
-  static float sanitizeZIndex(const GroupCommand *group) {
-    if (!group || !group->zIndex.has_value()) {
-      return 0.0f;
-    }
-    const auto value = group->zIndex.value();
-    if (!std::isfinite(value)) {
-      return 0.0f;
-    }
-    return value;
-  }
-
-  void flushPendingGroups(DrawingCtx *ctx,
-                          std::vector<PendingGroup> &pendingGroups) {
-    if (pendingGroups.empty()) {
-      return;
-    }
-    std::sort(pendingGroups.begin(), pendingGroups.end(),
-              [](const PendingGroup &a, const PendingGroup &b) {
-                if (a.zIndex == b.zIndex) {
-                  return a.order < b.order;
-                }
-                return a.zIndex < b.zIndex;
-              });
-    for (const auto &pending : pendingGroups) {
-      playGroup(ctx, pending.group);
-    }
-    pendingGroups.clear();
-  }
-
-  void playGroup(DrawingCtx *ctx, GroupCommand *group) {
-    if (group == nullptr) {
-      return;
-    }
-    std::vector<PendingGroup> pending;
-    for (const auto &child : group->children) {
-      if (child->type == CommandType::Group) {
-        auto *childGroup = static_cast<GroupCommand *>(child.get());
-        pending.push_back({childGroup, sanitizeZIndex(childGroup),
-                           static_cast<int>(pending.size())});
-      } else {
-        flushPendingGroups(ctx, pending);
-        playCommand(ctx, child.get());
-      }
-    }
-    flushPendingGroups(ctx, pending);
-  }
-
-  void playCommand(DrawingCtx *ctx, Command *cmd);
 
 public:
   std::shared_ptr<RNSkPlatformContext> _context;
-  Variables variables;
+  Variables variables{layout};
 
   // Unique per recording. The Reanimated mapper tags its updates with it so a
   // mapper that outlives its recording (stopMapper() is asynchronous) cannot
   // write into the recording that replaced it.
   const double id = nextId();
 
-  Recorder() { commandStack.push_back(&commands); }
+  /**
+   * Runs on whichever thread drops the last reference: the UI thread when a
+   * mapper is the last to let go of a replaced recording, a render thread when
+   * a replay is. The commands and the values hold GPU backed resources
+   * (images, pictures, paragraphs), which are destroyed on the main thread to
+   * release safely.
+   */
   ~Recorder() {
-    if (!_context || commands.empty()) {
+    if (!_context) {
       return;
     }
-
-    auto context = _context;
-    auto pendingCommands = std::make_shared<CommandList>(std::move(commands));
-
-    context->runOnMainThread(
-        [pendingCommands = std::move(pendingCommands)]() mutable {
-          // Destroy the recorded commands on the main thread to ensure GPU
-          // backed resources release safely.
-          pendingCommands->clear();
-        });
+    if (auto resources = detachResources()) {
+      _context->runOnMainThread(
+          [resources = std::move(resources)]() mutable { resources.reset(); });
+    }
   }
 
   void savePaint(jsi::Runtime &runtime, const jsi::Object &props,
                  bool standalone) {
-    pushCommand(
-        std::make_unique<SavePaintCmd>(runtime, props, variables, standalone));
+    record<SavePaintCmd>(runtime, props, standalone);
   }
 
   void pushShader(jsi::Runtime &runtime, const std::string &nodeType,
                   const jsi::Object &props, int children) {
     if (nodeType == "skShader") {
-      pushCommand(
-          std::make_unique<PushShaderCmd>(runtime, props, variables, children));
+      record<PushShaderCmd>(runtime, props, children);
     } else if (nodeType == "skImageShader") {
-      pushCommand(
-          std::make_unique<PushImageShaderCmd>(runtime, props, variables));
+      record<PushImageShaderCmd>(runtime, props);
     } else if (nodeType == "skColorShader") {
-      pushCommand(std::make_unique<ColorShaderCmd>(runtime, props, variables));
+      record<ColorShaderCmd>(runtime, props);
     } else if (nodeType == "skTurbulence") {
-      pushCommand(std::make_unique<TurbulenceCmd>(runtime, props, variables));
+      record<TurbulenceCmd>(runtime, props);
     } else if (nodeType == "skFractalNoise") {
-      pushCommand(std::make_unique<FractalNoiseCmd>(runtime, props, variables));
+      record<FractalNoiseCmd>(runtime, props);
     } else if (nodeType == "skLinearGradient") {
-      pushCommand(
-          std::make_unique<LinearGradientCmd>(runtime, props, variables));
+      record<LinearGradientCmd>(runtime, props);
     } else if (nodeType == "skRadialGradient") {
-      pushCommand(
-          std::make_unique<RadialGradientCmd>(runtime, props, variables));
+      record<RadialGradientCmd>(runtime, props);
     } else if (nodeType == "skSweepGradient") {
-      pushCommand(
-          std::make_unique<SweepGradientCmd>(runtime, props, variables));
+      record<SweepGradientCmd>(runtime, props);
     } else if (nodeType == "skTwoPointConicalGradient") {
-      pushCommand(std::make_unique<TwoPointConicalGradientCmd>(runtime, props,
-                                                               variables));
-      // TODO: should receive skBlendShader here
+      record<TwoPointConicalGradientCmd>(runtime, props);
     } else if (nodeType == "skBlend") {
-      pushCommand(std::make_unique<BlendShaderCmd>(runtime, props, variables));
+      record<BlendShaderCmd>(runtime, props);
+    } else {
+      throw std::runtime_error("Invalid shader type: " + nodeType);
     }
   }
 
   void pushPathEffect(jsi::Runtime &runtime, const std::string &nodeType,
                       const jsi::Object &props) {
     if (nodeType == "skDiscretePathEffect") {
-      pushCommand(
-          std::make_unique<DiscretePathEffectCmd>(runtime, props, variables));
+      record<DiscretePathEffectCmd>(runtime, props);
     } else if (nodeType == "skDashPathEffect") {
-      pushCommand(
-          std::make_unique<DashPathEffectCmd>(runtime, props, variables));
+      record<DashPathEffectCmd>(runtime, props);
     } else if (nodeType == "skPath1DPathEffect") {
-      pushCommand(
-          std::make_unique<Path1DPathEffectCmd>(runtime, props, variables));
+      record<Path1DPathEffectCmd>(runtime, props);
     } else if (nodeType == "skPath2DPathEffect") {
-      pushCommand(
-          std::make_unique<Path2DPathEffectCmd>(runtime, props, variables));
+      record<Path2DPathEffectCmd>(runtime, props);
     } else if (nodeType == "skCornerPathEffect") {
-      pushCommand(
-          std::make_unique<CornerPathEffectCmd>(runtime, props, variables));
+      record<CornerPathEffectCmd>(runtime, props);
     } else if (nodeType == "skSumPathEffect") {
-      pushCommand(
-          std::make_unique<SumPathEffectCmd>(runtime, props, variables));
+      pushCommand(std::make_unique<SumPathEffectCmd>());
     } else if (nodeType == "skLine2DPathEffect") {
-      pushCommand(
-          std::make_unique<Line2DPathEffectCmd>(runtime, props, variables));
+      record<Line2DPathEffectCmd>(runtime, props);
+    } else {
+      throw std::runtime_error("Invalid path effect type: " + nodeType);
     }
   }
 
   void pushColorFilter(jsi::Runtime &runtime, const std::string &nodeType,
                        const jsi::Object &props) {
     if (nodeType == "skMatrixColorFilter") {
-      pushCommand(
-          std::make_unique<MatrixColorFilterCmd>(runtime, props, variables));
+      record<MatrixColorFilterCmd>(runtime, props);
     } else if (nodeType == "skBlendColorFilter") {
-      pushCommand(
-          std::make_unique<BlendColorFilterCmd>(runtime, props, variables));
+      record<BlendColorFilterCmd>(runtime, props);
     } else if (nodeType == "skLinearToSRGBGammaColorFilter") {
-      pushCommand(std::make_unique<LinearToSRGBGammaColorFilterCmd>(
-          runtime, props, variables));
+      pushCommand(std::make_unique<LinearToSRGBGammaColorFilterCmd>());
     } else if (nodeType == "skSRGBToLinearGammaColorFilter") {
-      pushCommand(std::make_unique<SRGBToLinearGammaColorFilterCmd>(
-          runtime, props, variables));
+      pushCommand(std::make_unique<SRGBToLinearGammaColorFilterCmd>());
     } else if (nodeType == "skLumaColorFilter") {
-      pushCommand(
-          std::make_unique<LumaColorFilterCmd>(runtime, props, variables));
+      pushCommand(std::make_unique<LumaColorFilterCmd>());
     } else if (nodeType == "skLerpColorFilter") {
-      pushCommand(
-          std::make_unique<LerpColorFilterCmd>(runtime, props, variables));
+      record<LerpColorFilterCmd>(runtime, props);
+    } else {
+      throw std::runtime_error("Invalid color filter type: " + nodeType);
     }
   }
 
   void pushImageFilter(jsi::Runtime &runtime, const std::string &nodeType,
                        const jsi::Object &props) {
     if (nodeType == "skOffsetImageFilter") {
-      pushCommand(
-          std::make_unique<OffsetImageFilterCmd>(runtime, props, variables));
+      record<OffsetImageFilterCmd>(runtime, props);
     } else if (nodeType == "skDisplacementMapImageFilter") {
-      pushCommand(std::make_unique<DisplacementMapImageFilterCmd>(
-          runtime, props, variables));
+      record<DisplacementMapImageFilterCmd>(runtime, props);
     } else if (nodeType == "skBlurImageFilter") {
-      pushCommand(
-          std::make_unique<BlurImageFilterCmd>(runtime, props, variables));
+      record<BlurImageFilterCmd>(runtime, props);
     } else if (nodeType == "skDropShadowImageFilter") {
-      pushCommand(std::make_unique<DropShadowImageFilterCmd>(runtime, props,
-                                                             variables));
+      record<DropShadowImageFilterCmd>(runtime, props);
     } else if (nodeType == "skMorphologyImageFilter") {
-      pushCommand(std::make_unique<MorphologyImageFilterCmd>(runtime, props,
-                                                             variables));
+      record<MorphologyImageFilterCmd>(runtime, props);
     } else if (nodeType == "skBlendImageFilter") {
-      pushCommand(
-          std::make_unique<BlendImageFilterCmd>(runtime, props, variables));
+      record<BlendImageFilterCmd>(runtime, props);
     } else if (nodeType == "skRuntimeShaderImageFilter") {
-      pushCommand(std::make_unique<RuntimeShaderImageFilterCmd>(runtime, props,
-                                                                variables));
+      record<RuntimeShaderImageFilterCmd>(runtime, props);
     } else if (nodeType == "skImageFilter") {
-      pushCommand(std::make_unique<ImageFilterCmd>(runtime, props, variables));
+      record<ImageFilterCmd>(runtime, props);
+    } else {
+      throw std::runtime_error("Invalid image filter type: " + nodeType);
     }
   }
 
-  void composePathEffect() {
-    pushCommand(std::make_unique<Command>(CommandType::ComposePathEffect));
-  }
+  void composePathEffect() { record(CommandType::ComposePathEffect); }
 
-  void composeImageFilter() {
-    pushCommand(std::make_unique<Command>(CommandType::ComposeImageFilter));
-  }
+  void composeImageFilter() { record(CommandType::ComposeImageFilter); }
 
-  void composeColorFilter() {
-    pushCommand(std::make_unique<Command>(CommandType::ComposeColorFilter));
-  }
+  void composeColorFilter() { record(CommandType::ComposeColorFilter); }
 
   void pushBlurMaskFilter(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<BlurMaskFilterCmd>(runtime, props, variables));
+    record<BlurMaskFilterCmd>(runtime, props);
   }
 
   void saveCTM(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<SaveCTMCmd>(runtime, props, variables));
+    record<SaveCTMCmd>(runtime, props);
   }
 
-  void restoreCTM() {
-    pushCommand(std::make_unique<Command>(CommandType::RestoreCTM));
-  }
+  void restoreCTM() { record(CommandType::RestoreCTM); }
 
-  void restorePaint() {
-    pushCommand(std::make_unique<Command>(CommandType::RestorePaint));
-  }
+  void restorePaint() { record(CommandType::RestorePaint); }
 
   void drawRect(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<RectCmd>(runtime, props, variables));
+    record<RectCmd>(runtime, props);
   }
 
   void drawCircle(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<CircleCmd>(runtime, props, variables));
+    record<CircleCmd>(runtime, props);
   }
 
   void drawLine(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<LineCmd>(runtime, props, variables));
+    record<LineCmd>(runtime, props);
   }
 
   void drawTextPath(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<TextPathCmd>(runtime, props, variables));
+    record<TextPathCmd>(runtime, props);
   }
 
   void drawText(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<TextCmd>(runtime, props, variables));
+    record<TextCmd>(runtime, props);
   }
 
   void drawPath(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<PathCmd>(runtime, props, variables));
+    record<PathCmd>(runtime, props);
   }
 
-  void drawPaint() {
-    pushCommand(std::make_unique<Command>(CommandType::DrawPaint));
-  }
+  void drawPaint() { record(CommandType::DrawPaint); }
 
   void drawBox(jsi::Runtime &runtime, const jsi::Object &props,
                const jsi::Array &shadows) {
-    pushCommand(std::make_unique<BoxCmd>(runtime, props, shadows, variables));
+    JsiPropsReader reader(runtime, props, variables);
+    auto box = std::make_unique<BoxCmd>(reader);
+    // The box and its shadows are one command: one version cell for all of
+    // their properties, as record() gives a command.
+    auto version = reader.version();
+    const auto shadowCount = shadows.size(runtime);
+    box->shadows.reserve(shadowCount);
+    for (size_t i = 0; i < shadowCount; i++) {
+      auto shadow = shadows.getValueAtIndex(runtime, i).asObject(runtime);
+      JsiPropsReader shadowReader(runtime, shadow, variables, version);
+      box->addShadow(shadowReader);
+      version = shadowReader.version();
+    }
+    box->versionCell = version;
+    pushCommand(std::move(box));
   }
 
   void drawImage(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(
-        std::make_unique<ImageCmd>(_context, runtime, props, variables));
+    record<ImageCmd>(runtime, props);
   }
 
   void drawPoints(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<PointsCmd>(runtime, props, variables));
+    record<PointsCmd>(runtime, props);
   }
 
   void drawRRect(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<RRectCmd>(runtime, props, variables));
+    record<RRectCmd>(runtime, props);
   }
 
   void drawOval(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<OvalCmd>(runtime, props, variables));
+    record<OvalCmd>(runtime, props);
   }
 
   void drawPatch(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<PatchCmd>(runtime, props, variables));
+    record<PatchCmd>(runtime, props);
   }
 
   void drawVertices(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<VerticesCmd>(runtime, props, variables));
+    record<VerticesCmd>(runtime, props);
   }
 
   void drawDiffRect(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<DiffRectCmd>(runtime, props, variables));
+    record<DiffRectCmd>(runtime, props);
   }
 
   void drawTextBlob(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<TextBlobCmd>(runtime, props, variables));
+    record<TextBlobCmd>(runtime, props);
   }
 
   void drawGlyphs(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<GlyphsCmd>(runtime, props, variables));
+    record<GlyphsCmd>(runtime, props);
   }
 
   void drawPicture(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(
-        std::make_unique<PictureCmd>(_context, runtime, props, variables));
+    record<PictureCmd>(runtime, props);
   }
 
   void drawImageSVG(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<ImageSVGCmd>(runtime, props, variables));
+    record<ImageSVGCmd>(runtime, props);
   }
 
   void drawParagraph(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<ParagraphCmd>(runtime, props, variables));
+    record<ParagraphCmd>(runtime, props);
   }
 
   void drawAtlas(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(
-        std::make_unique<AtlasCmd>(_context, runtime, props, variables));
+    record<AtlasCmd>(runtime, props);
   }
 
   void drawSkottie(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<SkottieCmd>(runtime, props, variables));
+    record<SkottieCmd>(runtime, props);
   }
 
-  void materializePaint() {
-    pushCommand(std::make_unique<Command>(CommandType::MaterializePaint));
-  }
+  void materializePaint() { record(CommandType::MaterializePaint); }
 
   void restorePaintDeclaration() {
-    pushCommand(
-        std::make_unique<Command>(CommandType::RestorePaintDeclaration));
+    record(CommandType::RestorePaintDeclaration);
   }
 
-  void saveLayer() {
-    pushCommand(std::make_unique<Command>(CommandType::SaveLayer));
-  }
+  void saveLayer() { record(CommandType::SaveLayer); }
 
-  void saveBackdropFilter() {
-    pushCommand(std::make_unique<Command>(CommandType::SaveBackdropFilter));
-  }
+  void saveBackdropFilter() { record(CommandType::SaveBackdropFilter); }
 
   void saveGroup(jsi::Runtime &runtime,
                  const jsi::Value *propsValue = nullptr) {
     auto group = std::make_unique<GroupCommand>();
     if (propsValue != nullptr && propsValue->isObject()) {
       auto object = propsValue->asObject(runtime);
-      convertProperty(runtime, object, "zIndex", group->zIndex, variables);
+      JsiPropsReader reader(runtime, object, variables);
+      group->read(reader);
     }
-    auto *children = &group->children;
-    pushCommand(std::move(group));
-    commandStack.push_back(children);
+    pushGroup(std::move(group));
   }
 
-  void restoreGroup() {
-    if (commandStack.size() > 1) {
-      commandStack.pop_back();
-    }
-  }
+  void restoreGroup() { popGroup(); }
 
-  void play(DrawingCtx *ctx) {
-    std::lock_guard<std::mutex> lock(_commandsMutex);
-    flushPendingWritesLocked();
-    for (const auto &cmd : commands) {
-      playCommand(ctx, cmd.get());
+  /**
+   * Reads the current value of each shared value, in slot order (the order
+   * of JsiRecorder.getSharedValues()), on the calling runtime, and publishes
+   * them in one step. The replays that start from there on (on whichever
+   * thread replays) draw with them: the caller never waits for a replay.
+   *
+   * A value that cannot be read (invalid for its prop) leaves that property
+   * as it was, and the recording is not ready before a read of every value
+   * succeeds. The error is returned once, for the caller to report (see
+   * Recording::endRead).
+   */
+  std::optional<std::string> readUpdates(jsi::Runtime &runtime,
+                                         const jsi::Array &values) {
+    if (variables.empty()) {
+      return std::nullopt;
     }
+    auto next = beginRead();
+    std::optional<std::string> error;
+    const auto count = std::min(values.size(runtime), variables.size());
+    for (size_t slot = 0; slot < count; slot++) {
+      auto sharedValue =
+          values.getValueAtIndex(runtime, slot).asObject(runtime);
+      readSlot(runtime, slot, sharedValue, *next, error);
+    }
+    return endRead(std::move(next), std::move(error),
+                   count == variables.size());
   }
 
   /**
-   * Plays the recording into a picture. The cull rect is deliberately huge:
-   * a recording is not tied to a view size.
+   * Reads the shared values the recording still holds (getSharedValues() has
+   * not taken them), on the recording runtime. For a recording played on the
+   * JS thread, which no mapper updates: on Reanimated 4, each read is a
+   * blocking round trip to the UI thread, so a view's recording gets its
+   * values from the mapper instead. Errors as readUpdates().
    */
-  sk_sp<SkPicture> makePicture() {
-    SkPictureRecorder pictureRecorder;
-    SkISize size = SkISize::Make(2'000'000, 2'000'000);
-    SkRect rect = SkRect::Make(size);
-    auto canvas = pictureRecorder.beginRecording(rect, nullptr);
-    DrawingCtx ctx(canvas);
-    play(&ctx);
-    return pictureRecorder.finishRecordingAsPicture();
+  std::optional<std::string> readSharedValues(jsi::Runtime &runtime) {
+    // getSharedValues() takes every shared value at once, and only then can
+    // a mapper read them: returning here keeps the two reads from ever
+    // running on the same recording, where the read published last would
+    // undo the other one (each publishes a whole block).
+    if (variables.empty() || variables.sharedValue(0) == nullptr) {
+      return std::nullopt;
+    }
+    auto next = beginRead();
+    std::optional<std::string> error;
+    for (size_t slot = 0; slot < variables.size(); slot++) {
+      readSlot(runtime, slot, *variables.sharedValue(slot), *next, error);
+    }
+    return endRead(std::move(next), std::move(error), true);
   }
 
+private:
   /**
-   * Reads the current value of each shared value (in the order they were
-   * registered as variable0, variable1, ...) on the calling runtime into the
-   * pending writes. The writes do not need the runtime: the next replay
-   * (play, on whichever thread owns the commands) writes them into the
-   * commands first, so the caller never waits for a replay.
+   * Reads one shared value, once, and writes it through the bindings of its
+   * slot into `next`. A binding that throws (a value invalid for its prop)
+   * writes nothing; the others of the slot still run. `error` keeps the first
+   * failure.
    */
-  void readUpdates(jsi::Runtime &runtime, const jsi::Array &values) {
-    auto size = values.size(runtime);
-    for (size_t i = 0; i < size; i++) {
-      auto sharedValue = values.getValueAtIndex(runtime, i).asObject(runtime);
-      auto name = "variable" + std::to_string(i);
-      auto it = variables.find(name);
-      if (it == variables.end()) {
-        continue;
+  void readSlot(jsi::Runtime &runtime, size_t slot,
+                const jsi::Object &sharedValue, ValueBlock &next,
+                std::optional<std::string> &error) {
+    const auto fail = [&error](const std::exception &failure) {
+      if (!error) {
+        error = failure.what();
       }
-      auto base = slotBase(name);
-      for (size_t j = 0; j < it->second.size(); j++) {
-        if (auto write = it->second[j](runtime, sharedValue)) {
-          std::lock_guard<std::mutex> lock(_pendingMutex);
-          _pendingWrites[base + j] = std::move(write);
-          _hasPendingWrites = true;
+    };
+    jsi::Value value;
+    try {
+      value = sharedValue.getProperty(runtime, "value");
+    } catch (const std::exception &failure) {
+      fail(failure);
+      return;
+    }
+    for (const auto &binding : variables.bindings(slot)) {
+      try {
+        if (!binding.hasKey) {
+          if (binding.write(runtime, value, next, binding.cell)) {
+            next.write(binding.version, nextVersion());
+          }
+          continue;
         }
+        // A selector reads one key of the object the shared value holds, and
+        // writes nothing while the object does not have a value for it.
+        if (!value.isObject()) {
+          continue;
+        }
+        auto object = value.asObject(runtime);
+        if (!object.hasProperty(runtime, binding.key.c_str())) {
+          continue;
+        }
+        auto selected = object.getProperty(runtime, binding.key.c_str());
+        if (selected.isUndefined() || selected.isNull() ||
+            (selected.isObject() &&
+             selected.asObject(runtime).isFunction(runtime))) {
+          continue;
+        }
+        if (binding.write(runtime, selected, next, binding.cell)) {
+          next.write(binding.version, nextVersion());
+        }
+      } catch (const std::exception &failure) {
+        fail(failure);
       }
     }
-  }
-
-  /**
-   * Reads the shared values and writes them into the commands right away.
-   */
-  void applyUpdates(jsi::Runtime &runtime, const jsi::Array &values) {
-    readUpdates(runtime, values);
-    std::lock_guard<std::mutex> lock(_commandsMutex);
-    flushPendingWritesLocked();
   }
 };
-
-inline void Recorder::playCommand(DrawingCtx *ctx, Command *cmd) {
-  switch (cmd->type) {
-  case CommandType::Group: {
-    auto *group = static_cast<GroupCommand *>(cmd);
-    playGroup(ctx, group);
-    break;
-  }
-  case CommandType::ComposeColorFilter: {
-    ctx->composeColorFilter();
-    break;
-  }
-  case CommandType::ComposeImageFilter: {
-    ctx->composeImageFilter();
-    break;
-  }
-  case CommandType::ComposePathEffect: {
-    ctx->composePathEffect();
-    break;
-  }
-  case CommandType::RestorePaintDeclaration: {
-    ctx->materializePaint();
-    auto paint = ctx->restorePaint();
-    ctx->paintDeclarations.push_back(paint);
-    break;
-  }
-  case CommandType::SaveBackdropFilter: {
-    ctx->saveBackdropFilter();
-    break;
-  }
-  case CommandType::SaveLayer: {
-    ctx->materializePaint();
-    auto paint = ctx->paintDeclarations.back();
-    ctx->paintDeclarations.pop_back();
-    ctx->canvas->saveLayer(SkCanvas::SaveLayerRec(nullptr, &paint, nullptr, 0));
-    break;
-  }
-  case CommandType::MaterializePaint: {
-    ctx->materializePaint();
-    break;
-  }
-  case CommandType::SavePaint: {
-    auto *savePaintCmd = static_cast<SavePaintCmd *>(cmd);
-    savePaintCmd->savePaint(ctx);
-    break;
-  }
-  case CommandType::PushShader: {
-    auto nodeType = cmd->nodeType;
-    if (nodeType == "skShader") {
-      auto *pushShaderCmd = static_cast<PushShaderCmd *>(cmd);
-      pushShaderCmd->pushShader(ctx);
-    } else if (nodeType == "skImageShader") {
-      auto *pushImageShaderCmd = static_cast<PushImageShaderCmd *>(cmd);
-      pushImageShaderCmd->pushShader(ctx);
-    } else if (nodeType == "skColorShader") {
-      auto *colorShaderCmd = static_cast<ColorShaderCmd *>(cmd);
-      colorShaderCmd->pushShader(ctx);
-    } else if (nodeType == "skTurbulence") {
-      auto *turbulenceCmd = static_cast<TurbulenceCmd *>(cmd);
-      turbulenceCmd->pushShader(ctx);
-    } else if (nodeType == "skFractalNoise") {
-      auto *fractalNoiseCmd = static_cast<FractalNoiseCmd *>(cmd);
-      fractalNoiseCmd->pushShader(ctx);
-    } else if (nodeType == "skLinearGradient") {
-      auto *linearGradientCmd = static_cast<LinearGradientCmd *>(cmd);
-      linearGradientCmd->pushShader(ctx);
-    } else if (nodeType == "skRadialGradient") {
-      auto *radialGradientCmd = static_cast<RadialGradientCmd *>(cmd);
-      radialGradientCmd->pushShader(ctx);
-    } else if (nodeType == "skSweepGradient") {
-      auto *sweepGradientCmd = static_cast<SweepGradientCmd *>(cmd);
-      sweepGradientCmd->pushShader(ctx);
-    } else if (nodeType == "skTwoPointConicalGradient") {
-      auto *twoPointConicalGradientCmd =
-          static_cast<TwoPointConicalGradientCmd *>(cmd);
-      twoPointConicalGradientCmd->pushShader(ctx);
-    } else if (nodeType == "skBlendShader") {
-      auto *blendShaderCmd = static_cast<BlendShaderCmd *>(cmd);
-      blendShaderCmd->pushShader(ctx);
-    } else {
-      throw std::runtime_error("Invalid shader type: " + nodeType);
-    }
-    break;
-  }
-  case CommandType::PushImageFilter: {
-    auto nodeType = cmd->nodeType;
-    if (nodeType == "skOffsetImageFilter") {
-      auto *offsetCmd = static_cast<OffsetImageFilterCmd *>(cmd);
-      offsetCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skDisplacementMapImageFilter") {
-      auto *displacementCmd = static_cast<DisplacementMapImageFilterCmd *>(cmd);
-      displacementCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skBlurImageFilter") {
-      auto *blurCmd = static_cast<BlurImageFilterCmd *>(cmd);
-      blurCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skDropShadowImageFilter") {
-      auto *dropShadowCmd = static_cast<DropShadowImageFilterCmd *>(cmd);
-      dropShadowCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skMorphologyImageFilter") {
-      auto *morphologyCmd = static_cast<MorphologyImageFilterCmd *>(cmd);
-      morphologyCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skBlendImageFilter") {
-      auto *blendCmd = static_cast<BlendImageFilterCmd *>(cmd);
-      blendCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skRuntimeShaderImageFilter") {
-      auto *runtimeShaderCmd = static_cast<RuntimeShaderImageFilterCmd *>(cmd);
-      runtimeShaderCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skImageFilter") {
-      auto *imageFilterCmd = static_cast<ImageFilterCmd *>(cmd);
-      imageFilterCmd->pushImageFilter(ctx);
-    } else {
-      throw std::runtime_error("Invalid image filter type: " + nodeType);
-    }
-    break;
-  }
-  case CommandType::PushPathEffect: {
-    auto nodeType = cmd->nodeType;
-    if (nodeType == "skDiscretePathEffect") {
-      auto *discreteCmd = static_cast<DiscretePathEffectCmd *>(cmd);
-      discreteCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skDashPathEffect") {
-      auto *dashCmd = static_cast<DashPathEffectCmd *>(cmd);
-      dashCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skPath1DPathEffect") {
-      auto *path1DCmd = static_cast<Path1DPathEffectCmd *>(cmd);
-      path1DCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skPath2DPathEffect") {
-      auto *path2DCmd = static_cast<Path2DPathEffectCmd *>(cmd);
-      path2DCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skCornerPathEffect") {
-      auto *cornerCmd = static_cast<CornerPathEffectCmd *>(cmd);
-      cornerCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skSumPathEffect") {
-      auto *sumCmd = static_cast<SumPathEffectCmd *>(cmd);
-      sumCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skLine2DPathEffect") {
-      auto *line2DCmd = static_cast<Line2DPathEffectCmd *>(cmd);
-      line2DCmd->pushPathEffect(ctx);
-    } else {
-      throw std::runtime_error("Invalid path effect type: " + nodeType);
-    }
-    break;
-  }
-  case CommandType::PushColorFilter: {
-    auto nodeType = cmd->nodeType;
-    if (nodeType == "skMatrixColorFilter") {
-      auto *matrixCmd = static_cast<MatrixColorFilterCmd *>(cmd);
-      matrixCmd->pushColorFilter(ctx);
-    } else if (nodeType == "skBlendColorFilter") {
-      auto *blendCmd = static_cast<BlendColorFilterCmd *>(cmd);
-      blendCmd->pushColorFilter(ctx);
-    } else if (nodeType == "skLinearToSRGBGammaColorFilter") {
-      auto *linearToSRGBCmd =
-          static_cast<LinearToSRGBGammaColorFilterCmd *>(cmd);
-      linearToSRGBCmd->pushColorFilter(ctx);
-    } else if (nodeType == "skSRGBToLinearGammaColorFilter") {
-      auto *srgbToLinearCmd =
-          static_cast<SRGBToLinearGammaColorFilterCmd *>(cmd);
-      srgbToLinearCmd->pushColorFilter(ctx);
-    } else if (nodeType == "skLumaColorFilter") {
-      auto *lumaCmd = static_cast<LumaColorFilterCmd *>(cmd);
-      lumaCmd->pushColorFilter(ctx);
-    } else if (nodeType == "skLerpColorFilter") {
-      auto *lerpCmd = static_cast<LerpColorFilterCmd *>(cmd);
-      lerpCmd->pushColorFilter(ctx);
-    } else {
-      throw std::runtime_error("Invalid color filter type: " + nodeType);
-    }
-    break;
-  }
-  case CommandType::PushBlurMaskFilter: {
-    auto *blurMaskFilterCmd = static_cast<BlurMaskFilterCmd *>(cmd);
-    blurMaskFilterCmd->pushMaskFilter(ctx);
-    break;
-  }
-  case CommandType::RestorePaint: {
-    ctx->restorePaint();
-    break;
-  }
-  case CommandType::SaveCTM: {
-    auto *saveCTMCmd = static_cast<SaveCTMCmd *>(cmd);
-    saveCTMCmd->saveCTM(ctx);
-    break;
-  }
-  case CommandType::RestoreCTM: {
-    ctx->canvas->restore();
-    break;
-  }
-  default: {
-    auto currentPaints = ctx->paintDeclarations;
-    SkPaint paint(ctx->getPaint());
-    paint.setAlphaf(paint.getAlphaf() * ctx->getOpacity());
-    currentPaints.push_back(paint);
-    ctx->paintDeclarations.clear();
-
-    for (auto &layerPaint : currentPaints) {
-      ctx->pushPaint(layerPaint);
-
-      switch (cmd->type) {
-      case CommandType::DrawPaint:
-        ctx->canvas->drawPaint(layerPaint);
-        break;
-      case CommandType::DrawCircle: {
-        auto *circleCmd = static_cast<CircleCmd *>(cmd);
-        circleCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawPath: {
-        auto *pathCmd = static_cast<PathCmd *>(cmd);
-        pathCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawRect: {
-        auto *rectCmd = static_cast<RectCmd *>(cmd);
-        rectCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawLine: {
-        auto *lineCmd = static_cast<LineCmd *>(cmd);
-        lineCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawTextPath: {
-        auto *textPathCmd = static_cast<TextPathCmd *>(cmd);
-        textPathCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawText: {
-        auto *textCmd = static_cast<TextCmd *>(cmd);
-        textCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawBox: {
-        auto *boxCmd = static_cast<BoxCmd *>(cmd);
-        boxCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawImage: {
-        auto *imageCmd = static_cast<ImageCmd *>(cmd);
-        imageCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawPoints: {
-        auto *pointsCmd = static_cast<PointsCmd *>(cmd);
-        pointsCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawRRect: {
-        auto *rRectCmd = static_cast<RRectCmd *>(cmd);
-        rRectCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawOval: {
-        auto *ovalCmd = static_cast<OvalCmd *>(cmd);
-        ovalCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawPatch: {
-        auto *patchCmd = static_cast<PatchCmd *>(cmd);
-        patchCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawVertices: {
-        auto *verticesCmd = static_cast<VerticesCmd *>(cmd);
-        verticesCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawDiffRect: {
-        auto *diffRectCmd = static_cast<DiffRectCmd *>(cmd);
-        diffRectCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawTextBlob: {
-        auto *textBlobCmd = static_cast<TextBlobCmd *>(cmd);
-        textBlobCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawGlyphs: {
-        auto *glyphsCmd = static_cast<GlyphsCmd *>(cmd);
-        glyphsCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawPicture: {
-        auto *pictureCmd = static_cast<PictureCmd *>(cmd);
-        pictureCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawImageSVG: {
-        auto *imageSVGCmd = static_cast<ImageSVGCmd *>(cmd);
-        imageSVGCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawParagraph: {
-        auto *paragraphCmd = static_cast<ParagraphCmd *>(cmd);
-        paragraphCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawAtlas: {
-        auto *atlasCmd = static_cast<AtlasCmd *>(cmd);
-        atlasCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawSkottie: {
-        auto *skottieCmd = static_cast<SkottieCmd *>(cmd);
-        skottieCmd->draw(ctx);
-        break;
-      }
-      default:
-        break;
-      }
-
-      ctx->restorePaint();
-    }
-    break;
-  }
-  }
-}
 
 } // namespace RNSkia

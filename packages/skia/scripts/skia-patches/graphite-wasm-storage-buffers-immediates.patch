@@ -1,0 +1,84 @@
+diff --git a/src/gpu/graphite/dawn/DawnCaps.cpp b/src/gpu/graphite/dawn/DawnCaps.cpp
+--- a/src/gpu/graphite/dawn/DawnCaps.cpp
++++ b/src/gpu/graphite/dawn/DawnCaps.cpp
+@@ -295,7 +295,9 @@
+ #endif // defined(__EMSCRIPTEN__)
+ 
+ #if defined(__EMSCRIPTEN__)
+-    wgpu::Limits limits;
++    // emdawnwebgpu falls back to the per-stage limits when the browser does not report these.
++    wgpu::CompatibilityModeLimits compatLimits;
++    wgpu::Limits limits{.nextInChain = &compatLimits};
+     [[maybe_unused]] wgpu::Status status = backendContext.fDevice.GetLimits(&limits);
+     SkASSERT(status == wgpu::Status::Success);
+ #else
+@@ -338,7 +340,16 @@
+                                                                        : Layout::kStd430;
+     fResourceBindingReqs.fSeparateTextureAndSamplerBinding = true;
+ 
+-#if !defined(__EMSCRIPTEN__)
++#if defined(__EMSCRIPTEN__)
++    // Immediates are optional on the web (Chrome 149 and later have them, with the WGSL immediate
++    // address space). A browser without them does not report maxImmediateSize, and emdawnwebgpu
++    // reads a missing limit as 0. The WGSL language feature is not queried: emdawnwebgpu reads
++    // navigator.gpu for it, which WebGPU outside the browser (Node) does not have. Without
++    // immediates, every change of uniforms creates a new bind group.
++    fResourceBindingReqs.fUsePushConstantsForIntrinsicConstants =
++            limits.maxImmediateSize != WGPU_LIMIT_U32_UNDEFINED &&
++            limits.maxImmediateSize >= DawnGraphicsPipeline::kIntrinsicUniformSize;
++#else
+     // We need 32 bytes push constant for 2 vectors worth of intrinsic data.
+     fResourceBindingReqs.fUsePushConstantsForIntrinsicConstants =
+             limits.maxImmediateSize >= DawnGraphicsPipeline::kIntrinsicUniformSize;
+@@ -365,10 +376,11 @@
+                             compatLimits.maxStorageBuffersInVertexStage >= 4 &&
+                             compatLimits.maxStorageBuffersInFragmentStage >= 4;
+ #else
+-    // WASM doesn't provide a way to query the backend, so can't tell if we are on a backend that
+-    // needs to have SSBOs disabled. Pessimistically assume we could be. Once the above conditions
+-    // go away in Dawn-native, then we can assume SSBOs are always supported in pure WebGPU too.
+-    fStorageBufferSupport = false;
++    // WASM can't tell which backend the browser's WebGPU runs on. Measured in Chrome, on Metal
++    // and on Android's Vulkan alike, SSBOs batch thousands of draws into a few instanced ones and
++    // cut the CPU cost of a frame by 2x to 3x, so use them whenever the limits allow.
++    fStorageBufferSupport = compatLimits.maxStorageBuffersInVertexStage >= 4 &&
++                            compatLimits.maxStorageBuffersInFragmentStage >= 4;
+ #endif
+ 
+     fDrawBufferCanBeMapped = false;
+diff --git a/src/gpu/graphite/dawn/DawnCommandBuffer.cpp b/src/gpu/graphite/dawn/DawnCommandBuffer.cpp
+--- a/src/gpu/graphite/dawn/DawnCommandBuffer.cpp
++++ b/src/gpu/graphite/dawn/DawnCommandBuffer.cpp
+@@ -1054,15 +1054,10 @@
+ }
+ 
+ bool DawnCommandBuffer::updateIntrinsicUniformsAsPushConstant(UniformDataBlock uniformData) {
+-#if !defined(__EMSCRIPTEN__)
+     SkASSERT(fActiveRenderPassEncoder);
+     SkASSERT(uniformData.size() <= DawnGraphicsPipeline::kIntrinsicUniformSize);
+     fActiveRenderPassEncoder.SetImmediates(0, uniformData.data(), uniformData.size());
+     return true;
+-#else
+-    SkASSERT(false); // No push constant support in WASM yet
+-    return false;
+-#endif
+ }
+ 
+ void DawnCommandBuffer::setViewport(SkIRect viewport) {
+diff --git a/src/gpu/graphite/dawn/DawnGraphicsPipeline.cpp b/src/gpu/graphite/dawn/DawnGraphicsPipeline.cpp
+--- a/src/gpu/graphite/dawn/DawnGraphicsPipeline.cpp
++++ b/src/gpu/graphite/dawn/DawnGraphicsPipeline.cpp
+@@ -598,13 +598,11 @@
+         layoutDesc.bindGroupLayoutCount =
+             hasFragmentSamplers ? groupLayouts.size() : groupLayouts.size() - 1;
+         layoutDesc.bindGroupLayouts = groupLayouts.data();
+-#if !defined(__EMSCRIPTEN__)
+         if (sharedContext->caps()
+                     ->resourceBindingRequirements()
+                     .fUsePushConstantsForIntrinsicConstants) {
+             layoutDesc.immediateSize = kIntrinsicUniformSize;
+         }
+-#endif
+         auto layout = device.CreatePipelineLayout(&layoutDesc);
+         if (!layout) {
+             return {};

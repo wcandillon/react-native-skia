@@ -3,7 +3,7 @@ import nodePath from "path";
 
 import React from "react";
 
-import { processResult } from "../../__tests__/setup";
+import { processResult, decodePNG } from "../../__tests__/setup";
 import { Circle, FitBox, Rect, Image, Group, fitbox } from "../components";
 
 import { drawOnNode, width, height, importSkia } from "./setup";
@@ -19,7 +19,7 @@ describe("FitBox", () => {
         <Rect x={0} y={0} width={width} height={height} color="lightblue" />
       </FitBox>
     );
-    processResult(surface, "snapshots/drawings/lightblue-rect.png");
+    await processResult(surface, "snapshots/drawings/lightblue-rect.png");
   });
   it("Should take the bottom right quarter of the circle and scale to the full canvas", async () => {
     const { Skia } = importSkia();
@@ -36,17 +36,19 @@ describe("FitBox", () => {
         />
       </FitBox>
     );
-    processResult(surface, "snapshots/drawings/lightblue-quarter-circle.png");
+    await processResult(
+      surface,
+      "snapshots/drawings/lightblue-quarter-circle.png"
+    );
   });
   it("Should scale the image (1)", async () => {
     const { Skia, rect } = importSkia();
-    const image = Skia.Image.MakeImageFromEncoded(
-      Skia.Data.fromBytes(
-        fs.readFileSync(
-          nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
-        )
+    const image = decodePNG(
+      Skia,
+      fs.readFileSync(
+        nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
       )
-    )!;
+    );
     const surface = await drawOnNode(
       <Group
         transform={fitbox(
@@ -64,17 +66,16 @@ describe("FitBox", () => {
         />
       </Group>
     );
-    processResult(surface, "snapshots/drawings/scaled-image.png");
+    await processResult(surface, "snapshots/drawings/scaled-image.png");
   });
   it("Should scale the image (2)", async () => {
     const { Skia, rect } = importSkia();
-    const image = Skia.Image.MakeImageFromEncoded(
-      Skia.Data.fromBytes(
-        fs.readFileSync(
-          nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
-        )
+    const image = decodePNG(
+      Skia,
+      fs.readFileSync(
+        nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
       )
-    )!;
+    );
     const screen = rect(256, 128, 256, 512);
     const surface = await drawOnNode(
       <Group>
@@ -93,17 +94,16 @@ describe("FitBox", () => {
         <Rect rect={screen} color="green" opacity={0.5} />
       </Group>
     );
-    processResult(surface, "snapshots/drawings/scaled-image2.png");
+    await processResult(surface, "snapshots/drawings/scaled-image2.png");
   });
   it("Should rotate and scale the image", async () => {
     const { Skia, rect } = importSkia();
-    const image = Skia.Image.MakeImageFromEncoded(
-      Skia.Data.fromBytes(
-        fs.readFileSync(
-          nodePath.resolve(__dirname, "../../skia/__tests__/assets/box2.png")
-        )
+    const image = decodePNG(
+      Skia,
+      fs.readFileSync(
+        nodePath.resolve(__dirname, "../../skia/__tests__/assets/box2.png")
       )
-    )!;
+    );
     const screen = rect(256, 128, 256, 512);
     const imageRect = rect(0, 0, image.width(), image.height());
     const transform = fitbox("contain", imageRect, screen, 270);
@@ -121,7 +121,7 @@ describe("FitBox", () => {
         <Rect rect={screen} color="green" opacity={0.5} />
       </Group>
     );
-    processResult(surface, "snapshots/drawings/rotated-scaled-image.png");
+    await processResult(surface, "snapshots/drawings/rotated-scaled-image.png");
   });
 
   test("transform simple rectangle with fitbox fill", () => {

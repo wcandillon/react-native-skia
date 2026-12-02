@@ -5,10 +5,14 @@ import { Skia } from "../skia";
 import { Platform } from "../Platform";
 import { SkiaSGRoot } from "../sksg/Reconciler";
 
+// react-native-worklets' RuntimeKind.ReactNative; every worklet runtime has another kind.
+const REACT_NATIVE_RUNTIME_KIND = 1;
+
 export const isOnMainThread = () => {
   "worklet";
+  const runtimeKind = globalThis.__RUNTIME_KIND;
   return (
-    (typeof _WORKLET !== "undefined" && _WORKLET === true) ||
+    (runtimeKind !== undefined && runtimeKind !== REACT_NATIVE_RUNTIME_KIND) ||
     Platform.OS === "web"
   );
 };
@@ -32,15 +36,18 @@ export const drawAsImage = async (
   return drawAsImageFromPicture(await drawAsPicture(element), size);
 };
 
+// Resolves to a CPU image of the picture: the snapshot is read back from
+// the GPU, on the runtime that called (the JS thread or a worklet runtime).
 export const drawAsImageFromPicture = (
   picture: SkPicture,
   size: SkSize
-): SkImage => {
+): Promise<SkImage> => {
   "worklet";
   const surface = Skia.Surface.MakeOffscreen(size.width, size.height)!;
   const canvas = surface.getCanvas();
   canvas.drawPicture(picture);
   surface.flush();
   const image = surface.makeImageSnapshot();
-  return image.makeRasterImageSync();
+  surface.dispose();
+  return image.makeRasterImage();
 };

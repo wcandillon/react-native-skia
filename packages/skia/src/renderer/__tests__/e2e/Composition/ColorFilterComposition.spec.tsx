@@ -1,5 +1,6 @@
 import React from "react";
 
+import { FilterMode, MipmapMode } from "../../../../skia/types";
 import {
   images,
   surface,
@@ -62,8 +63,16 @@ describe("Color Filter Composition", () => {
       },
       rect
     );
-    canvas.drawImageRect(oslo, src, dst, paint);
-    processResult(
+    // Sampled as <Image> samples, so that only the color filters differ.
+    canvas.drawImageRectOptions(
+      oslo,
+      src,
+      dst,
+      FilterMode.Linear,
+      MipmapMode.None,
+      paint
+    );
+    await processResult(
       ckSurface,
       "snapshots/color-filter/color-filter-composition.png"
     );
@@ -83,7 +92,10 @@ describe("Color Filter Composition", () => {
         </LinearToSRGBGamma>
       </Image>
     );
-    checkImage(image, "snapshots/color-filter/color-filter-composition.png");
+    await checkImage(
+      image,
+      "snapshots/color-filter/color-filter-composition.png"
+    );
   });
   it("should use composition", async () => {
     const { width } = surface;
@@ -97,6 +109,6 @@ describe("Color Filter Composition", () => {
         <Circle cx={2 * r} cy={r} r={r} color="red" />
       </Group>
     );
-    checkImage(img, docPath("color-filters/composition.png"));
+    await checkImage(img, docPath("color-filters/composition.png"));
   });
 });

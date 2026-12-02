@@ -1,12 +1,16 @@
 import type { CanvasKit, EmbindEnumEntity } from "canvaskit-wasm";
 
 import type { SkJSIInstance } from "../types";
+import { SkiaError } from "../types/Errors";
 
 export const throwNotImplementedOnRNWeb = <T>(): T => {
   if (typeof jest !== "undefined") {
     return jest.fn() as unknown as T;
   }
-  throw new Error("Not implemented on React Native Web");
+  throw new SkiaError(
+    "Not implemented on React Native Web",
+    "NotSupportedError"
+  );
 };
 
 export abstract class Host {
@@ -14,6 +18,9 @@ export abstract class Host {
 
   constructor(CanvasKit: CanvasKit) {
     this.CanvasKit = CanvasKit;
+    // React's development build enumerates the properties of a changed prop,
+    // and CanvasKit carries views of the whole WebAssembly heap.
+    Object.defineProperty(this, "CanvasKit", { enumerable: false });
   }
 }
 

@@ -95,10 +95,10 @@ std::shared_ptr<T> getJsiObject(jsi::Runtime &runtime,
  * - `static constexpr const char *CLASS_NAME` — the public __typename__
  *   (e.g. "Rect"); also used as the boxing brand, so it must be unique.
  * - `static void definePrototype(jsi::Runtime&, jsi::Object& prototype)` —
- *   installs methods/getters. The shared pieces (`__typename__`, `__box()`
- *   and the boxing reconstructor) are installed by
- *   NativeObject::installPrototype; wrapping classes additionally call
- *   `installCommon(runtime, proto)` to install dispose().
+ *   installs methods/getters. The shared pieces (`__typename__` and the
+ *   boxing reconstructor) are installed by NativeObject::installPrototype;
+ *   wrapping classes additionally call `installCommon(runtime, proto)` to
+ *   install dispose().
  *
  * Most methods use typed C++ signatures installed with installMethod /
  * installGetter / installChainableMethod (arguments and results converted
@@ -213,8 +213,10 @@ protected:
         runtime, jsi::PropNameID::forUtf8(runtime, name), 0,
         [method](jsi::Runtime &rt, const jsi::Value &thisValue,
                  const jsi::Value *arguments, size_t count) -> jsi::Value {
-          auto native = fromThis(rt, thisValue);
-          return ((*native).*method)(rt, thisValue, arguments, count);
+          return RNJsi::guardNamedErrors(rt, [&]() -> jsi::Value {
+            auto native = fromThis(rt, thisValue);
+            return ((*native).*method)(rt, thisValue, arguments, count);
+          });
         });
     prototype.setProperty(runtime, name, func);
   }
@@ -233,10 +235,12 @@ protected:
         runtime, jsi::PropNameID::forUtf8(runtime, name), sizeof...(Args),
         [method](jsi::Runtime &rt, const jsi::Value &thisValue,
                  const jsi::Value *args, size_t count) -> jsi::Value {
-          auto native = fromThis(rt, thisValue);
-          invokeChainable(native.get(), method, rt, args,
-                          std::index_sequence_for<Args...>{}, count);
-          return jsi::Value(rt, thisValue);
+          return RNJsi::guardNamedErrors(rt, [&]() -> jsi::Value {
+            auto native = fromThis(rt, thisValue);
+            invokeChainable(native.get(), method, rt, args,
+                            std::index_sequence_for<Args...>{}, count);
+            return jsi::Value(rt, thisValue);
+          });
         });
     prototype.setProperty(runtime, name, func);
   }
@@ -254,10 +258,13 @@ protected:
         runtime, jsi::PropNameID::forUtf8(runtime, name), sizeof...(Args),
         [method](jsi::Runtime &rt, const jsi::Value &thisValue,
                  const jsi::Value *args, size_t count) -> jsi::Value {
-          auto native = fromThis(rt, thisValue);
-          invokeChainableWithRuntime(native.get(), method, rt, args,
-                                     std::index_sequence_for<Args...>{}, count);
-          return jsi::Value(rt, thisValue);
+          return RNJsi::guardNamedErrors(rt, [&]() -> jsi::Value {
+            auto native = fromThis(rt, thisValue);
+            invokeChainableWithRuntime(native.get(), method, rt, args,
+                                       std::index_sequence_for<Args...>{},
+                                       count);
+            return jsi::Value(rt, thisValue);
+          });
         });
     prototype.setProperty(runtime, name, func);
   }
@@ -279,9 +286,8 @@ private:
       Derived *obj, ReturnType (Derived::*method)(jsi::Runtime &, Args...),
       jsi::Runtime &runtime, const jsi::Value *args, std::index_sequence<Is...>,
       size_t count) {
-    (obj->*method)(runtime,
-                   RNJsi::JSIConverter<std::decay_t<Args>>::fromJSI(
-                       runtime, args[Is], Is >= count)...);
+    (obj->*method)(runtime, RNJsi::JSIConverter<std::decay_t<Args>>::fromJSI(
+                                runtime, args[Is], Is >= count)...);
   }
 
   std::shared_ptr<RNSkPlatformContext> _context;
@@ -331,8 +337,8 @@ public:
   }
 
   /**
-   * Installs dispose() on the prototype (the shared pieces — __typename__,
-   * __box() and the boxing reconstructor — are installed by
+   * Installs dispose() on the prototype (the shared pieces — __typename__ and
+   * the boxing reconstructor — are installed by
    * NativeObject::installPrototype). Must be called from definePrototype().
    */
   static void installCommon(jsi::Runtime &runtime, jsi::Object &prototype) {

@@ -12,16 +12,24 @@
 #include <include/effects/SkDashPathEffect.h>
 #include <include/effects/SkDiscretePathEffect.h>
 
+#include <include/core/SkMatrix.h>
+#include <include/core/SkPath.h>
+
 #include "Command.h"
-#include "Convertor.h"
 #include "DrawingCtx.h"
 
 namespace RNSkia {
 
 struct DiscretePathEffectProps {
-  float length;
-  float deviation;
-  uint32_t seed;
+  Prop<float> length;
+  Prop<float> deviation;
+  Prop<uint32_t> seed;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("length", length);
+    reader("deviation", deviation);
+    reader("seed", seed);
+  }
 };
 
 class DiscretePathEffectCmd : public Command {
@@ -29,24 +37,30 @@ private:
   DiscretePathEffectProps props;
 
 public:
-  DiscretePathEffectCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                        Variables &variables)
-      : Command(CommandType::PushPathEffect, "skDiscretePathEffect") {
-    convertProperty(runtime, object, "length", props.length, variables);
-    convertProperty(runtime, object, "deviation", props.deviation, variables);
-    convertProperty(runtime, object, "seed", props.seed, variables);
+  template <typename Reader>
+  explicit DiscretePathEffectCmd(Reader &reader)
+      : Command(CommandType::PushPathEffect) {
+    props.read(reader);
   }
 
-  void pushPathEffect(DrawingCtx *ctx) {
-    auto pe =
-        SkDiscretePathEffect::Make(props.length, props.deviation, props.seed);
-    ctx->pathEffects.push_back(pe);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    ctx->pathEffects.push_back(derive<sk_sp<SkPathEffect>>(ctx, [&]() {
+      return SkDiscretePathEffect::Make(props.length.get(values),
+                                        props.deviation.get(values),
+                                        props.seed.get(values));
+    }));
   }
 };
 
 struct DashPathEffectProps {
-  std::vector<float> intervals;
-  float phase = 0;
+  Prop<std::vector<float>> intervals;
+  Prop<float> phase;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("intervals", intervals);
+    reader("phase", phase);
+  }
 };
 
 class DashPathEffectCmd : public Command {
@@ -54,26 +68,33 @@ private:
   DashPathEffectProps props;
 
 public:
-  DashPathEffectCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                    Variables &variables)
-      : Command(CommandType::PushPathEffect, "skDashPathEffect") {
-    convertProperty(runtime, object, "intervals", props.intervals, variables);
-    convertProperty(runtime, object, "phase", props.phase, variables);
+  template <typename Reader>
+  explicit DashPathEffectCmd(Reader &reader)
+      : Command(CommandType::PushPathEffect) {
+    props.read(reader);
   }
 
-  void pushPathEffect(DrawingCtx *ctx) {
-    auto intervals = SkSpan(static_cast<SkScalar *>(props.intervals.data()),
-                            props.intervals.size());
-    auto pe = SkDashPathEffect::Make(intervals, props.phase);
-    ctx->pathEffects.push_back(pe);
+  void play(DrawingCtx *ctx) const override {
+    ctx->pathEffects.push_back(derive<sk_sp<SkPathEffect>>(ctx, [&]() {
+      const auto &list = props.intervals.get(ctx->values);
+      auto intervals = SkSpan(list.data(), list.size());
+      return SkDashPathEffect::Make(intervals, props.phase.get(ctx->values));
+    }));
   }
 };
 
 struct Path1DPathEffectProps {
-  SkPath path;
-  float advance;
-  float phase;
-  SkPath1DPathEffect::Style style;
+  Prop<SkPath> path;
+  Prop<float> advance;
+  Prop<float> phase;
+  Prop<SkPath1DPathEffect::Style> style;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("path", path);
+    reader("advance", advance);
+    reader("phase", phase);
+    reader("style", style);
+  }
 };
 
 class Path1DPathEffectCmd : public Command {
@@ -81,18 +102,19 @@ private:
   Path1DPathEffectProps props;
 
 public:
-  Path1DPathEffectCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                      Variables &variables)
-      : Command(CommandType::PushPathEffect, "skPath1DPathEffect") {
-    convertProperty(runtime, object, "path", props.path, variables);
-    convertProperty(runtime, object, "advance", props.advance, variables);
-    convertProperty(runtime, object, "phase", props.phase, variables);
-    convertProperty(runtime, object, "style", props.style, variables);
+  template <typename Reader>
+  explicit Path1DPathEffectCmd(Reader &reader)
+      : Command(CommandType::PushPathEffect) {
+    props.read(reader);
   }
 
-  void pushPathEffect(DrawingCtx *ctx) {
-    auto pe = SkPath1DPathEffect::Make(props.path, props.advance, props.phase,
-                                       props.style);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    auto pe = derive<sk_sp<SkPathEffect>>(ctx, [&]() {
+      return SkPath1DPathEffect::Make(
+          props.path.get(values), props.advance.get(values),
+          props.phase.get(values), props.style.get(values));
+    });
     if (pe) {
       ctx->pathEffects.push_back(pe);
     }
@@ -100,8 +122,13 @@ public:
 };
 
 struct Path2DPathEffectProps {
-  SkMatrix matrix;
-  SkPath path;
+  Prop<SkMatrix> matrix;
+  Prop<SkPath> path;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("matrix", matrix);
+    reader("path", path);
+  }
 };
 
 class Path2DPathEffectCmd : public Command {
@@ -109,15 +136,17 @@ private:
   Path2DPathEffectProps props;
 
 public:
-  Path2DPathEffectCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                      Variables &variables)
-      : Command(CommandType::PushPathEffect, "skPath2DPathEffect") {
-    convertProperty(runtime, object, "matrix", props.matrix, variables);
-    convertProperty(runtime, object, "path", props.path, variables);
+  template <typename Reader>
+  explicit Path2DPathEffectCmd(Reader &reader)
+      : Command(CommandType::PushPathEffect) {
+    props.read(reader);
   }
 
-  void pushPathEffect(DrawingCtx *ctx) {
-    auto pe = SkPath2DPathEffect::Make(props.matrix, props.path);
+  void play(DrawingCtx *ctx) const override {
+    auto pe = derive<sk_sp<SkPathEffect>>(ctx, [&]() {
+      return SkPath2DPathEffect::Make(props.matrix.get(ctx->values),
+                                      props.path.get(ctx->values));
+    });
     if (pe) {
       ctx->pathEffects.push_back(pe);
     }
@@ -125,7 +154,9 @@ public:
 };
 
 struct CornerPathEffectProps {
-  float r;
+  Prop<float> r;
+
+  template <typename Reader> void read(Reader &reader) { reader("r", r); }
 };
 
 class CornerPathEffectCmd : public Command {
@@ -133,14 +164,16 @@ private:
   CornerPathEffectProps props;
 
 public:
-  CornerPathEffectCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                      Variables &variables)
-      : Command(CommandType::PushPathEffect, "skCornerPathEffect") {
-    convertProperty(runtime, object, "r", props.r, variables);
+  template <typename Reader>
+  explicit CornerPathEffectCmd(Reader &reader)
+      : Command(CommandType::PushPathEffect) {
+    props.read(reader);
   }
 
-  void pushPathEffect(DrawingCtx *ctx) {
-    auto pe = SkCornerPathEffect::Make(props.r);
+  void play(DrawingCtx *ctx) const override {
+    auto pe = derive<sk_sp<SkPathEffect>>(ctx, [&]() {
+      return SkCornerPathEffect::Make(props.r.get(ctx->values));
+    });
     if (pe) {
       ctx->pathEffects.push_back(pe);
     }
@@ -149,24 +182,24 @@ public:
 
 class SumPathEffectCmd : public Command {
 public:
-  SumPathEffectCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                   Variables &variables)
-      : Command(CommandType::PushPathEffect, "skSumPathEffect") {}
+  SumPathEffectCmd() : Command(CommandType::PushPathEffect) {}
 
-  void pushPathEffect(DrawingCtx *ctx) {
+  void play(DrawingCtx *ctx) const override {
     // Get all path effects
     auto effects = std::move(ctx->pathEffects);
     ctx->pathEffects.clear(); // Clear the vector since we moved from it
 
     // Create composer function for path effects
-    Composer<SkPathEffect> pathEffectComposer = [](sk_sp<SkPathEffect> outer,
-                                                   sk_sp<SkPathEffect> inner) {
+    auto pathEffectComposer = [](sk_sp<SkPathEffect> outer,
+                                 sk_sp<SkPathEffect> inner) {
       return SkPathEffect::MakeSum(outer, inner);
     };
 
     // Compose all effects
-    auto composedEffect =
-        composeEffects<SkPathEffect>(effects, pathEffectComposer);
+    auto composedEffect = derive<sk_sp<SkPathEffect>, sk_sp<SkPathEffect>>(
+        ctx, SkSpan<const sk_sp<SkPathEffect>>(effects), [&]() {
+          return composeEffects<SkPathEffect>(effects, pathEffectComposer);
+        });
 
     // If we got a valid composed effect, push it back
     if (composedEffect) {
@@ -176,8 +209,13 @@ public:
 };
 
 struct Line2DPathEffectProps {
-  float width;
-  SkMatrix matrix;
+  Prop<float> width;
+  Prop<SkMatrix> matrix;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("width", width);
+    reader("matrix", matrix);
+  }
 };
 
 class Line2DPathEffectCmd : public Command {
@@ -185,15 +223,17 @@ private:
   Line2DPathEffectProps props;
 
 public:
-  Line2DPathEffectCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                      Variables &variables)
-      : Command(CommandType::PushPathEffect, "skLine2DPathEffect") {
-    convertProperty(runtime, object, "width", props.width, variables);
-    convertProperty(runtime, object, "matrix", props.matrix, variables);
+  template <typename Reader>
+  explicit Line2DPathEffectCmd(Reader &reader)
+      : Command(CommandType::PushPathEffect) {
+    props.read(reader);
   }
 
-  void pushPathEffect(DrawingCtx *ctx) {
-    auto pe = SkLine2DPathEffect::Make(props.width, props.matrix);
+  void play(DrawingCtx *ctx) const override {
+    auto pe = derive<sk_sp<SkPathEffect>>(ctx, [&]() {
+      return SkLine2DPathEffect::Make(props.width.get(ctx->values),
+                                      props.matrix.get(ctx->values));
+    });
     if (pe) {
       ctx->pathEffects.push_back(pe);
     }

@@ -9,13 +9,16 @@
 #include <include/effects/SkLumaColorFilter.h>
 
 #include "Command.h"
-#include "Convertor.h"
 #include "DrawingCtx.h"
 
 namespace RNSkia {
 
 struct MatrixColorFilterProps {
-  std::vector<float> matrix;
+  Prop<std::vector<float>> matrix;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("matrix", matrix);
+  }
 };
 
 class MatrixColorFilterCmd : public Command {
@@ -23,23 +26,29 @@ private:
   MatrixColorFilterProps props;
 
 public:
-  MatrixColorFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                       Variables &variables)
-      : Command(CommandType::PushColorFilter, "skMatrixColorFilter") {
-    convertProperty(runtime, object, "matrix", props.matrix, variables);
+  template <typename Reader>
+  explicit MatrixColorFilterCmd(Reader &reader)
+      : Command(CommandType::PushColorFilter) {
+    props.read(reader);
   }
 
-  void pushColorFilter(DrawingCtx *ctx) {
-    if (props.matrix.size() == 20) {
-      auto cf = SkColorFilters::Matrix(props.matrix.data());
-      ctx->colorFilters.push_back(cf);
+  void play(DrawingCtx *ctx) const override {
+    const auto &matrix = props.matrix.get(ctx->values);
+    if (matrix.size() == 20) {
+      ctx->colorFilters.push_back(derive<sk_sp<SkColorFilter>>(
+          ctx, [&]() { return SkColorFilters::Matrix(matrix.data()); }));
     }
   }
 };
 
 struct BlendColorFilterProps {
-  SkBlendMode mode;
-  SkColor color;
+  Prop<SkBlendMode> mode;
+  Prop<SkColor> color;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("mode", mode);
+    reader("color", color);
+  }
 };
 
 class BlendColorFilterCmd : public Command {
@@ -47,28 +56,25 @@ private:
   BlendColorFilterProps props;
 
 public:
-  BlendColorFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                      Variables &variables)
-      : Command(CommandType::PushColorFilter, "skBlendColorFilter") {
-    convertProperty(runtime, object, "mode", props.mode, variables);
-    convertProperty(runtime, object, "color", props.color, variables);
+  template <typename Reader>
+  explicit BlendColorFilterCmd(Reader &reader)
+      : Command(CommandType::PushColorFilter) {
+    props.read(reader);
   }
 
-  void pushColorFilter(DrawingCtx *ctx) {
-    auto cf = SkColorFilters::Blend(props.color, props.mode);
-    ctx->colorFilters.push_back(cf);
+  void play(DrawingCtx *ctx) const override {
+    ctx->colorFilters.push_back(derive<sk_sp<SkColorFilter>>(ctx, [&]() {
+      return SkColorFilters::Blend(props.color.get(ctx->values),
+                                   props.mode.get(ctx->values));
+    }));
   }
 };
 
 class LinearToSRGBGammaColorFilterCmd : public Command {
 public:
-  LinearToSRGBGammaColorFilterCmd(jsi::Runtime &runtime,
-                                  const jsi::Object &object,
-                                  Variables &variables)
-      : Command(CommandType::PushColorFilter,
-                "skLinearToSRGBGammaColorFilter") {}
+  LinearToSRGBGammaColorFilterCmd() : Command(CommandType::PushColorFilter) {}
 
-  void pushColorFilter(DrawingCtx *ctx) {
+  void play(DrawingCtx *ctx) const override {
     auto cf = SkColorFilters::LinearToSRGBGamma();
     ctx->colorFilters.push_back(cf);
   }
@@ -76,13 +82,9 @@ public:
 
 class SRGBToLinearGammaColorFilterCmd : public Command {
 public:
-  SRGBToLinearGammaColorFilterCmd(jsi::Runtime &runtime,
-                                  const jsi::Object &object,
-                                  Variables &variables)
-      : Command(CommandType::PushColorFilter,
-                "skSRGBToLinearGammaColorFilter") {}
+  SRGBToLinearGammaColorFilterCmd() : Command(CommandType::PushColorFilter) {}
 
-  void pushColorFilter(DrawingCtx *ctx) {
+  void play(DrawingCtx *ctx) const override {
     auto cf = SkColorFilters::SRGBToLinearGamma();
     ctx->colorFilters.push_back(cf);
   }
@@ -90,18 +92,18 @@ public:
 
 class LumaColorFilterCmd : public Command {
 public:
-  LumaColorFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                     Variables &variables)
-      : Command(CommandType::PushColorFilter, "skLumaColorFilter") {}
+  LumaColorFilterCmd() : Command(CommandType::PushColorFilter) {}
 
-  void pushColorFilter(DrawingCtx *ctx) {
+  void play(DrawingCtx *ctx) const override {
     auto cf = SkLumaColorFilter::Make();
     ctx->colorFilters.push_back(cf);
   }
 };
 
 struct LerpColorFilterProps {
-  float t;
+  Prop<float> t;
+
+  template <typename Reader> void read(Reader &reader) { reader("t", t); }
 };
 
 class LerpColorFilterCmd : public Command {
@@ -109,21 +111,23 @@ private:
   LerpColorFilterProps props;
 
 public:
-  LerpColorFilterCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                     Variables &variables)
-      : Command(CommandType::PushColorFilter, "skLerpColorFilter") {
-    convertProperty(runtime, object, "t", props.t, variables);
+  template <typename Reader>
+  explicit LerpColorFilterCmd(Reader &reader)
+      : Command(CommandType::PushColorFilter) {
+    props.read(reader);
   }
 
-  void pushColorFilter(DrawingCtx *ctx) {
+  void play(DrawingCtx *ctx) const override {
     if (ctx->colorFilters.size() >= 2) {
-      auto second = ctx->colorFilters.back();
-      ctx->colorFilters.pop_back();
-      auto first = ctx->colorFilters.back();
-      ctx->colorFilters.pop_back();
-
-      auto cf = SkColorFilters::Lerp(props.t, first, second);
-      ctx->colorFilters.push_back(cf);
+      auto &filters = ctx->colorFilters;
+      const sk_sp<SkColorFilter> inputs[2] = {filters[filters.size() - 2],
+                                              filters[filters.size() - 1]};
+      filters.resize(filters.size() - 2);
+      filters.push_back(derive<sk_sp<SkColorFilter>, sk_sp<SkColorFilter>>(
+          ctx, SkSpan<const sk_sp<SkColorFilter>>(inputs), [&]() {
+            return SkColorFilters::Lerp(props.t.get(ctx->values), inputs[0],
+                                        inputs[1]);
+          }));
     } else {
       // Handle error - not enough filters
       // Could throw an exception or handle gracefully

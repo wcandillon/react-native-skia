@@ -6,13 +6,30 @@ import { HostObject } from "./Host";
 import { JsiSkCanvas } from "./JsiSkCanvas";
 import { JsiSkImage } from "./JsiSkImage";
 import { JsiSkRect } from "./JsiSkRect";
+import type { ContextLease } from "./SharedWebGLContext";
 
 export class JsiSkSurface
   extends HostObject<Surface, "Surface">
   implements SkSurface
 {
-  constructor(CanvasKit: CanvasKit, ref: Surface) {
+  constructor(
+    CanvasKit: CanvasKit,
+    ref: Surface,
+    // The WebGL context a GPU surface was built on, if any: once the browser
+    // took that context away, the surface is gone with it.
+    private readonly lease?: ContextLease
+  ) {
     super(CanvasKit, ref, "Surface");
+  }
+
+  private canvas?: JsiSkCanvas;
+
+  private assertAlive() {
+    if (this.lease && !this.lease.isAlive()) {
+      throw new Error(
+        "The WebGL context this surface was created on was lost: create a new surface."
+      );
+    }
   }
 
   [Symbol.dispose]() {
@@ -20,8 +37,16 @@ export class JsiSkSurface
   }
 
   flush(_sync?: boolean) {
+    this.assertAlive();
     // CanvasKit has no separate CPU sync; flush() is sufficient on the web backend.
     this.ref.flush();
+  }
+
+  flushAsync() {
+    this.assertAlive();
+    // CanvasKit reports no completion: the draws are with the browser.
+    this.ref.flush();
+    return Promise.resolve();
   }
 
   width() {
@@ -33,7 +58,13 @@ export class JsiSkSurface
   }
 
   getCanvas(): SkCanvas {
-    return new JsiSkCanvas(this.CanvasKit, this.ref.getCanvas());
+    this.assertAlive();
+    // One wrapper per surface, as on native: every call hands back the same
+    // canvas.
+    if (!this.canvas) {
+      this.canvas = new JsiSkCanvas(this.CanvasKit, this.ref.getCanvas());
+    }
+    return this.canvas;
   }
 
   asImage(): SkImage {
@@ -42,12 +73,16 @@ export class JsiSkSurface
   }
 
   makeImageSnapshot(bounds?: SkRect, outputImage?: JsiSkImage): SkImage {
+    this.assertAlive();
     const image = this.ref.makeImageSnapshot(
       bounds
         ? Array.from(JsiSkRect.fromValue(this.CanvasKit, bounds))
         : undefined
     );
-    if (outputImage) {
+    // Typed as non-nullable, but null when Skia cannot make the snapshot
+    // (e.g. bounds outside of the surface): outputImage then keeps its
+    // previous content.
+    if (outputImage && image) {
       outputImage.ref = image;
     }
     return new JsiSkImage(this.CanvasKit, image);

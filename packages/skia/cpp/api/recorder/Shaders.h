@@ -10,16 +10,25 @@
 #include <include/effects/SkGradient.h>
 #include <include/effects/SkPerlinNoiseShader.h>
 
+#include <include/core/SkImage.h>
+
 #include "Command.h"
-#include "Convertor.h"
 #include "DrawingCtx.h"
 #include "ImageFit.h"
+#include "Paint.h"
+#include "PropTypes.h"
 
 namespace RNSkia {
 
 struct PushShaderProps : TransformProps {
-  sk_sp<SkRuntimeEffect> source;
-  Uniforms uniforms;
+  Prop<sk_sp<SkRuntimeEffect>> source;
+  Prop<Uniforms> uniforms;
+
+  template <typename Reader> void read(Reader &reader) {
+    readTransform(reader);
+    reader("source", source);
+    reader("uniforms", uniforms);
+  }
 };
 
 class PushShaderCmd : public Command {
@@ -28,42 +37,53 @@ private:
   int children;
 
 public:
-  PushShaderCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                Variables &variables, int children)
-      : Command(CommandType::PushShader, "skShader"), children(children) {
-    convertProperty(runtime, object, "transform", props.transform, variables);
-    convertProperty(runtime, object, "origin", props.origin, variables);
-    convertProperty(runtime, object, "matrix", props.matrix, variables);
-    convertProperty(runtime, object, "source", props.source, variables);
-    convertProperty(runtime, object, "uniforms", props.uniforms, variables);
+  template <typename Reader>
+  PushShaderCmd(Reader &reader, int children)
+      : Command(CommandType::PushShader), children(children) {
+    props.read(reader);
   }
 
-  void pushShader(DrawingCtx *ctx) {
-    auto source = props.source;
-    auto uniforms = props.uniforms;
-    auto m3 = processTransform(props.matrix, props.transform, props.origin);
-    auto uniformsData = processUniforms(source, props.uniforms);
-
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
     std::vector<sk_sp<SkShader>> childrenShaders = ctx->popShaders(children);
-    auto shader =
-        source->makeShader(std::move(uniformsData), childrenShaders.data(),
-                           childrenShaders.size(), &m3);
-
-    ctx->shaders.push_back(shader);
+    ctx->shaders.push_back(derive<sk_sp<SkShader>, sk_sp<SkShader>>(
+        ctx, SkSpan<const sk_sp<SkShader>>(childrenShaders), [&]() {
+          const auto &source = props.source.get(values);
+          auto m3 = props.localMatrix(values);
+          auto uniformsData =
+              processUniforms(source, props.uniforms.get(values));
+          return source->makeShader(std::move(uniformsData),
+                                    childrenShaders.data(),
+                                    childrenShaders.size(), &m3);
+        }));
   }
 };
 
 struct PushImageShaderProps : TransformProps {
-  SkTileMode tx;
-  SkTileMode ty;
-  float x = 0;
-  float y = 0;
-  std::optional<float> width;
-  std::optional<float> height;
-  std::optional<SkRect> rect;
-  std::string fit;
-  std::optional<sk_sp<SkImage>> image;
-  std::optional<SkSamplingOptions> sampling;
+  Prop<SkTileMode> tx;
+  Prop<SkTileMode> ty;
+  Prop<float> x;
+  Prop<float> y;
+  Prop<std::optional<float>> width;
+  Prop<std::optional<float>> height;
+  Prop<std::optional<SkRect>> rect;
+  Prop<std::string> fit;
+  Prop<std::optional<sk_sp<SkImage>>> image;
+  Prop<std::optional<SkSamplingOptions>> sampling;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("tx", tx);
+    reader("ty", ty);
+    reader("rect", rect);
+    reader("image", image);
+    reader("sampling", sampling);
+    readTransform(reader);
+    reader("fit", fit);
+    reader("x", x);
+    reader("y", y);
+    reader("width", width);
+    reader("height", height);
+  }
 };
 
 class PushImageShaderCmd : public Command {
@@ -71,69 +91,54 @@ private:
   PushImageShaderProps props;
 
 public:
-  PushImageShaderCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                     Variables &variables)
-      : Command(CommandType::PushShader, "skImageShader") {
-    convertProperty(runtime, object, "tx", props.tx, variables);
-    convertProperty(runtime, object, "ty", props.ty, variables);
-    convertProperty(runtime, object, "rect", props.rect, variables);
-    convertProperty(runtime, object, "image", props.image, variables);
-    convertProperty(runtime, object, "sampling", props.sampling, variables);
-
-    convertProperty(runtime, object, "transform", props.transform, variables);
-    convertProperty(runtime, object, "origin", props.origin, variables);
-    convertProperty(runtime, object, "matrix", props.matrix, variables);
-
-    convertProperty(runtime, object, "fit", props.fit, variables);
-    convertProperty(runtime, object, "x", props.x, variables);
-    convertProperty(runtime, object, "y", props.y, variables);
-    convertProperty(runtime, object, "width", props.width, variables);
-    convertProperty(runtime, object, "height", props.height, variables);
-    convertProperty(runtime, object, "rect", props.rect, variables);
+  template <typename Reader>
+  explicit PushImageShaderCmd(Reader &reader)
+      : Command(CommandType::PushShader) {
+    props.read(reader);
   }
 
-  void pushShader(DrawingCtx *ctx) {
-    auto x = props.x;
-    auto y = props.y;
-    auto width = props.width;
-    auto height = props.height;
-    auto rect = props.rect;
-    if (props.image.has_value()) {
-      auto img = props.image.value();
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    const auto &image = props.image.get(values);
+    if (!image.has_value()) {
+      return;
+    }
+    ctx->shaders.push_back(derive<sk_sp<SkShader>>(ctx, [&]() {
+      const auto &img = image.value();
       SkMatrix m33;
+      const auto rect = props.rect.get(values);
+      const auto width = props.width.get(values);
+      const auto height = props.height.get(values);
       auto hasRect =
           rect.has_value() || (width.has_value() && height.has_value());
       if (hasRect) {
         auto src = SkRect::MakeXYWH(0, 0, img->width(), img->height());
-        auto dst = rect.has_value()
-                       ? rect.value()
-                       : SkRect::MakeXYWH(x, y, width.value(), height.value());
-        auto rects = RNSkiaImage::fitRects(props.fit, src, dst);
+        auto dst =
+            rect.has_value()
+                ? rect.value()
+                : SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
+                                   width.value(), height.value());
+        auto rects = RNSkiaImage::fitRects(props.fit.get(values), src, dst);
         auto m = RNSkiaImage::rect2rect(rects.src, rects.dst);
         m33.preConcat(m);
       }
       SkMatrix lm;
       lm.preConcat(m33);
-      auto m3 = processTransform(props.matrix, props.transform, props.origin);
-      lm.preConcat(m3);
-      auto shader = img->makeShader(
-          props.tx, props.ty,
-          props.sampling.value_or(SkSamplingOptions(SkFilterMode::kLinear)),
-          &lm);
-      ctx->shaders.push_back(shader);
-    }
+      lm.preConcat(props.localMatrix(values));
+      const auto &sampling = props.sampling.get(values);
+      return img->makeShader(
+          props.tx.get(values), props.ty.get(values),
+          sampling.value_or(SkSamplingOptions(SkFilterMode::kLinear)), &lm);
+    }));
   }
 };
 
-struct GradientProps : TransformProps {
-  std::vector<SkColor> colors;
-  std::optional<std::vector<float>> positions;
-  std::optional<SkTileMode> mode;
-  std::optional<uint32_t> flags;
-};
-
 struct ColorShaderProps {
-  SkColor color;
+  Prop<SkColor> color;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("color", color);
+  }
 };
 
 class ColorShaderCmd : public Command {
@@ -141,87 +146,137 @@ private:
   ColorShaderProps props;
 
 public:
-  ColorShaderCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                 Variables &variables)
-      : Command(CommandType::PushShader, "skColorShader") {
-    convertProperty(runtime, object, "color", props.color, variables);
+  template <typename Reader>
+  explicit ColorShaderCmd(Reader &reader) : Command(CommandType::PushShader) {
+    props.read(reader);
   }
 
-  void pushShader(DrawingCtx *ctx) {
-    auto shader = SkShaders::Color(props.color);
-    ctx->shaders.push_back(shader);
+  void play(DrawingCtx *ctx) const override {
+    ctx->shaders.push_back(derive<sk_sp<SkShader>>(
+        ctx, [&]() { return SkShaders::Color(props.color.get(ctx->values)); }));
   }
 };
 
-struct TurbulenceProps {
-  float freqX;
-  float freqY;
-  int octaves;
-  float seed;
-  float tileWidth;
-  float tileHeight;
+struct NoiseProps {
+  Prop<float> freqX;
+  Prop<float> freqY;
+  Prop<int> octaves;
+  Prop<float> seed;
+  Prop<float> tileWidth;
+  Prop<float> tileHeight;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("freqX", freqX);
+    reader("freqY", freqY);
+    reader("octaves", octaves);
+    reader("seed", seed);
+    reader("tileWidth", tileWidth);
+    reader("tileHeight", tileHeight);
+  }
 };
 
 class TurbulenceCmd : public Command {
 private:
-  TurbulenceProps props;
+  NoiseProps props;
 
 public:
-  TurbulenceCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                Variables &variables)
-      : Command(CommandType::PushShader, "skTurbulence") {
-    convertProperty(runtime, object, "freqX", props.freqX, variables);
-    convertProperty(runtime, object, "freqY", props.freqY, variables);
-    convertProperty(runtime, object, "octaves", props.octaves, variables);
-    convertProperty(runtime, object, "seed", props.seed, variables);
-    convertProperty(runtime, object, "tileWidth", props.tileWidth, variables);
-    convertProperty(runtime, object, "tileHeight", props.tileHeight, variables);
+  template <typename Reader>
+  explicit TurbulenceCmd(Reader &reader) : Command(CommandType::PushShader) {
+    props.read(reader);
   }
 
-  void pushShader(DrawingCtx *ctx) {
-    auto size = SkISize::Make(props.tileWidth, props.tileHeight);
-    auto shader = SkShaders::MakeTurbulence(props.freqX, props.freqY,
-                                            props.octaves, props.seed, &size);
-    ctx->shaders.push_back(shader);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    ctx->shaders.push_back(derive<sk_sp<SkShader>>(ctx, [&]() {
+      auto size = SkISize::Make(props.tileWidth.get(values),
+                                props.tileHeight.get(values));
+      return SkShaders::MakeTurbulence(
+          props.freqX.get(values), props.freqY.get(values),
+          props.octaves.get(values), props.seed.get(values), &size);
+    }));
   }
-};
-
-struct FractalNoiseProps {
-  float freqX;
-  float freqY;
-  int octaves;
-  float seed;
-  float tileWidth;
-  float tileHeight;
 };
 
 class FractalNoiseCmd : public Command {
 private:
-  FractalNoiseProps props;
+  NoiseProps props;
 
 public:
-  FractalNoiseCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                  Variables &variables)
-      : Command(CommandType::PushShader, "skFractalNoise") {
-    convertProperty(runtime, object, "freqX", props.freqX, variables);
-    convertProperty(runtime, object, "freqY", props.freqY, variables);
-    convertProperty(runtime, object, "octaves", props.octaves, variables);
-    convertProperty(runtime, object, "seed", props.seed, variables);
-    convertProperty(runtime, object, "tileWidth", props.tileWidth, variables);
-    convertProperty(runtime, object, "tileHeight", props.tileHeight, variables);
+  template <typename Reader>
+  explicit FractalNoiseCmd(Reader &reader) : Command(CommandType::PushShader) {
+    props.read(reader);
   }
 
-  void pushShader(DrawingCtx *ctx) {
-    auto size = SkISize::Make(props.tileWidth, props.tileHeight);
-    auto shader = SkShaders::MakeFractalNoise(props.freqX, props.freqY,
-                                              props.octaves, props.seed, &size);
-    ctx->shaders.push_back(shader);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    ctx->shaders.push_back(derive<sk_sp<SkShader>>(ctx, [&]() {
+      auto size = SkISize::Make(props.tileWidth.get(values),
+                                props.tileHeight.get(values));
+      return SkShaders::MakeFractalNoise(
+          props.freqX.get(values), props.freqY.get(values),
+          props.octaves.get(values), props.seed.get(values), &size);
+    }));
+  }
+};
+
+struct GradientProps : TransformProps {
+  Prop<std::vector<SkColor>> colors;
+  Prop<std::optional<std::vector<float>>> positions;
+  Prop<std::optional<SkTileMode>> mode;
+  Prop<std::optional<uint32_t>> flags;
+
+  template <typename Reader> void readGradient(Reader &reader) {
+    reader("colors", colors);
+    reader("positions", positions);
+    reader("mode", mode);
+    reader("flags", flags);
+    readTransform(reader);
+  }
+
+  /**
+   * Builds the gradient the props describe and hands it, with the local
+   * matrix, to `make`, which returns the shader of a gradient geometry.
+   */
+  template <typename Make>
+  sk_sp<SkShader> makeGradient(const ValueBlock *values, Make &&make) const {
+    const auto &stops = colors.get(values);
+    const auto &offsets = positions.get(values);
+    // Validate positions array matches colors array in size
+    if (offsets.has_value() && offsets.value().size() != stops.size()) {
+      throw std::invalid_argument(
+          "Positions array must have the same size as colors array");
+    }
+
+    SkMatrix m3 = localMatrix(values);
+
+    // Convert SkColor to SkColor4f
+    std::vector<SkColor4f> colors4f;
+    colors4f.reserve(stops.size());
+    for (const auto &c : stops) {
+      colors4f.push_back(SkColor4f::FromColor(c));
+    }
+
+    auto tileMode = mode.get(values).value_or(SkTileMode::kClamp);
+    SkGradient::Colors gradColors(
+        SkSpan(colors4f),
+        offsets ? SkSpan<const float>(offsets->data(), offsets->size())
+                : SkSpan<const float>(),
+        tileMode);
+    SkGradient grad(gradColors, SkGradient::Interpolation::FromFlags(
+                                    flags.get(values).value_or(0)));
+    return make(grad, m3);
   }
 };
 
 struct LinearGradientProps : GradientProps {
-  SkPoint start;
-  SkPoint end;
+  Prop<SkPoint> start;
+  Prop<SkPoint> end;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("start", start);
+    reader("end", end);
+    readGradient(reader);
+  }
 };
 
 class LinearGradientCmd : public Command {
@@ -229,56 +284,33 @@ private:
   LinearGradientProps props;
 
 public:
-  LinearGradientCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                    Variables &variables)
-      : Command(CommandType::PushShader, "skLinearGradient") {
-    convertProperty(runtime, object, "start", props.start, variables);
-    convertProperty(runtime, object, "end", props.end, variables);
-    convertProperty(runtime, object, "colors", props.colors, variables);
-    convertProperty(runtime, object, "positions", props.positions, variables);
-    convertProperty(runtime, object, "mode", props.mode, variables);
-    convertProperty(runtime, object, "flags", props.flags, variables);
-
-    convertProperty(runtime, object, "transform", props.transform, variables);
-    convertProperty(runtime, object, "origin", props.origin, variables);
-    convertProperty(runtime, object, "matrix", props.matrix, variables);
+  template <typename Reader>
+  explicit LinearGradientCmd(Reader &reader)
+      : Command(CommandType::PushShader) {
+    props.read(reader);
   }
 
-  void pushShader(DrawingCtx *ctx) {
-    // Validate positions array matches colors array in size
-    if (props.positions.has_value() &&
-        props.positions.value().size() != props.colors.size()) {
-      throw std::invalid_argument(
-          "Positions array must have the same size as colors array");
-    }
-
-    SkMatrix m3 = processTransform(props.matrix, props.transform, props.origin);
-    const SkPoint pts[2] = {props.start, props.end};
-
-    // Convert SkColor to SkColor4f
-    std::vector<SkColor4f> colors4f;
-    colors4f.reserve(props.colors.size());
-    for (const auto &c : props.colors) {
-      colors4f.push_back(SkColor4f::FromColor(c));
-    }
-
-    auto tileMode = props.mode.value_or(SkTileMode::kClamp);
-    SkGradient::Colors gradColors(
-        SkSpan(colors4f),
-        props.positions ? SkSpan<const float>(props.positions->data(),
-                                              props.positions->size())
-                        : SkSpan<const float>(),
-        tileMode);
-    SkGradient grad(gradColors, SkGradient::Interpolation::FromFlags(
-                                    props.flags.value_or(0)));
-    auto shader = SkShaders::LinearGradient(pts, grad, &m3);
-    ctx->shaders.push_back(shader);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    ctx->shaders.push_back(derive<sk_sp<SkShader>>(ctx, [&]() {
+      return props.makeGradient(values, [&](const SkGradient &grad,
+                                            const SkMatrix &m3) {
+        const SkPoint pts[2] = {props.start.get(values), props.end.get(values)};
+        return SkShaders::LinearGradient(pts, grad, &m3);
+      });
+    }));
   }
 };
 
 struct RadialGradientProps : GradientProps {
-  SkPoint center;
-  float radius;
+  Prop<SkPoint> center;
+  Prop<float> radius;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("c", center);
+    reader("r", radius);
+    readGradient(reader);
+  }
 };
 
 class RadialGradientCmd : public Command {
@@ -286,57 +318,35 @@ private:
   RadialGradientProps props;
 
 public:
-  RadialGradientCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                    Variables &variables)
-      : Command(CommandType::PushShader, "skRadialGradient") {
-    convertProperty(runtime, object, "c", props.center, variables);
-    convertProperty(runtime, object, "r", props.radius, variables);
-    convertProperty(runtime, object, "colors", props.colors, variables);
-    convertProperty(runtime, object, "positions", props.positions, variables);
-    convertProperty(runtime, object, "mode", props.mode, variables);
-    convertProperty(runtime, object, "flags", props.flags, variables);
-
-    convertProperty(runtime, object, "transform", props.transform, variables);
-    convertProperty(runtime, object, "origin", props.origin, variables);
-    convertProperty(runtime, object, "matrix", props.matrix, variables);
+  template <typename Reader>
+  explicit RadialGradientCmd(Reader &reader)
+      : Command(CommandType::PushShader) {
+    props.read(reader);
   }
 
-  void pushShader(DrawingCtx *ctx) {
-    // Validate positions array matches colors array in size
-    if (props.positions.has_value() &&
-        props.positions.value().size() != props.colors.size()) {
-      throw std::invalid_argument(
-          "Positions array must have the same size as colors array");
-    }
-
-    SkMatrix m3 = processTransform(props.matrix, props.transform, props.origin);
-
-    // Convert SkColor to SkColor4f
-    std::vector<SkColor4f> colors4f;
-    colors4f.reserve(props.colors.size());
-    for (const auto &c : props.colors) {
-      colors4f.push_back(SkColor4f::FromColor(c));
-    }
-
-    auto tileMode = props.mode.value_or(SkTileMode::kClamp);
-    SkGradient::Colors gradColors(
-        SkSpan(colors4f),
-        props.positions ? SkSpan<const float>(props.positions->data(),
-                                              props.positions->size())
-                        : SkSpan<const float>(),
-        tileMode);
-    SkGradient grad(gradColors, SkGradient::Interpolation::FromFlags(
-                                    props.flags.value_or(0)));
-    auto shader =
-        SkShaders::RadialGradient(props.center, props.radius, grad, &m3);
-    ctx->shaders.push_back(shader);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    ctx->shaders.push_back(derive<sk_sp<SkShader>>(ctx, [&]() {
+      return props.makeGradient(values, [&](const SkGradient &grad,
+                                            const SkMatrix &m3) {
+        return SkShaders::RadialGradient(props.center.get(values),
+                                         props.radius.get(values), grad, &m3);
+      });
+    }));
   }
 };
 
 struct SweepGradientProps : GradientProps {
-  SkPoint center;
-  std::optional<float> start;
-  std::optional<float> end;
+  Prop<SkPoint> center;
+  Prop<std::optional<float>> start;
+  Prop<std::optional<float>> end;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("c", center);
+    reader("start", start);
+    reader("end", end);
+    readGradient(reader);
+  }
 };
 
 class SweepGradientCmd : public Command {
@@ -344,60 +354,37 @@ private:
   SweepGradientProps props;
 
 public:
-  SweepGradientCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                   Variables &variables)
-      : Command(CommandType::PushShader, "skSweepGradient") {
-    convertProperty(runtime, object, "c", props.center, variables);
-    convertProperty(runtime, object, "start", props.start, variables);
-    convertProperty(runtime, object, "end", props.end, variables);
-    convertProperty(runtime, object, "colors", props.colors, variables);
-    convertProperty(runtime, object, "positions", props.positions, variables);
-    convertProperty(runtime, object, "mode", props.mode, variables);
-    convertProperty(runtime, object, "flags", props.flags, variables);
-
-    convertProperty(runtime, object, "transform", props.transform, variables);
-    convertProperty(runtime, object, "origin", props.origin, variables);
-    convertProperty(runtime, object, "matrix", props.matrix, variables);
+  template <typename Reader>
+  explicit SweepGradientCmd(Reader &reader) : Command(CommandType::PushShader) {
+    props.read(reader);
   }
 
-  void pushShader(DrawingCtx *ctx) {
-    // Validate positions array matches colors array in size
-    if (props.positions.has_value() &&
-        props.positions.value().size() != props.colors.size()) {
-      throw std::invalid_argument(
-          "Positions array must have the same size as colors array");
-    }
-
-    SkMatrix m3 = processTransform(props.matrix, props.transform, props.origin);
-
-    // Convert SkColor to SkColor4f
-    std::vector<SkColor4f> colors4f;
-    colors4f.reserve(props.colors.size());
-    for (const auto &c : props.colors) {
-      colors4f.push_back(SkColor4f::FromColor(c));
-    }
-
-    auto tileMode = props.mode.value_or(SkTileMode::kClamp);
-    SkGradient::Colors gradColors(
-        SkSpan(colors4f),
-        props.positions ? SkSpan<const float>(props.positions->data(),
-                                              props.positions->size())
-                        : SkSpan<const float>(),
-        tileMode);
-    SkGradient grad(gradColors, SkGradient::Interpolation::FromFlags(
-                                    props.flags.value_or(0)));
-    auto shader =
-        SkShaders::SweepGradient(props.center, props.start.value_or(0),
-                                 props.end.value_or(360), grad, &m3);
-    ctx->shaders.push_back(shader);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    ctx->shaders.push_back(derive<sk_sp<SkShader>>(ctx, [&]() {
+      return props.makeGradient(
+          values, [&](const SkGradient &grad, const SkMatrix &m3) {
+            return SkShaders::SweepGradient(
+                props.center.get(values), props.start.get(values).value_or(0),
+                props.end.get(values).value_or(360), grad, &m3);
+          });
+    }));
   }
 };
 
 struct TwoPointConicalGradientProps : GradientProps {
-  SkPoint start;
-  float startRadius;
-  SkPoint end;
-  float endRadius;
+  Prop<SkPoint> start;
+  Prop<float> startRadius;
+  Prop<SkPoint> end;
+  Prop<float> endRadius;
+
+  template <typename Reader> void read(Reader &reader) {
+    reader("start", start);
+    reader("startR", startRadius);
+    reader("end", end);
+    reader("endR", endRadius);
+    readGradient(reader);
+  }
 };
 
 class TwoPointConicalGradientCmd : public Command {
@@ -405,58 +392,29 @@ private:
   TwoPointConicalGradientProps props;
 
 public:
-  TwoPointConicalGradientCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                             Variables &variables)
-      : Command(CommandType::PushShader, "skTwoPointConicalGradient") {
-    convertProperty(runtime, object, "start", props.start, variables);
-    convertProperty(runtime, object, "startR", props.startRadius, variables);
-    convertProperty(runtime, object, "end", props.end, variables);
-    convertProperty(runtime, object, "endR", props.endRadius, variables);
-    convertProperty(runtime, object, "colors", props.colors, variables);
-    convertProperty(runtime, object, "positions", props.positions, variables);
-    convertProperty(runtime, object, "mode", props.mode, variables);
-    convertProperty(runtime, object, "flags", props.flags, variables);
-
-    convertProperty(runtime, object, "transform", props.transform, variables);
-    convertProperty(runtime, object, "origin", props.origin, variables);
-    convertProperty(runtime, object, "matrix", props.matrix, variables);
+  template <typename Reader>
+  explicit TwoPointConicalGradientCmd(Reader &reader)
+      : Command(CommandType::PushShader) {
+    props.read(reader);
   }
 
-  void pushShader(DrawingCtx *ctx) {
-
-    // Validate positions array matches colors array in size
-    if (props.positions.has_value() &&
-        props.positions.value().size() != props.colors.size()) {
-      throw std::invalid_argument(
-          "Positions array must have the same size as colors array");
-    }
-
-    SkMatrix m3 = processTransform(props.matrix, props.transform, props.origin);
-
-    // Convert SkColor to SkColor4f
-    std::vector<SkColor4f> colors4f;
-    colors4f.reserve(props.colors.size());
-    for (const auto &c : props.colors) {
-      colors4f.push_back(SkColor4f::FromColor(c));
-    }
-
-    auto tileMode = props.mode.value_or(SkTileMode::kClamp);
-    SkGradient::Colors gradColors(
-        SkSpan(colors4f),
-        props.positions ? SkSpan<const float>(props.positions->data(),
-                                              props.positions->size())
-                        : SkSpan<const float>(),
-        tileMode);
-    SkGradient grad(gradColors, SkGradient::Interpolation::FromFlags(
-                                    props.flags.value_or(0)));
-    auto shader = SkShaders::TwoPointConicalGradient(
-        props.start, props.startRadius, props.end, props.endRadius, grad, &m3);
-    ctx->shaders.push_back(shader);
+  void play(DrawingCtx *ctx) const override {
+    const auto *values = ctx->values;
+    ctx->shaders.push_back(derive<sk_sp<SkShader>>(ctx, [&]() {
+      return props.makeGradient(
+          values, [&](const SkGradient &grad, const SkMatrix &m3) {
+            return SkShaders::TwoPointConicalGradient(
+                props.start.get(values), props.startRadius.get(values),
+                props.end.get(values), props.endRadius.get(values), grad, &m3);
+          });
+    }));
   }
 };
 
 struct BlendShaderProps {
-  SkBlendMode mode;
+  Prop<SkBlendMode> mode;
+
+  template <typename Reader> void read(Reader &reader) { reader("mode", mode); }
 };
 
 class BlendShaderCmd : public Command {
@@ -464,27 +422,29 @@ private:
   BlendShaderProps props;
 
 public:
-  BlendShaderCmd(jsi::Runtime &runtime, const jsi::Object &object,
-                 Variables &variables)
-      : Command(CommandType::PushShader, "skBlendShader") {
-    convertProperty(runtime, object, "mode", props.mode, variables);
+  template <typename Reader>
+  explicit BlendShaderCmd(Reader &reader) : Command(CommandType::PushShader) {
+    props.read(reader);
   }
 
-  void pushShader(DrawingCtx *ctx) {
+  void play(DrawingCtx *ctx) const override {
+    const auto mode = props.mode.get(ctx->values);
     // Get all existing shaders from the context
     std::vector<sk_sp<SkShader>> shaders = ctx->popAllShaders();
 
     // We need at least 2 shaders to blend
     if (shaders.size() >= 2) {
-      // Start from the last shader and blend backwards
-      sk_sp<SkShader> blendedShader = shaders.back();
+      ctx->shaders.push_back(derive<sk_sp<SkShader>, sk_sp<SkShader>>(
+          ctx, SkSpan<const sk_sp<SkShader>>(shaders), [&]() {
+            // Start from the last shader and blend backwards
+            sk_sp<SkShader> blendedShader = shaders.back();
 
-      // Iterate from second-to-last to first shader
-      for (int i = shaders.size() - 2; i >= 0; i--) {
-        blendedShader = SkShaders::Blend(props.mode, shaders[i], blendedShader);
-      }
-
-      ctx->shaders.push_back(blendedShader);
+            // Iterate from second-to-last to first shader
+            for (int i = shaders.size() - 2; i >= 0; i--) {
+              blendedShader = SkShaders::Blend(mode, shaders[i], blendedShader);
+            }
+            return blendedShader;
+          }));
     } else if (shaders.size() == 1) {
       // If only one shader, just push it back
       ctx->shaders.push_back(shaders[0]);
