@@ -14,22 +14,21 @@ const fits = [
   "none",
 ] as const;
 
+// The bytes do not decode as an image: the loading hook passes the
+// factory's SkiaDecodeError to onError.
+const expectDecodeError = (err: Error) => {
+  const { format } = err as Error & { format?: string };
+  if (err.name !== "SkiaDecodeError" || format !== "image") {
+    throw new Error(
+      `Expected a SkiaDecodeError of format 'image' - got ${err.name}: '${err.message}'`
+    );
+  }
+};
+
 export const Images = () => {
   // Verifies that the error handler for images are working correctly.
-  useImage(new Uint8Array([0, 0, 0, 255]), (err) => {
-    if (err.message !== "Could not decode the image") {
-      throw new Error(
-        `Expected error message to be 'Could not decode the image' - got '${err.message}'`
-      );
-    }
-  });
-  useImage("https://reactjs.org/invalid.jpg", (err) => {
-    if (err.message !== "Could not decode the image") {
-      throw new Error(
-        `Expected error message to be 'Could not decode the image' - got '${err.message}'`
-      );
-    }
-  });
+  useImage(new Uint8Array([0, 0, 0, 255]), expectDecodeError);
+  useImage("https://reactjs.org/invalid.jpg", expectDecodeError);
 
   // Verifies that we can use this hook with a null/undefined input parameter
   useImage(null);

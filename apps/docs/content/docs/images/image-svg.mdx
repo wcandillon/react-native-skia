@@ -147,14 +147,14 @@ const SVGWithImages = () => {
 
   // Option 1: Using base64 data URI (embedded)
   const svgWithEmbeddedImage = Skia.SVG.MakeFromString(
-    `<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+    `<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
       <image xlink:href="data:image/png;base64,iVBORw0KG..." height="200" width="200" />
     </svg>`
   );
 
   // Option 2: Using external reference with resource map
   const svgWithExternalImage = Skia.SVG.MakeFromString(
-    `<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+    `<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
       <image xlink:href="logo.png" height="200" width="200" />
     </svg>`,
     null,
