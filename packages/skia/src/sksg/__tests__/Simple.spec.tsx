@@ -154,7 +154,7 @@ describe("Simple", () => {
         <skCircle r={64} color="cyan" c={{ x: 64, y: 64 }} />
       </skGroup>
     );
-    const surface = Skia.Surface.Make(128, 128)!;
+    const surface = Skia.Surface.MakeRaster(128, 128)!;
     expect(surface).toBeDefined();
     const canvas = surface.getCanvas();
     expect(() => {
