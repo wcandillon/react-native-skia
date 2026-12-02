@@ -39,6 +39,7 @@ for test in cpp-tests/*.cpp; do
   sources=""
   case "$name" in
     DawnBlobCacheTest) sources="cpp/rnwgpu/DawnBlobCache.cpp" ;;
+    DawnEventPumpTest) sources="cpp/rnwgpu/DawnEventPump.cpp" ;;
   esac
   # On a Mac the render thread is a CFRunLoop with autorelease pools.
   libs=""
