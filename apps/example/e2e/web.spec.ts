@@ -79,23 +79,6 @@ for (const name of screens) {
   });
 }
 
-// Every canvas on the page draws through one shared WebGL context and
-// presents its frame through a 2D context of its own, so a canvas element
-// never owns a WebGL context the browser could evict.
-const sampleCanvas = (canvas: HTMLCanvasElement) => {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return null;
-  }
-  const { data } = ctx.getImageData(
-    Math.floor(canvas.width / 2),
-    Math.floor(canvas.height / 2),
-    1,
-    1
-  );
-  return Array.from(data);
-};
-
 const collectEvictions = (page: Page) => {
   // Chrome reports evictions as a browser-generated console warning:
   // "WARNING: Too many active WebGL contexts. Oldest context will be lost."
@@ -121,8 +104,7 @@ test("WebGLContexts: more canvases than the context limit", async ({
   await expect(canvases).toHaveCount(40, { timeout: 60_000 });
   // Chrome's eviction runs on a timer after the context count is exceeded.
   await page.waitForTimeout(1_000);
-  // Runs in the page: the sampling is spelled out again as a closure over
-  // sampleCanvas would not be serialized.
+  // Runs in the page: samples the center pixel of each canvas.
   const pixels = await canvases.evaluateAll((elements) =>
     elements.map((element) => {
       const canvas = element as HTMLCanvasElement;
