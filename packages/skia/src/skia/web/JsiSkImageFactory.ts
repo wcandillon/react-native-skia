@@ -7,7 +7,6 @@ import type {
   ImageFactory,
   GPUTextureHandle,
 } from "../types";
-
 import { SkiaDecodeError } from "../types/Errors";
 
 import { Host, getEnum, throwNotImplementedOnRNWeb } from "./Host";
