@@ -46,6 +46,7 @@ public:
       throw std::runtime_error("SkiaGraphiteView: the view has no size yet.");
     }
     auto jsiCanvas = std::make_shared<JsiSkCanvas>(getContext(), canvas);
+    jsiCanvas->setDeviceUses(getObject()->ownDeviceUses());
     _canvas = jsiCanvas;
     return jsiCanvas;
   }

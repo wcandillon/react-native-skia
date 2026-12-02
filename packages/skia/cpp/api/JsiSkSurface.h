@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -138,18 +139,19 @@ public:
     // keeps alive with the surface.
     return RNSkAsync::run(
         runtime, getContext(),
-        [surface, recorder = _recorder](RNSkAsync::Complete complete) {
-          recorder->flushAsync([complete =
-                                    std::move(complete)](std::string error) {
-            complete([error = std::move(error)](jsi::Runtime &,
-                                                RNSkAsync::Promise &promise) {
-              if (error.empty()) {
-                promise.resolve(jsi::Value::undefined());
-              } else {
-                promise.reject("flushAsync: " + error);
-              }
-            });
-          });
+        [held = std::make_shared<SurfaceAndRecorder>(_recorder, surface)](
+            RNSkAsync::Complete complete) {
+          held->recorder->flushAsync(
+              [complete = std::move(complete)](std::string error) {
+                complete([error = std::move(error)](
+                             jsi::Runtime &, RNSkAsync::Promise &promise) {
+                  if (error.empty()) {
+                    promise.resolve(jsi::Value::undefined());
+                  } else {
+                    promise.reject("flushAsync: " + error);
+                  }
+                });
+              });
         });
   }
 
@@ -158,6 +160,13 @@ public:
   // first). A raster surface has no texture to share: its snapshot instead.
   std::shared_ptr<JsiSkImage> asImage() {
     auto surface = getObject();
+    auto use =
+        _recorder ? _recorder->use() : std::optional<RNSkDeviceUses::Use>();
+    if (_recorder && !use) {
+      // A surface of a destroyed GPU device has no texture left to share.
+      return JsiSkImage::makeDead(getContext(), surface->width(),
+                                  surface->height(), _generation);
+    }
     auto sharesTexture = surface->recorder() != nullptr;
     auto image = sharesTexture ? SkSurfaces::AsImage(surface)
                                : surface->makeImageSnapshot();
@@ -177,28 +186,22 @@ public:
 
   JSI_HOST_FUNCTION(makeImageSnapshot) {
     auto surface = getObject();
-    sk_sp<SkImage> image;
+    std::optional<SkIRect> bounds;
     if (count > 0 && arguments[0].isObject()) {
       auto rect = JsiSkRect::fromValue(runtime, arguments[0]);
-      auto bounds = SkIRect::MakeXYWH(rect->x(), rect->y(), rect->width(),
-                                      rect->height());
+      bounds = SkIRect::MakeXYWH(rect->x(), rect->y(), rect->width(),
+                                 rect->height());
       if (!SkIRect::Intersects(
-              bounds, SkIRect::MakeWH(surface->width(), surface->height()))) {
+              *bounds, SkIRect::MakeWH(surface->width(), surface->height()))) {
         // Nothing of the surface to snapshot: outputImage keeps its content.
         throw SkiaErrors::validation(
             "makeImageSnapshot: the bounds lie outside of the surface");
       }
-      image = surface->makeImageSnapshot(bounds);
-    } else {
-      image = surface->makeImageSnapshot();
     }
-    // A raster surface (e.g. Skia.Surface.Make) has no Graphite recorder; its
-    // snapshot is already a valid CPU image, so skip the recording submit.
-    if (_recorder) {
-      _recorder->flush();
-    }
+    auto image = snapshotSurface(*surface, _recorder.get(), bounds);
     // The snapshot belongs to the device of the surface; a surface that has
-    // none to give (a dead one) gives a dead image of its size.
+    // none to give (a dead one, or one of a destroyed device) gives a dead
+    // image of its size.
     auto generation =
         image == nullptr || image->isTextureBacked() ? _generation : 0;
     if (image == nullptr) {
