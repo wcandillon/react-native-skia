@@ -147,11 +147,11 @@
     "rimraf": "3.0.2",
     "semantic-release": "^24.1.0",
     "semantic-release-yarn": "^3.0.2",
-    "tar": "^8.0.0",
+    "tar": "^8.0.2",
     "ts-jest": "29.4.3",
     "tsx": "^4.21.0",
     "typescript": "^5.2.2",
-    "ws": "8.21.0"
+    "ws": "8.23.0"
   },
   "dependencies": {
     "canvaskit-wasm": "0.41.1",
