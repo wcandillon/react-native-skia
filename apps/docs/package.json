@@ -26,6 +26,7 @@
     "@types/node": "^22.13.9",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.1.0",
+    "@webgpu/types": "^0.1.69",
     "eslint": "9.36.0",
     "eslint-config-react-native-wcandillon": "5.0.1",
     "fumadocs-twoslash": "^3.3.0",
