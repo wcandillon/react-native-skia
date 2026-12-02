@@ -8,7 +8,7 @@ Package Manager** instead of CocoaPods. It exists to prove
 iOS only, and Graphite only: this harness exercises the library's current
 SwiftPM integration. The native library also supports tvOS and macOS
 through CocoaPods; see the
-[platform requirements](../apps/docs/docs/getting-started/installation.md#requirements).
+[platform requirements](../apps/docs/content/docs/getting-started/installation.mdx#requirements).
 The package links the prebuilt Skia Graphite archives and the Dawn WebGPU
 implementation they render through. CocoaPods remains the supported default
 for this library; see the Swift Package Manager section of

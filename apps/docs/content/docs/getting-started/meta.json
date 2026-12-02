@@ -1,0 +1,5 @@
+{
+  "title": "Getting started",
+  "defaultOpen": true,
+  "pages": ["installation", "hello-world", "migration", "web", "headless"]
+}

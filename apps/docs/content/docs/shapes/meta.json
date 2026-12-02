@@ -1,0 +1,4 @@
+{
+  "title": "Shapes",
+  "pages": ["path", "polygons", "ellipses", "atlas", "shape-blob", "vertices", "patch"]
+}

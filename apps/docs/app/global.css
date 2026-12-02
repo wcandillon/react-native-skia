@@ -1,0 +1,15 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+@import "fumadocs-twoslash/twoslash.css";
+
+@source "../src/**/*.tsx";
+
+/* The home page: in a layer of the hero, the parts of the other layer keep
+   their place but draw nothing. Their children inherit the transparent color,
+   unless they set their own. See src/components/hero.tsx. */
+.hero-ghost {
+  color: transparent !important;
+  background-color: transparent !important;
+  border-color: transparent !important;
+}

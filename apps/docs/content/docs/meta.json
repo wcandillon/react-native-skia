@@ -1,0 +1,26 @@
+{
+  "title": "Documentation",
+  "root": true,
+  "pages": [
+    "getting-started",
+    "webgpu",
+    "errors",
+    "canvas",
+    "paint",
+    "group",
+    "pictures",
+    "shapes",
+    "images",
+    "skottie",
+    "text",
+    "shaders",
+    "image-filters",
+    "backdrop-filters",
+    "mask-filters",
+    "color-filters",
+    "mask",
+    "path-effects",
+    "animations",
+    "tutorials"
+  ]
+}
