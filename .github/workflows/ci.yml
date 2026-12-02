@@ -328,7 +328,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
         if: failure()
         with:
-          path: apps/docs/static/
+          path: apps/docs/public/
           name: tests-docs-screenshots
           overwrite: true
 

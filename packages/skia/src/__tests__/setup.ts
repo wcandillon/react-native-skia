@@ -18,7 +18,7 @@ export const itRunsNodeOnly = E2E ? it.skip : it;
 export const itRunsCIAndNodeOnly = CI || !E2E ? it : it.skip;
 
 export const docPath = (relPath: string) =>
-  path.resolve(process.cwd(), `../../apps/docs/static/img/${relPath}`);
+  path.resolve(process.cwd(), `../../apps/docs/public/img/${relPath}`);
 
 // The images of the tests are PNG files, decoded and encoded with pngjs: the
 // test suite does not depend on the image codecs of Skia. The JPEG photos of

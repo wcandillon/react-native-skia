@@ -3,7 +3,7 @@ import reactNativeWcandillon from 'eslint-config-react-native-wcandillon';
 export default [
   ...reactNativeWcandillon,
   {
-    ignores: ['node_modules/**', 'build/**', '.docusaurus/**'],
+    ignores: ['node_modules/**', 'out/**', '.next/**', '.source/**', 'next-env.d.ts'],
   },
   {
     files: ['**/*.{ts,tsx,js,jsx}'],
@@ -20,6 +20,8 @@ export default [
       '@typescript-eslint/no-var-requires': 'off',
       '@typescript-eslint/no-non-null-assertion': 'off',
       '@typescript-eslint/no-empty-function': 'off',
+      // Next.js routes and configs are default exports.
+      'import/no-default-export': 'off',
     },
   },
 ];

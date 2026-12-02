@@ -224,7 +224,7 @@ curl -fL https://github.com/wcandillon/react-native-skia/releases/download/binar
 
 Remove local overrides under `packages/skia/libs` when switching back to released binaries, refresh the copied headers, and re-run the example's `pod install` or `spm update`. The new pin selects its own download cache. react-native-webgpu must provide the same Dawn version; the native integrations refuse mismatches.
 
-Add the new milestone row to the compatibility table in `apps/docs/docs/webgpu.md` so users can pair the two libraries. It is the only copy: react-native-webgpu's documentation links to it.
+Add the new milestone row to the compatibility table in `apps/docs/content/docs/webgpu.mdx` so users can pair the two libraries. It is the only copy: react-native-webgpu's documentation links to it.
 
 ### Swift Package Manager (preview)
 
@@ -321,7 +321,7 @@ During each Apple app build, the script:
 - Shared Dawn requires matching release versions and Dawn commits in WebGPU's `binaries.json`.
 - Expand **Prepare React Native Skia binaries** in Xcode's report navigator for errors.
 
-See [installation](../../apps/docs/docs/getting-started/installation.md#prebuilt-binaries) for downloads and mirrors, [Apple builds](#apple) for local outputs, and [SwiftPM binaries](#binaries) for SwiftPM integration.
+See [installation](../../apps/docs/content/docs/getting-started/installation.mdx#prebuilt-binaries) for downloads and mirrors, [Apple builds](#apple) for local outputs, and [SwiftPM binaries](#binaries) for SwiftPM integration.
 
 ### Publishing
 
@@ -337,7 +337,7 @@ The workflow takes two inputs:
 
 ### Documentation
 
-The documentation website lives in [`apps/docs`](../../apps/docs). Run it locally with `yarn start` and type check its code samples with `yarn test`.
+The documentation website lives in [`apps/docs`](../../apps/docs). It is a [Fumadocs](https://fumadocs.dev) site: run it locally with `yarn dev`. `yarn build` type checks every ` ```tsx twoslash ` code sample and fails on a type error, and `yarn test` checks the links of the build.
 The `main` branch holds the documentation of v3. The v2 documentation is a frozen build stored in the `docs-v2` branch and served under `/v2/`.
 
 ### Testing
@@ -657,7 +657,7 @@ describe("ImageFilter", () => {
 yarn tsc --noEmit
 
 # Create test image directory
-mkdir -p apps/docs/static/img/your-component/
+mkdir -p apps/docs/public/img/your-component/
 
 # Run tests
 yarn test src/renderer/__tests__/e2e/YourComponent.spec.tsx
