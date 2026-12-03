@@ -52,4 +52,24 @@ describe("Mask filters", () => {
     expect(ignoringCTM).toBeLessThan(respectingCTM);
     expect(withDefault).toBe(respectingCTM);
   });
+  it("BlurMask with a blur of 0 draws the shape as if it had no mask filter", async () => {
+    const r = surface.width / 4;
+    const Shape = ({ children }: { children?: React.ReactNode }) => (
+      <>
+        <Fill color="white" />
+        <Circle cx={2 * r} cy={2 * r} r={r} color="black">
+          {children}
+        </Circle>
+      </>
+    );
+    const plain = await readAllPixels(await surface.draw(<Shape />));
+    const zeroBlur = await readAllPixels(
+      await surface.draw(
+        <Shape>
+          <BlurMask blur={0} />
+        </Shape>
+      )
+    );
+    expect(Array.from(zeroBlur)).toEqual(Array.from(plain));
+  });
 });

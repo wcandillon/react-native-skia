@@ -17,6 +17,11 @@ export const itRunsE2eOnly = E2E && !WEB ? it : it.skip;
 export const itRunsNodeOnly = E2E ? it.skip : it;
 export const itRunsCIAndNodeOnly = CI || !E2E ? it : it.skip;
 
+// Whether the object behind an object of the web API was freed: CanvasKit's
+// handles report it with isDeleted().
+export const isDeleted = (obj: unknown) =>
+  (obj as { ref: { isDeleted: () => boolean } }).ref.isDeleted();
+
 export const docPath = (relPath: string) =>
   path.resolve(process.cwd(), `../../apps/docs/public/img/${relPath}`);
 
