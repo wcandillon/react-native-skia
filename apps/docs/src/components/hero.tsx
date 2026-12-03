@@ -1,184 +1,88 @@
 "use client";
 
 import Link from "next/link";
-import type { RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import type { DrawLayers, Ribbon, RibbonLayout } from "@/hero/ribbon";
+import type { Ribbon, RibbonLayout } from "@/hero/ribbon";
+import {
+  CANVAS_BLEED,
+  STROKE_WIDTH,
+  VIEW_BOX,
+  wordmark,
+} from "@/hero/wordmark";
 import { githubUrl } from "@/lib/layout.shared";
 
 /**
- * The home page, with the ribbon of the skia-wasm site.
- *
- * - With WebGPU and HTML-in-Canvas, the content is drawn twice inside the
- *   canvas: what the ribbon passes over in one layer, what stays in front of
- *   it in the other (the word "Skia", the subtitle and the buttons). In each
- *   layer, the parts of the other one are transparent: they keep their place.
- *   The browser draws both layers into the textures of the ribbon whenever
- *   they change (the theme, a hover, the focus), and the front layer is the
- *   one that takes clicks, the focus and the screen reader.
- * - With WebGPU only, the ribbon is drawn alone behind the content.
- * - Without WebGPU, the content stays as it is.
- *
- * HTML-in-Canvas: https://github.com/WICG/html-in-canvas
+ * The home page. The title is the "Skia" wordmark, drawn as a ribbon along
+ * its centerline: with WebGPU, the ribbon written in 3D of
+ * src/hero/ribbon.ts;
+ * without it, a stroke with the same palette (see .hero-logo in global.css).
  */
 
-type Mode = "dom" | "background" | "woven";
-type Part = "back" | "front";
+// Until the client knows whether WebGPU runs, the title keeps its place
+// empty: neither of the two wordmarks shows only to be swapped.
+type Mode = "pending" | "ribbon" | "stroke";
 
-// The parts of the API this page uses. The names before `content` and
-// `drawElementImageToTexture` (`layoutsubtree`, `copyElementImageToTexture`)
-// are still the only ones some browser builds know.
-interface DrawableCanvas extends HTMLCanvasElement {
-  onpaint: ((event: Event) => void) | null;
-  requestPaint(): void;
-  updateElementGeometry?(
-    element: Element,
-    options: { canvasTransform: DOMMatrixInit }
-  ): void;
-}
-interface ElementQueue extends GPUQueue {
-  drawElementImageToTexture?(
-    source: { source: Element },
-    destination: {
-      texture: GPUTexture;
-      size: [number, number];
-      premultipliedAlpha: boolean;
-    }
-  ): void;
-  copyElementImageToTexture?(
-    source: { source: Element },
-    destination: {
-      destination: { texture: GPUTexture; premultipliedAlpha: boolean };
-      width: number;
-      height: number;
-    }
-  ): void;
-}
-
-const hasHtmlInCanvas = () =>
-  "requestPaint" in HTMLCanvasElement.prototype &&
-  typeof GPUQueue !== "undefined" &&
-  ("drawElementImageToTexture" in GPUQueue.prototype ||
-    "copyElementImageToTexture" in GPUQueue.prototype);
-
-const drawElement = (
-  queue: GPUQueue,
-  element: Element,
-  texture: GPUTexture
-) => {
-  const q = queue as ElementQueue;
-  const size: [number, number] = [texture.width, texture.height];
-  if (q.drawElementImageToTexture) {
-    q.drawElementImageToTexture(
-      { source: element },
-      { texture, size, premultipliedAlpha: true }
-    );
-  } else {
-    q.copyElementImageToTexture?.(
-      { source: element },
-      {
-        destination: { texture, premultipliedAlpha: true },
-        width: size[0],
-        height: size[1],
-      }
-    );
-  }
-};
-
-// Attributes React does not know: passed as they are.
-const drawableCanvas = { content: "drawable", layoutsubtree: "" } as object;
-const drawable = { drawable: "" } as object;
-
-/**
- * The content of the hero. In a layer, the parts of the other layer are
- * transparent: the layout stays the same in both.
- */
-const Content = ({ layer }: { layer?: Part }) => {
-  const part = (of: Part) =>
-    layer !== undefined && layer !== of ? "hero-ghost" : "";
-  return (
-    <>
-      <p
-        className={`rounded-full border px-3 py-1 text-xs font-medium text-fd-muted-foreground ${part("back")}`}
-      >
-        v3: powered by Skia Graphite
-      </p>
-      <h1
-        className={`text-5xl font-bold tracking-tight sm:text-7xl ${part("back")}`}
-      >
-        React Native{" "}
-        <span className={`text-fd-foreground ${part("front")}`}>Skia</span>
-      </h1>
-      <p
-        className={`max-w-xl text-lg text-fd-muted-foreground ${part("front")}`}
-      >
-        High performance 2D graphics for React Native on iOS, Android, macOS,
-        and the Web. Zero-copy interop with WebGPU, 3D scenes, and video and
-        camera pipelines.
-      </p>
-      <div className="flex flex-row flex-wrap justify-center gap-3">
-        <Link
-          href="/docs/getting-started/installation"
-          className={`rounded-full border border-transparent bg-fd-primary px-5 py-2 text-sm font-medium text-fd-primary-foreground ${part("front")}`}
-        >
-          Read the docs
-        </Link>
-        <a
-          href={githubUrl}
-          rel="noreferrer noopener"
-          target="_blank"
-          className={`rounded-full border bg-fd-background px-5 py-2 text-sm font-medium ${part("front")}`}
-        >
-          GitHub
-        </a>
-      </div>
-    </>
-  );
-};
-
-const column =
-  "flex flex-col items-center justify-center gap-6 px-6 py-16 text-center";
-
-const Layer = ({
-  layer,
-  layerRef,
-  ...props
-}: {
-  "layer": Part;
-  "layerRef": RefObject<HTMLDivElement | null>;
-  "inert"?: boolean;
-  "aria-hidden"?: boolean;
-}) => (
-  <div
-    ref={layerRef}
-    {...drawable}
-    {...props}
-    className={`${column} h-full w-full`}
+const Stroke = () => (
+  <svg
+    viewBox={`${VIEW_BOX.x} ${VIEW_BOX.y} ${VIEW_BOX.width} ${VIEW_BOX.height}`}
+    aria-hidden="true"
+    className="hero-logo absolute inset-0 h-full w-full"
   >
-    <Content layer={layer} />
-  </div>
+    <defs>
+      <linearGradient
+        id="hero-logo-gradient"
+        gradientUnits="userSpaceOnUse"
+        x1="10"
+        y1="0"
+        x2="641"
+        y2="0"
+      >
+        {Array.from({ length: 6 }, (_, i) => (
+          <stop
+            key={i}
+            offset={i / 5}
+            style={{ stopColor: `var(--hero-logo-${i})` }}
+          />
+        ))}
+      </linearGradient>
+    </defs>
+    {wordmark.map((d) => (
+      <path key={d} d={d} pathLength={1} strokeWidth={STROKE_WIDTH} />
+    ))}
+  </svg>
 );
 
+// The canvases of the wordmark reach past the title, for its shadow and grid.
+const bleed = {
+  left: `${-100 * CANVAS_BLEED.x}%`,
+  top: `${-100 * CANVAS_BLEED.y}%`,
+  width: `${100 * (1 + 2 * CANVAS_BLEED.x)}%`,
+  height: `${100 * (1 + 2 * CANVAS_BLEED.y)}%`,
+};
+
+// The title grows with the screen, and stays short enough for the text and
+// the buttons under it to show without scrolling.
+const titleWidth = `min(56rem, 88vw, max(24rem, calc((100svh - 24rem) * ${
+  VIEW_BOX.width / VIEW_BOX.height
+})))`;
+
 export function Hero() {
-  const stage = useRef<HTMLElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const under = useRef<HTMLDivElement>(null);
-  const over = useRef<HTMLDivElement>(null);
-  const [mode, setMode] = useState<Mode>("dom");
+  const sketch = useRef<HTMLCanvasElement>(null);
+  const [mode, setMode] = useState<Mode>("pending");
 
   // What the browser can do: decided on the client only.
   useEffect(() => {
-    if (!("gpu" in navigator)) {
-      return;
-    }
-    setMode(hasHtmlInCanvas() ? "woven" : "background");
+    setMode("gpu" in navigator ? "ribbon" : "stroke");
   }, []);
 
   useEffect(() => {
-    const root = stage.current;
-    const target = canvas.current as DrawableCanvas | null;
-    if (mode === "dom" || !root || !target) {
+    const box = title.current;
+    const target = canvas.current;
+    const under = sketch.current;
+    if (mode !== "ribbon" || !box || !target || !under) {
       return;
     }
     let ribbon: Ribbon | null = null;
@@ -186,7 +90,7 @@ export function Hero() {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     const measure = (): RibbonLayout => {
-      const frame = root.getBoundingClientRect();
+      const frame = box.getBoundingClientRect();
       return {
         width: frame.width,
         height: frame.height,
@@ -197,25 +101,6 @@ export function Hero() {
     };
     const update = () => ribbon?.update(measure());
 
-    // The browser has a snapshot of the layers once it fires the first paint
-    // event: they cannot be drawn before.
-    let snapshots = false;
-    // The layers, drawn where they are laid out: at the top left of the
-    // canvas, the size of it. The front layer takes the clicks there.
-    const drawLayers: DrawLayers | undefined =
-      mode === "woven"
-        ? (queue, back, front) => {
-            if (!snapshots || !under.current || !over.current) {
-              return;
-            }
-            drawElement(queue, under.current, back);
-            drawElement(queue, over.current, front);
-            target.updateElementGeometry?.(over.current, {
-              canvasTransform: new DOMMatrix(),
-            });
-          }
-        : undefined;
-
     const resize = new ResizeObserver(update);
     const theme = new MutationObserver(update);
     (async () => {
@@ -223,37 +108,28 @@ export function Hero() {
       if (disposed) {
         return;
       }
-      const mounted = await mountRibbon(target, measure(), drawLayers);
+      const mounted = await mountRibbon(target, under, measure());
       if (disposed) {
         mounted.destroy();
         return;
       }
       ribbon = mounted;
-      if (mode === "woven") {
-        // The page changed: its layers are drawn again.
-        target.onpaint = () => {
-          snapshots = true;
-          mounted.paint();
-        };
-        target.requestPaint();
-      }
-      resize.observe(root);
+      resize.observe(box);
       theme.observe(document.documentElement, {
         attributes: true,
         attributeFilter: ["class"],
       });
       motion.addEventListener("change", update);
     })().catch((error: unknown) => {
-      // The page works without its ribbon.
+      // The title works without its ribbon.
       console.info("The ribbon is not running:", error);
       if (!disposed) {
-        setMode("dom");
+        setMode("stroke");
       }
     });
 
     return () => {
       disposed = true;
-      target.onpaint = null;
       resize.disconnect();
       theme.disconnect();
       motion.removeEventListener("change", update);
@@ -262,33 +138,53 @@ export function Hero() {
   }, [mode]);
 
   return (
-    <main
-      ref={stage}
-      className="relative flex min-h-[36rem] flex-1 flex-col overflow-hidden"
-    >
-      {mode === "woven" ? (
-        <canvas
-          ref={canvas}
-          {...drawableCanvas}
-          className="absolute inset-0 h-full w-full"
-        >
-          <Layer layer="back" layerRef={under} inert aria-hidden />
-          <Layer layer="front" layerRef={over} />
-        </canvas>
-      ) : (
-        <>
-          {mode === "background" && (
+    <main className="relative flex min-h-[36rem] flex-1 flex-col items-center justify-center gap-6 overflow-hidden px-6 py-16 text-center">
+      <p className="rounded-full border px-3 py-1 text-xs font-medium text-fd-muted-foreground">
+        v3: powered by Skia Graphite
+      </p>
+      <h1
+        ref={title}
+        className="relative"
+        style={{
+          aspectRatio: `${VIEW_BOX.width} / ${VIEW_BOX.height}`,
+          width: titleWidth,
+        }}
+      >
+        <span className="sr-only">React Native Skia</span>
+        {mode === "ribbon" &&
+          // The grid of the page, then the ribbon over it.
+          [sketch, canvas].map((ref, i) => (
             <canvas
-              ref={canvas}
+              key={i}
+              ref={ref}
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full"
+              className="pointer-events-none absolute"
+              style={bleed}
             />
-          )}
-          <div className={`relative flex-1 ${column}`}>
-            <Content />
-          </div>
-        </>
-      )}
+          ))}
+        {mode === "stroke" && <Stroke />}
+      </h1>
+      <p className="max-w-xl text-lg text-fd-muted-foreground">
+        High performance 2D graphics for React Native on iOS, Android, macOS,
+        and the Web. Zero-copy interop with WebGPU, 3D scenes, and video and
+        camera pipelines.
+      </p>
+      <div className="flex flex-row flex-wrap justify-center gap-3">
+        <Link
+          href="/docs/getting-started/installation"
+          className="rounded-full border border-transparent bg-fd-primary px-5 py-2 text-sm font-medium text-fd-primary-foreground"
+        >
+          Read the docs
+        </Link>
+        <a
+          href={githubUrl}
+          rel="noreferrer noopener"
+          target="_blank"
+          className="rounded-full border bg-fd-background px-5 py-2 text-sm font-medium"
+        >
+          GitHub
+        </a>
+      </div>
     </main>
   );
 }

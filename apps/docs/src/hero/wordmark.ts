@@ -1,0 +1,31 @@
+/**
+ * The "Skia" wordmark as the centerline of a stroke (skiaPath in the examples
+ * of Redraw). Its contours chain into two strokes: the S, then the k, the i
+ * and the a in one line that doubles back on itself. The dot of the i is
+ * dabbed in order, once the stem of the i is down.
+ */
+export const strokes = [
+  // S
+  "M151.63 61.9558C95.1099.5158 34.8698 46.8458 48.3398 98.6458 53.0898 116.936 67.0499 135.906 93.5999 151.056 130.3 171.986 146.05 196.286 147.42 218.426 150.57 269.036 78.6 308.356 10 270.376",
+  // k, i, a
+  "M187 193C275.17 87.2259 276.11 16.5759 254.77 10.3659 240.04 6.5859 215.13 32.0359 204 89.3659 191.52 155.526 186.67 193.066 176 282.956M176 283C191.58 239.676 200.49 202.746 231.45 177.956 240.589 170.551 251.818 166.197 263.56 165.506 314.71 162.806 307.17 234.096 227.95 218.406M227.95 218.426C261.55 224.726 257.27 246.036 266.75 270.326 268.111 273.913 270.445 277.051 273.49 279.386 293.49 294.386 329.49 264.616 340.36 245.216 357.21 220.636 370.24 192.916 383.36 166.486M383.38 166.486C370.12 199.766 361.597 225.196 357.81 242.776 354.54 269.546 361.24 281.636 372.32 284.256 396.7 290.016 442.23 249.896 449.13 219.256 462.37 160.396 548.18 138.556 567.97 207.656M567.97 207.636C548.18 138.536 462.21 160.376 449.13 219.236 445.37 243.676 452.85 261.336 465.67 271.966 472.621 277.63 480.908 281.417 489.74 282.966 504.132 285.496 518.957 283.178 531.89 276.376 532.69 275.956 533.49 275.516 534.29 275.056 542.441 270.27 549.382 263.672 554.574 255.773 559.765 247.875 563.069 238.887 564.23 229.506 567.09 207.196 574.04 182.656 578.59 166.086M578.59 166.076C571.36 192.426 558.1 237.746 564.77 264.156 566.283 270.292 570.122 275.599 575.475 278.958 580.828 282.316 587.277 283.463 593.46 282.156 611.39 278.256 629.78 260.156 641.09 242.336",
+];
+
+// The dot of the i: a small circle the brush dabs, and where the stroke is
+// when it does, at the foot of the stem of the i.
+export const dot = { x: 397, y: 126, after: { x: 372.32, y: 284.256 } };
+const dotPath =
+  "M400.5 126C400.5 127.933 398.933 129.5 397 129.5 395.067 129.5 393.5 127.933 393.5 126 393.5 124.067 395.067 122.5 397 122.5 398.933 122.5 400.5 124.067 400.5 126Z";
+
+export const wordmark = [...strokes, dotPath];
+
+// How wide the ribbon is, in the units of the wordmark.
+export const STROKE_WIDTH = 32;
+
+// The box the wordmark is drawn in: its bounds (10 to 641 by 10 to 285.5)
+// with room around them for the ribbon and its shadow.
+export const VIEW_BOX = { x: -20, y: -20, width: 692, height: 336 };
+
+// How far the canvases of the wordmark reach past the title on each side, in
+// widths and heights of the title: room for the shadow and the grid.
+export const CANVAS_BLEED = { x: 0.14, y: 0.22 };
