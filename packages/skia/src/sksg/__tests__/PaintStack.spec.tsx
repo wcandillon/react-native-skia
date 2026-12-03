@@ -1,7 +1,7 @@
 import React from "react";
 import type { ReactNode } from "react";
 
-import { importSkia } from "../../renderer/__tests__/setup";
+import { importSkia, resolveFile } from "../../renderer/__tests__/setup";
 import { AlphaType, ColorType } from "../../skia/types";
 import type { SkPaint } from "../../skia/types";
 import { SkiaSGRoot } from "../Reconciler";
@@ -183,5 +183,66 @@ describe("Paint stack", () => {
     expectColor(pixel(pixels, 16, 16), HALF_CYAN);
     expect(paint.getAlphaf()).toBe(1);
     paint.dispose();
+  });
+});
+
+describe("Group opacity on drawings with their own paints", () => {
+  it("fades a picture", async () => {
+    const { Skia } = importSkia();
+    const recorder = Skia.PictureRecorder();
+    const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, SIZE, SIZE));
+    const paint = Skia.Paint();
+    paint.setColor(Skia.Color("red"));
+    canvas.drawRect(Skia.XYWHRect(0, 0, SIZE, SIZE), paint);
+    const picture = recorder.finishRecordingAsPicture();
+    const { pixels } = await draw(
+      <skGroup opacity={0.5}>
+        <skPicture picture={picture} />
+      </skGroup>
+    );
+    expectColor(pixel(pixels, 16, 16), HALF_RED);
+  });
+
+  it("fades a paragraph", async () => {
+    const { Skia } = importSkia();
+    const typeface = Skia.Typeface.MakeFromData(
+      Skia.Data.fromBytes(
+        new Uint8Array(resolveFile("skia/__tests__/assets/Roboto-Medium.ttf"))
+      )
+    )!;
+    const provider = Skia.TypefaceFontProvider.Make();
+    provider.registerFont(typeface, "Roboto");
+    // The background color fills the line box, a solid area to sample.
+    const paragraph = Skia.ParagraphBuilder.Make({}, provider)
+      .pushStyle({
+        fontFamilies: ["Roboto"],
+        fontSize: SIZE,
+        color: Skia.Color("red"),
+        backgroundColor: Skia.Color("red"),
+      })
+      .addText("M")
+      .pop()
+      .build();
+    const { pixels } = await draw(
+      <skGroup opacity={0.5}>
+        <skParagraph paragraph={paragraph} x={0} y={0} width={SIZE} />
+      </skGroup>
+    );
+    expectColor(pixel(pixels, 2, 2), HALF_RED);
+  });
+
+  it("draws a picture without a layer at full opacity", async () => {
+    const { Skia } = importSkia();
+    const recorder = Skia.PictureRecorder();
+    recorder.beginRecording(Skia.XYWHRect(0, 0, SIZE, SIZE));
+    const picture = recorder.finishRecordingAsPicture();
+    const root = new SkiaSGRoot(Skia);
+    await root.render(<skPicture picture={picture} />);
+    const surface = Skia.Surface.MakeRaster(SIZE, SIZE)!;
+    const canvas = surface.getCanvas();
+    const saveLayer = jest.spyOn(canvas, "saveLayer");
+    root.drawOnCanvas(canvas);
+    await root.unmount();
+    expect(saveLayer).not.toHaveBeenCalled();
   });
 });
