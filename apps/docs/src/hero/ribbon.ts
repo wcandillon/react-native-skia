@@ -423,8 +423,6 @@ const srgbToOklab = (color: string) => {
 };
 
 const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
-const easeInOutCubic = (t: number) =>
-  t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 const easeInOutSine = (t: number) => (1 - Math.cos(Math.PI * t)) / 2;
 const smoothstep = (a: number, b: number, x: number) => {
   const t = clamp01((x - a) / (b - a));

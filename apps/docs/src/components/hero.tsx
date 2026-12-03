@@ -61,9 +61,10 @@ const bleed = {
   height: `${100 * (1 + 2 * CANVAS_BLEED.y)}%`,
 };
 
-// The title grows with the screen, and stays short enough for the text and
-// the buttons under it to show without scrolling.
-const titleWidth = `min(56rem, 88vw, max(24rem, calc((100svh - 24rem) * ${
+// The title grows with the screen up to the size of the wordmark, one pixel
+// per unit, and stays short enough for the text and the buttons under it to
+// show without scrolling.
+const titleWidth = `min(${VIEW_BOX.width}px, 88vw, max(24rem, calc((100svh - 24rem) * ${
   VIEW_BOX.width / VIEW_BOX.height
 })))`;
 
