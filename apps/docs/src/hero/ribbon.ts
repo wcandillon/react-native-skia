@@ -87,8 +87,9 @@ const shader = /* wgsl */ `
 const STOPS = ${STOPS};
 // The light, from the top left and leaning toward the viewer.
 const LIGHT = vec3f(-0.42, -0.62, 0.66);
-// A pass of the ribbon shades another one only this far along the path from
-// it: closer, it is the same pass bending.
+// A pass of the ribbon starts to shade another one this far along the path
+// from it, and fully from four times as far: closer, it is the same pass
+// bending.
 const SELF = ${3 * RADIUS}.0;
 
 struct Uniforms {
@@ -373,6 +374,16 @@ fn shadowCoverage(o: Owner) -> f32 {
   return select(0.0, cover, o.covered);
 }
 
+// How much of the shadow of a caster falls on an owner: only from further
+// along the path, fading in with how far, so that where the path bends
+// back on itself, as in the loop of the k, its edge is soft.
+fn selfShadow(o: Owner, caster: Owner) -> f32 {
+  if (!caster.covered) {
+    return 0.0;
+  }
+  return shadowCoverage(caster) * smoothstep(SELF, 4.0 * SELF, caster.arc - o.arc);
+}
+
 @fragment
 fn fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let p = position.xy;
@@ -394,9 +405,10 @@ fn fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
   if (owners.top.covered) {
     var ink = shade(owners.top, p);
     // What comes later along the path is above: its shadow falls on this.
-    if (casters.top.covered && casters.top.arc > owners.top.arc + SELF) {
-      ink *= mix(1.0, 0.62, shadowCoverage(casters.top));
-    }
+    ink *= 1.0 - 0.3 * max(
+      selfShadow(owners.top, casters.top),
+      selfShadow(owners.top, casters.under)
+    );
     color = mix(color, vec4f(ink, 1.0), coverage(owners.top));
   }
   return vec4f(encode(color.rgb / max(color.a, 1e-4)) * color.a, color.a);
