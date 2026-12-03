@@ -1,14 +1,11 @@
 import React from "react";
 
+import { isDeleted } from "../../__tests__/setup";
 import { importSkia } from "../../renderer/__tests__/setup";
 import { SkiaSGRoot } from "../Reconciler";
 import { createDrawingContext } from "../Recorder/DrawingContext";
 import type { SkPaint } from "../../skia/types";
 import { TileMode } from "../../skia/types";
-
-// CanvasKit (emscripten) objects expose isDeleted() on their WASM handle.
-const isDeleted = (obj: unknown) =>
-  (obj as { ref: { isDeleted: () => boolean } }).ref.isDeleted();
 
 describe("Disposal", () => {
   it("deletes renderer-created objects at the end of the frame", () => {

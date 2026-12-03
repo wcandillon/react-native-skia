@@ -36,15 +36,74 @@ const ckPerspective = (d: number) => [
   1,
 ];
 
-const concat = (a: number[], b: number[]) => CanvasKit.M44.multiply(a, b);
+// A reference 4x4 implementation, row-major, independent of the one under
+// test (what CanvasKit.M44 used to provide here).
+const M44 = {
+  identity: () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+  multiply: (a: number[], b: number[]) => {
+    const out = new Array<number>(16).fill(0);
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        for (let k = 0; k < 4; k++) {
+          out[r * 4 + c] += a[r * 4 + k] * b[k * 4 + c];
+        }
+      }
+    }
+    return out;
+  },
+  translated: ([x, y, z]: number[]) => [
+    1,
+    0,
+    0,
+    x,
+    0,
+    1,
+    0,
+    y,
+    0,
+    0,
+    1,
+    z,
+    0,
+    0,
+    0,
+    1,
+  ],
+  // Rotation of `angle` radians around a unit axis (Rodrigues).
+  rotated: ([x, y, z]: number[], angle: number) => {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const t = 1 - c;
+    return [
+      t * x * x + c,
+      t * x * y - s * z,
+      t * x * z + s * y,
+      0,
+      t * x * y + s * z,
+      t * y * y + c,
+      t * y * z - s * x,
+      0,
+      t * x * z - s * y,
+      t * y * z + s * x,
+      t * z * z + c,
+      0,
+      0,
+      0,
+      0,
+      1,
+    ];
+  },
+};
+
+const concat = (a: number[], b: number[]) => M44.multiply(a, b);
 
 describe("Matrix4", () => {
   it("should be a row major matix", () => {
-    const m4 = CanvasKit.M44.identity();
+    const m4 = M44.identity();
     expect(processTransform3d([])).toEqual(m4);
   });
   it("should match identity matrix", () => {
-    const m4 = CanvasKit.M44.identity();
+    const m4 = M44.identity();
     expect(
       processTransform3d([
         { translateX: 256 / 2 },
@@ -55,7 +114,7 @@ describe("Matrix4", () => {
     ).toEqual(m4);
   });
   it("Identity should match identity matrix", () => {
-    const m4 = CanvasKit.M44.identity();
+    const m4 = M44.identity();
     expect(
       processTransform3d([
         { translateX: 256 / 2 },
@@ -66,10 +125,10 @@ describe("Matrix4", () => {
     ).toEqual(m4);
   });
   it("should match perspective matrix", () => {
-    let m4 = CanvasKit.M44.identity();
-    m4 = concat(m4, CanvasKit.M44.translated([256 / 2, 256 / 2, 0]));
+    let m4 = M44.identity();
+    m4 = concat(m4, M44.translated([256 / 2, 256 / 2, 0]));
     m4 = concat(m4, ckPerspective(300));
-    m4 = concat(m4, CanvasKit.M44.translated([-256 / 2, -256 / 2, 0]));
+    m4 = concat(m4, M44.translated([-256 / 2, -256 / 2, 0]));
     expect(
       processTransform3d([
         { translateX: 256 / 2 },
@@ -81,18 +140,18 @@ describe("Matrix4", () => {
     ).toEqual(m4);
   });
   it("should match rotation matrix (1)", () => {
-    let m4 = CanvasKit.M44.identity();
-    m4 = concat(m4, CanvasKit.M44.rotated([1, 0, 0], 1));
+    let m4 = M44.identity();
+    m4 = concat(m4, M44.rotated([1, 0, 0], 1));
     expect(processTransform3d([{ rotateX: 1 }])).toEqual(m4);
-    m4 = CanvasKit.M44.identity();
-    m4 = concat(m4, CanvasKit.M44.rotated([0, 1, 0], Math.PI));
+    m4 = M44.identity();
+    m4 = concat(m4, M44.rotated([0, 1, 0], Math.PI));
     expect(processTransform3d([{ rotateY: Math.PI }])).toEqual(m4);
   });
   it("should match rotation matrix (2)", () => {
-    let m4 = CanvasKit.M44.identity();
-    m4 = concat(m4, CanvasKit.M44.translated([256 / 2, 256 / 2, 0]));
-    m4 = concat(m4, CanvasKit.M44.rotated([1, 0, 0], 1));
-    m4 = concat(m4, CanvasKit.M44.translated([-256 / 2, -256 / 2, 0]));
+    let m4 = M44.identity();
+    m4 = concat(m4, M44.translated([256 / 2, 256 / 2, 0]));
+    m4 = concat(m4, M44.rotated([1, 0, 0], 1));
+    m4 = concat(m4, M44.translated([-256 / 2, -256 / 2, 0]));
     expect(
       processTransform3d([
         { translateX: 256 / 2 },

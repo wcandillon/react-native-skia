@@ -217,11 +217,16 @@ export const setBlurMaskFilter = (
 ) => {
   "worklet";
   const { blur, style, respectCTM } = props;
-  const mf = ctx.Skia.MaskFilter.MakeBlur(
-    BlurStyle[enumKey(style)],
-    blur,
-    respectCTM
-  );
+  // Skia makes no blur for a sigma that is not positive: the paint then has
+  // no mask filter, as with the native recorder.
+  const mf =
+    blur > 0
+      ? ctx.Skia.MaskFilter.MakeBlur(
+          BlurStyle[enumKey(style)],
+          blur,
+          respectCTM
+        )
+      : null;
   ctx.writablePaint().setMaskFilter(mf);
 };
 
