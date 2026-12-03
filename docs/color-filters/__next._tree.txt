@@ -1,7 +1,7 @@
-:HL["/react-native-skia/_next/static/chunks/0-s1md5kr6g-p.css","style"]
+:HL["/react-native-skia/_next/static/chunks/1vtbn5rtazm7v.css","style"]
 :HL["/react-native-skia/img/color-filters/color-matrix.png","image"]
 :HL["/react-native-skia/img/color-filters/color-blend.png","image"]
 3:[["children",{"s":"__PAGE__","h":160}]]
 2:[["children",{"s":{"n":"slug","t":"oc","k":"color-filters","s":[]},"h":64,"c":"$Q3"}]]
 1:[["children",{"s":"docs","h":32,"c":"$Q2"}]]
-0:{"b":"_RTYnlEBPgdIEj-IfMdIS","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"bmHQ6_ataMqvTJP4E-9Dv","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
