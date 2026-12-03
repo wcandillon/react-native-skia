@@ -685,16 +685,23 @@ const AT = {
   stops: 8,
 };
 
+/** What the brush draws in a frame. */
+interface Stroke {
+  /** How far along the path the brush is. */
+  tip: number;
+  /** How far the glass has settled into the flat logo. */
+  flatten: number;
+  /** Whether the ribbon casts a shadow. */
+  lifted: boolean;
+  /** How much of the page the shadow darkens. */
+  shadow: number;
+}
+
 /**
- * Draws the wordmark into two canvases of the same size, one over the
- * other: the ribbon into a WebGPU one, the grid of the page under it into a
- * 2D one.
+ * The brush on a WebGPU canvas: the wordmark fitted to a box of its pixels,
+ * seen through a camera that can tilt the page, written up to a point.
  */
-export const mountRibbon = async (
-  canvas: HTMLCanvasElement,
-  sketch: HTMLCanvasElement,
-  initial: RibbonLayout
-): Promise<Ribbon> => {
+const makeBrush = async (canvas: HTMLCanvasElement) => {
   shared ??= prepare().catch((error: unknown) => {
     shared = null;
     throw error;
@@ -702,7 +709,6 @@ export const mountRibbon = async (
   const { device, format, pipeline } = await shared;
   const context = canvas.getContext("webgpu")!;
   context.configure({ device, format, alphaMode: "premultiplied" });
-  const pen = sketch.getContext("2d")!;
 
   const uniforms = new ArrayBuffer((AT.stops + STOPS * 4) * 4);
   const floats = new Float32Array(uniforms);
@@ -729,29 +735,25 @@ export const mountRibbon = async (
   });
   words[AT.count] = COUNT;
 
-  let layout = initial;
-  const started = performance.now();
-  let request = 0;
-  let alive = true;
-  // The size of the title in pixels, within the canvases that bleed past it.
-  let title = { width: 1, height: 1 };
+  // The box the wordmark is fitted to, in pixels, centered in the canvas.
+  let box = { width: 1, height: 1 };
 
   /**
    * The camera at a tilt of the page: from a point of the wordmark, in its
-   * units, and a height above the page, to the pixels of the canvases, with
+   * units, and a height above the page, to the pixels of the canvas, with
    * how much nearer things look larger there.
    */
   const camera = (tilt: number) => {
     const scale = Math.min(
-      title.width / VIEW_BOX.width,
-      title.height / VIEW_BOX.height
+      box.width / VIEW_BOX.width,
+      box.height / VIEW_BOX.height
     );
     const anchor = [
       VIEW_BOX.x + VIEW_BOX.width / 2,
       VIEW_BOX.y + VIEW_BOX.height / 2,
     ];
     const center = [canvas.width / 2, canvas.height / 2];
-    const focal = FOCAL * title.width;
+    const focal = FOCAL * box.width;
     const [c, s] = [Math.cos(tilt), Math.sin(tilt)];
     // The page turns around the x axis, its top away from the viewer.
     return ([u, v]: Point, height = 0) => {
@@ -815,12 +817,80 @@ export const mountRibbon = async (
     });
   };
 
+  /** Draws the ribbon as placed, up to the tip of the brush. */
+  const draw = ({ tip, flatten, lifted, shadow }: Stroke) => {
+    floats[AT.flatten] = flatten;
+    floats[AT.lifted] = lifted ? 1 : 0;
+    floats[AT.shadow] = shadow;
+    // The piece the brush is in, and how far along it.
+    let end = path.ends.findIndex((at) => at >= tip);
+    end = end < 0 ? COUNT - 1 : end;
+    const from = end > 0 ? path.ends[end - 1] : 0;
+    words[AT.endSegment] = end;
+    floats[AT.endT] = clamp01((tip - from) / (path.ends[end] - from));
+    device.queue.writeBuffer(buffer, 0, uniforms);
+    device.queue.writeBuffer(segments, 0, data);
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: context.getCurrentTexture().createView(),
+          loadOp: "clear",
+          storeOp: "store",
+          clearValue: [0, 0, 0, 0],
+        },
+      ],
+    });
+    if (tip > 0) {
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindings);
+      pass.draw(3);
+    }
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  };
+
+  return {
+    camera,
+    place,
+    draw,
+    /** A new size of the box the wordmark is fitted to, in pixels. */
+    fit: (next: { width: number; height: number }) => {
+      box = next;
+    },
+    destroy: () => {
+      buffer.destroy();
+      segments.destroy();
+    },
+  };
+};
+
+/**
+ * Draws the wordmark into two canvases of the same size, one over the
+ * other: the ribbon into a WebGPU one, the grid of the page under it into a
+ * 2D one.
+ */
+export const mountRibbon = async (
+  canvas: HTMLCanvasElement,
+  sketch: HTMLCanvasElement,
+  initial: RibbonLayout
+): Promise<Ribbon> => {
+  const brush = await makeBrush(canvas);
+  const pen = sketch.getContext("2d")!;
+
+  let layout = initial;
+  const started = performance.now();
+  let request = 0;
+  let alive = true;
+  // The size of the title in pixels, within the canvases that bleed past it.
+  let title = { width: 1, height: 1 };
+
   /** The grid of the page, in perspective, fading toward its edges. */
   const grid = (tilt: number, elapsed: number) => {
     const { width, height } = sketch;
     pen.setTransform(1, 0, 0, 1, 0, 0);
     pen.clearRect(0, 0, width, height);
-    const project = camera(tilt);
+    const project = brush.camera(tilt);
     const scale = Math.min(
       title.width / VIEW_BOX.width,
       title.height / VIEW_BOX.height
@@ -863,37 +933,15 @@ export const mountRibbon = async (
 
   const render = (elapsed: number) => {
     const scene = sceneAt(elapsed);
-    place(scene.tilt, scene.hover, 1 - scene.flatten);
-    floats[AT.flatten] = scene.flatten;
-    // Once the tube is on the page, it casts no shadow: no need to sweep it.
-    floats[AT.lifted] = scene.hover > 0 && scene.flatten < 1 ? 1 : 0;
-    // The piece the brush is in, and how far along it.
-    const { tip } = scene;
-    let end = path.ends.findIndex((at) => at >= tip);
-    end = end < 0 ? COUNT - 1 : end;
-    const from = end > 0 ? path.ends[end - 1] : 0;
-    words[AT.endSegment] = end;
-    floats[AT.endT] = clamp01((tip - from) / (path.ends[end] - from));
-    device.queue.writeBuffer(buffer, 0, uniforms);
-    device.queue.writeBuffer(segments, 0, data);
-    const encoder = device.createCommandEncoder();
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: context.getCurrentTexture().createView(),
-          loadOp: "clear",
-          storeOp: "store",
-          clearValue: [0, 0, 0, 0],
-        },
-      ],
+    brush.place(scene.tilt, scene.hover, 1 - scene.flatten);
+    brush.draw({
+      tip: scene.tip,
+      flatten: scene.flatten,
+      // Once the tube is on the page, it casts no shadow: no need to sweep
+      // it.
+      lifted: scene.hover > 0 && scene.flatten < 1,
+      shadow: layout.dark ? PAGE_SHADOW.dark : PAGE_SHADOW.light,
     });
-    if (tip > 0) {
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(0, bindings);
-      pass.draw(3);
-    }
-    pass.end();
-    device.queue.submit([encoder.finish()]);
     grid(scene.tilt, elapsed);
     return scene.done;
   };
@@ -911,11 +959,11 @@ export const mountRibbon = async (
 
   const update = (next: RibbonLayout) => {
     layout = next;
-    floats[AT.shadow] = next.dark ? PAGE_SHADOW.dark : PAGE_SHADOW.light;
     title = {
       width: next.width * next.pixelRatio,
       height: next.height * next.pixelRatio,
     };
+    brush.fit(title);
     const width = Math.max(
       1,
       Math.round(title.width * (1 + 2 * CANVAS_BLEED.x))
@@ -940,8 +988,7 @@ export const mountRibbon = async (
     destroy: () => {
       alive = false;
       cancelAnimationFrame(request);
-      buffer.destroy();
-      segments.destroy();
+      brush.destroy();
     },
   };
 };
