@@ -140,9 +140,12 @@ export function Hero() {
 
   return (
     <main className="relative flex min-h-[36rem] flex-1 flex-col items-center justify-center gap-6 overflow-hidden px-6 py-16 text-center">
-      <p className="rounded-full border px-3 py-1 text-xs font-medium text-fd-muted-foreground">
-        v3: powered by Skia Graphite
-      </p>
+      <Link
+        href="/docs/getting-started/migration"
+        className="rounded-full border px-3 py-1 text-xs font-medium text-fd-muted-foreground transition-colors hover:bg-fd-accent hover:text-fd-accent-foreground"
+      >
+        Version 3 is out <span aria-hidden="true">→</span>
+      </Link>
       <h1
         ref={title}
         className="relative"
