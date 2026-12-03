@@ -344,8 +344,8 @@ jobs:
   #
   # The phone must have no secure lock screen (Settings > Security > Screen
   # lock > None) and USB debugging authorized for the runner user's adb key.
-  # If more than one device is attached, set ANDROID_SERIAL in the
-  # listener's .env file.
+  # If more than one device is attached, the Pixel 8 (PIXEL_8_SERIAL) is
+  # used; ANDROID_SERIAL in the listener's .env file overrides it.
   e2e-android-device:
     needs: build-android
     if: github.event_name != 'push' || github.ref == 'refs/heads/main'
@@ -355,6 +355,8 @@ jobs:
       METRO_PORT: 8086
       E2E_PORT: 4247
       APP_ID: com.reactnativeskia.example
+      # Used when several devices are attached and ANDROID_SERIAL is unset.
+      PIXEL_8_SERIAL: 3A241FDJH009HH
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
@@ -396,11 +398,15 @@ jobs:
           adb devices -l
           if [ -z "$ANDROID_SERIAL" ]; then
             SERIALS=$(adb devices | awk 'NR > 1 && $2 == "device" { print $1 }')
-            if [ "$(echo "$SERIALS" | grep -c .)" != 1 ]; then
-              echo "::error::Expected exactly one authorized device, found: ${SERIALS:-none}. Set ANDROID_SERIAL in the runner's .env."
+            COUNT=$(echo "$SERIALS" | grep -c . || true)
+            if [ "$COUNT" = 1 ]; then
+              ANDROID_SERIAL=$SERIALS
+            elif [ "$COUNT" -gt 1 ] && echo "$SERIALS" | grep -qx "$PIXEL_8_SERIAL"; then
+              ANDROID_SERIAL=$PIXEL_8_SERIAL
+            else
+              echo "::error::Expected one authorized device or the Pixel 8 ($PIXEL_8_SERIAL), found: ${SERIALS:-none}. Set ANDROID_SERIAL in the runner's .env."
               exit 1
             fi
-            ANDROID_SERIAL=$SERIALS
           fi
           echo "ANDROID_SERIAL=$ANDROID_SERIAL" >> "$GITHUB_ENV"
           echo "Using $(adb -s "$ANDROID_SERIAL" shell getprop ro.product.model) ($ANDROID_SERIAL), Android $(adb -s "$ANDROID_SERIAL" shell getprop ro.build.version.release)"
