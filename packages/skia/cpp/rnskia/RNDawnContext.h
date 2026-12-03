@@ -7,6 +7,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -27,10 +28,13 @@
 
 #include "RNDawnUtils.h"
 #include "RNImageProvider.h"
+#include "RNSkDeviceUses.h"
 #include "RNSkGpuActivity.h"
 #include "RNSkGpuBudgets.h"
 #include "RNSkPipelineWarmup.h"
+#include "RNSkPresentThread.h"
 #include "RNSkThreadPool.h"
+#include "RNSkWindowSurface.h"
 #include "rnwgpu/DawnBlobCache.h"
 #include "rnwgpu/DawnEventPump.h"
 #include "utils/RNSkLog.h"
@@ -395,38 +399,49 @@ public:
   // of a lost device are kept alive, since a surface made on a recorder
   // cannot be drawn into once the recorder is gone. The render thread pool
   // records the frames of every view on the recorders of its threads (see
-  // getThreadRecorder); a target JS records into has a recorder of its own
-  // (makeRecorder), tracked by the target (RNSkGraphiteRecorder).
+  // getThreadRecorder); a target JS records into and an offscreen surface
+  // have a recorder of their own (makeRecorder).
 
   /**
-   A recorder of its own for a target JS records into across calls
-   (SkiaViewApi.makeGraphiteContext, see RNSkGraphiteTarget::beginRecording):
-   unlike getRecorder() it is not tied to the calling thread. Made for the
-   device in use (see generation()), to be replaced once that device is
-   lost; its recordings go through insertRecordings(), with the generation
-   the target remembers. Creating a recorder is a Context operation, hence
-   the lock.
+   A recorder of its own (see makeRecorder), with the device it records on:
+   a call that records into it or snaps it is a use of that device (see
+   RNSkDeviceUses), so that none overlaps the device's destruction, and once
+   the device is destroyed, whose buffers the destruction freed, nothing is
+   recorded into it.
    */
-  std::unique_ptr<skgpu::graphite::Recorder> makeRecorder() {
-    std::lock_guard<std::mutex> lock(_mutex);
-    return makeRecorderLocked();
-  }
+  struct OwnRecorder {
+    std::unique_ptr<skgpu::graphite::Recorder> recorder;
+    // The generation it was made for (see generation()), to snap and submit
+    // its recordings with (see snap, submitRecording).
+    uint64_t generation = 0;
+    // Its device's, which outlive it: a Generation is never destroyed.
+    RNSkDeviceUses *deviceUses = nullptr;
+  };
 
   /**
-   A recorder of its own, as makeRecorder(), for an offscreen surface (see
-   RNSkSurfaceRecorder): with a GPU budget of its own, and `generation`
-   receives the generation it was made for, to submit its recordings with
-   (see submitRecording). Throws when no recorder can be made. Any thread.
+   A recorder of its own, for an offscreen surface (see RNSkSurfaceRecorder)
+   or a target JS records into across calls (SkiaViewApi.makeGraphiteContext,
+   see RNSkGraphiteTarget::beginRecording): unlike getRecorder() it is not
+   tied to the calling thread. With a GPU budget of its own, the device it
+   was made on, and a Use of that device, both taken under the same lock,
+   under which a replacement takes the device out of use before it ends its
+   uses: the Use is never refused. Throws when no recorder can be made. Any
+   thread.
    */
-  std::unique_ptr<skgpu::graphite::Recorder>
-  makeRecorder(size_t budget, uint64_t *generation) {
+  struct MadeRecorder {
+    OwnRecorder recorder;
+    RNSkDeviceUses::Use use;
+  };
+
+  MadeRecorder makeRecorder(size_t budget) {
     std::lock_guard<std::mutex> lock(_mutex);
     auto recorder = makeRecorderLocked(/* forUploads= */ false, budget);
     if (recorder == nullptr) {
       throw std::runtime_error("Failed to create graphite context");
     }
-    *generation = _current.load(std::memory_order_acquire)->id;
-    return recorder;
+    auto *current = _current.load(std::memory_order_acquire);
+    return {{std::move(recorder), current->id, &current->uses},
+            RNSkDeviceUses::Use(current->uses)};
   }
 
   /**
@@ -485,6 +500,9 @@ public:
     freeFromThreadRecorders(
         [](skgpu::graphite::Recorder &drawing) { drawing.freeGpuResources(); });
   }
+
+  /** What a flush reports when its GPU device was lost (see flushAsync). */
+  static constexpr const char *kDeviceLost = "the GPU device was lost";
 
   /**
    The throttle of trimThreadIfDue(), and how long a resource went unused
@@ -552,7 +570,7 @@ public:
     // The snap compiles the pipelines the recording needs, inline: GPU work
     // the warmup stays behind (see RNSkGpuActivity), as is the run.
     RNSkGpuActivity::Scope activity;
-    auto recording = recorder->snap();
+    auto recording = snap(recorder, generation);
     std::lock_guard<std::mutex> lock(_mutex);
     auto *current = _current.load(std::memory_order_acquire);
     if (generation.value_or(generationOf(recorder)) != current->id ||
@@ -620,17 +638,16 @@ public:
       bool finished = false;
       bool succeeded = false;
     };
-    static const char *kLost = "the GPU device was lost";
     std::string failure;
     Readback readback;
     {
       RNSkGpuActivity::Scope activity;
-      auto recording = recorder->snap();
+      auto recording = snap(recorder, generation);
       std::unique_lock<std::mutex> lock(_mutex);
       auto *current = _current.load(std::memory_order_acquire);
       if (generation.value_or(generationOf(recorder)) != current->id ||
           current->lost.load(std::memory_order_acquire)) {
-        failure = kLost;
+        failure = kDeviceLost;
       } else if (recording == nullptr) {
         failure = "Graphite could not snap the recording";
       }
@@ -656,7 +673,7 @@ public:
         }
         // A lost device reports its work as done: the draws are lost.
         if (request->generation->lost.load(std::memory_order_acquire)) {
-          request->callback(kLost);
+          request->callback(kDeviceLost);
         } else {
           request->callback(succeeded ? ""
                                       : "the GPU could not run the recording");
@@ -671,7 +688,7 @@ public:
       if (request->finished) {
         // Failed, or run by the GPU already.
         if (current->lost.load(std::memory_order_acquire)) {
-          failure = kLost;
+          failure = kDeviceLost;
         } else if (!static_cast<bool>(status)) {
           const int code = static_cast<int>(
               static_cast<skgpu::graphite::InsertStatus::V>(status));
@@ -692,6 +709,27 @@ public:
       readback.done = workDone(current);
     }
     awaitReadback(std::move(readback));
+  }
+
+  /**
+   Snaps what the recorder recorded, holding the device it records on
+   meanwhile (see Generation::uses): the buffers and pipelines the snap
+   makes are on that device, which a replacement destroys before or after
+   the snap, never during it, where Dawn aborts on a buffer mapped at
+   creation. Nothing is snapped on a destroyed device, whose destruction
+   freed the buffers Graphite mapped on it: nullptr, as when Graphite cannot
+   snap. `generation` is the one a recorder of its own was made for
+   (see makeRecorder), or none for a thread's, looked up. Called on the
+   recorder's thread, without the context lock.
+   */
+  std::unique_ptr<skgpu::graphite::Recording>
+  snap(skgpu::graphite::Recorder *recorder,
+       std::optional<uint64_t> generation) {
+    std::unique_ptr<skgpu::graphite::Recording> recording;
+    recordingDevice(recorder, generation).uses.runUnlessDestroyed([&]() {
+      recording = recorder->snap();
+    });
+    return recording;
   }
 
   /**
@@ -995,33 +1033,6 @@ public:
   }
 
   /**
-   Destroys the Dawn device of a replaced generation (see generation()), so
-   that Dawn runs the deletions it deferred on it: a lost device never ticks
-   again, and on Android the VkSurfaceKHR of a window's old swapchain keeps
-   the window connected until then, so that no swapchain can be made over it
-   on the new device (VK_ERROR_NATIVE_WINDOW_IN_USE_KHR). The Generation, its
-   device handle and its Graphite context stay: what still points at them
-   keeps failing validation, as destroyed rather than lost. Every
-   wgpu::Surface configured on the device must be gone first: Dawn does not
-   destroy swapchains with their device, and detaching one afterwards
-   dereferences the device's deleted fenced deleter (see
-   RNSkWindowSurface::ensureDevice). Nothing happens for the device in use,
-   or for one destroyed already. Any thread.
-   */
-  void destroyRetiredDevice(uint64_t generation) {
-    // Before the context lock, as in reduceMemoryUsage().
-    std::lock_guard<std::mutex> destroyLock(_destroyMutex);
-    std::lock_guard<std::mutex> lock(_mutex);
-    for (auto *retired : _retired) {
-      if (retired->id == generation && !retired->deviceDestroyed) {
-        retired->deviceDestroyed = true;
-        retired->backendContext.fDevice.Destroy();
-        return;
-      }
-    }
-  }
-
-  /**
    One pass of Dawn's ReduceMemoryUsage() on the device in use: Dawn gives
    the memory it keeps for reuse (of disposed surfaces and images) back to
    the system. Returns whether Dawn still has deletions pending on submitted
@@ -1029,8 +1040,6 @@ public:
    while the device is lost. Any thread; RNSkGpuPurge decides when.
    */
   bool reduceMemoryUsage() noexcept {
-    // Keeps destroyRetiredDevice() from destroying the device under Dawn.
-    std::lock_guard<std::mutex> destroyLock(_destroyMutex);
     wgpu::Device device;
     {
       std::lock_guard<std::mutex> lock(_mutex);
@@ -1048,7 +1057,8 @@ public:
       }
       device = current->backendContext.fDevice;
     }
-    // Outside the context lock, which frames need.
+    // Outside the context lock, which frames need. Dawn keeps it apart from
+    // Destroy() under its device lock, and does nothing on a destroyed device.
     return dawn::native::ReduceMemoryUsage(device.Get());
   }
 
@@ -1098,8 +1108,9 @@ private:
    A device and the Graphite context on it (see generation()). Never
    destroyed: Dawn reports its loss from any of its threads, at any time,
    and the recorders, surfaces and images made on it keep pointing at it.
-   The Dawn device itself is destroyed once replaced and let go of by the
-   windows (see destroyRetiredDevice); the handle stays valid.
+   The Dawn device itself is destroyed when it is replaced (see recover),
+   once the calls into it from outside the context lock have ended (see
+   uses); the handle stays valid.
    */
   struct Generation {
     uint64_t id = 0;
@@ -1108,9 +1119,12 @@ private:
     DawnUtils::DeviceLostListener listener;
     skgpu::graphite::DawnBackendContext backendContext;
     std::unique_ptr<skgpu::graphite::Context> context;
-    // Whether the device was destroyed (see destroyRetiredDevice). Guarded
-    // by _mutex.
-    bool deviceDestroyed = false;
+    // Whether a device to replace this lost one was made, and is being put in
+    // its place (see recover). Guarded by _mutex.
+    bool replacementMade = false;
+    // Whether its replacement was scheduled since it was lost (see
+    // claimRecoveryLocked). Guarded by _lostMutex.
+    bool recoveryClaimed = false;
     // Set once, by the loss callback (any thread, see onDeviceLost); the
     // strings are guarded by _lostMutex.
     std::atomic<bool> lost{false};
@@ -1122,6 +1136,9 @@ private:
     // events (see workDone): nothing reports the GPU's completions to it, on
     // every backend but Metal. Set once, as the generation is created.
     bool polled = false;
+    // The calls into the device from outside the context lock, which its
+    // destruction waits out.
+    RNSkDeviceUses uses{lost};
   };
 
   /**
@@ -1230,7 +1247,7 @@ private:
    Dawn's loss callback for `generation`, on whichever thread Dawn detects
    the loss: possibly inside a context call of this very thread, which holds
    the context lock, so nothing here takes it. Records the loss and, for the
-   device in use, schedules its replacement.
+   device in use, schedules its replacement (see claimRecoveryLocked).
    */
   void onDeviceLost(Generation *generation, wgpu::DeviceLostReason reason,
                     const std::string &message) noexcept {
@@ -1242,12 +1259,10 @@ private:
       generation->lostReason = DawnUtils::deviceLostReasonName(reason);
       generation->lostMessage =
           "React Native Skia lost its GPU device. Reason: " + message;
-      generation->lost.store(true, std::memory_order_release);
-    }
-    if (generation != _current.load(std::memory_order_acquire)) {
-      // A device already replaced (or one still being made, which recover()
-      // checks once it is in place): nothing more to do.
-      return;
+      generation->lost.store(true, std::memory_order_seq_cst);
+      if (!claimRecoveryLocked(generation)) {
+        return;
+      }
     }
     RNSkLogger::logToConsole("%s", generation->lostMessage.c_str());
     // A device lost right after it was made did not take: GPU work is
@@ -1255,6 +1270,23 @@ private:
     const bool shortLived =
         std::chrono::steady_clock::now() - generation->created < kShortLived;
     scheduleRecovery(generation, shortLived);
+  }
+
+  /**
+   Whether the replacement of `generation` is the caller's to schedule: the
+   device in use, lost, and not claimed yet. A device lost while it is put in
+   place is claimed by onDeviceLost or by recover(), whichever reads the
+   other's write here: exactly one of them. A device already replaced, or
+   one still being made, is not. Called with _lostMutex held.
+   */
+  bool claimRecoveryLocked(Generation *generation) {
+    if (generation != _current.load(std::memory_order_acquire) ||
+        !generation->lost.load(std::memory_order_relaxed) ||
+        generation->recoveryClaimed) {
+      return false;
+    }
+    generation->recoveryClaimed = true;
+    return true;
   }
 
   /**
@@ -1296,19 +1328,29 @@ private:
   }
 
   /**
-   Replaces `lost` with a new device and Graphite context, unless it was
-   replaced meanwhile, then tells the loss listeners. The new device is
-   validated (see DawnUtils::requestDevice): a resource of the lost device
-   that reaches it is refused with an error rather than handed to the
-   driver. A replacement that could not be made, or that was lost before it
-   was in place, is tried again (see scheduleRecovery).
+   Replaces `lost`, the device in use, with a new device and Graphite
+   context, unless another recovery did or does (see requestRecovery);
+   destroys the lost device once the new one is in place; and tells the
+   loss listeners. The new device is made here; putting it in place and
+   destroying the lost one run on the thread every window presents on (see
+   replaceOnPresentThread). The lost device is destroyed only after the
+   new one is in place: until then every thread records on its recorders,
+   and Graphite writes into the buffers it keeps mapped on it, which Dawn
+   frees with the device. And before the loss listeners run, so that what
+   it held reads as destroyed once Skia.gpu.lost resolves. The new device
+   is validated (see DawnUtils::requestDevice): a resource of the lost
+   device that reaches it is refused with an error rather than handed to
+   the driver. A replacement that could not be made, or that was lost
+   before it was in place, is tried again (see scheduleRecovery); the lost
+   device stays as it is until one is made.
    */
   void recover(Generation *lost) noexcept {
     LossInfo info;
     Generation *next = nullptr;
     {
       std::lock_guard<std::mutex> lock(_mutex);
-      if (_current.load(std::memory_order_acquire) != lost) {
+      if (_current.load(std::memory_order_acquire) != lost ||
+          lost->replacementMade) {
         return;
       }
       {
@@ -1319,10 +1361,7 @@ private:
       }
       try {
         next = createGeneration(/* validate= */ true);
-        _retired.push_back(lost);
-        _current.store(next, std::memory_order_release);
-        RNSkLogger::logToConsole(
-            "React Native Skia replaced its lost GPU device.");
+        lost->replacementMade = true;
       } catch (const std::exception &e) {
         std::lock_guard<std::mutex> lostLock(_lostMutex);
         lost->recoveryFailure =
@@ -1332,19 +1371,73 @@ private:
                                  e.what());
       }
     }
-    if (next != nullptr) {
-      // The textures cached for the lost device are good for nothing on the
-      // new one (see ImageProvider).
-      ImageProvider::invalidateAll();
-    }
     if (next == nullptr) {
       scheduleRecovery(lost, /* failedAttempt= */ true);
-    } else if (next->lost.load(std::memory_order_acquire)) {
-      // Lost while it was being made (its callback found it not in use yet):
-      // GPU work is refused where the app is.
+      notifyLossListeners(info);
+      return;
+    }
+    replaceOnPresentThread(lost, next);
+    RNSkLogger::logToConsole("React Native Skia replaced its lost GPU device.");
+    // The textures cached for the lost device are good for nothing on the
+    // new one (see ImageProvider).
+    ImageProvider::invalidateAll();
+    bool lostMeanwhile = false;
+    {
+      // Lost while it was being put in place: GPU work is refused where the
+      // app is.
+      std::lock_guard<std::mutex> lostLock(_lostMutex);
+      lostMeanwhile = claimRecoveryLocked(next);
+    }
+    if (lostMeanwhile) {
       scheduleRecovery(next, /* failedAttempt= */ true);
     }
     notifyLossListeners(info);
+  }
+
+  /**
+   Has the thread every window presents on (see RNSkPresentThread.h) let go of
+   every window's surface on `lost`, put `next` in its place and destroy the
+   lost device, and waits for it. The tasks there run one after the other, so
+   no present or attach overlaps the task: a window has no lock of its own,
+   and none configures a swapchain on the new device before the lost one is
+   destroyed, which runs the deletions Dawn deferred on it (a lost device
+   never ticks again), the VkSurfaceKHR of each window's old swapchain among
+   them, which keeps the window connected until then
+   (VK_ERROR_NATIVE_WINDOW_IN_USE_KHR on Android). Before it posts the task,
+   it waits for the calls in flight that are for nothing on a lost device
+   (see RNSkDeviceUses::runUnlessLost), the warmup's compiles running at a
+   lower priority than the present thread among them. Once the new device is
+   in place, the task ends the lost device's uses (see Generation::uses): it
+   waits for those in flight, and every use held after finds the device
+   destroyed, so what is made until then is made on the lost device, as
+   before its replacement, and what is made after on the new one. The
+   Generation, its device handle
+   and its Graphite context stay: what still points at them keeps failing
+   validation, as destroyed rather than lost. A present in flight holds the
+   thread for as long as Graphite takes to replay its frame, the pipelines it
+   compiles included, and this thread waits as long. Called without a lock; it
+   waits for the lost device's calls unless lost, then the task takes the
+   windows' list, then the context lock, then the lost device's uses and the
+   context lock again (see the class comment on locks in RNSkWindowSurface).
+   */
+  void replaceOnPresentThread(Generation *lost, Generation *next) {
+    lost->uses.waitForCallsUnlessLost();
+    auto done = std::make_shared<std::promise<void>>();
+    auto replaced = done->get_future();
+    presentThread().post([this, lost, next, done]() {
+      RNSkWindowSurface::releaseSurfacesOn(lost->id);
+      {
+        std::lock_guard<std::mutex> lock(_mutex);
+        _retired.push_back(lost);
+        _current.store(next, std::memory_order_release);
+      }
+      lost->uses.destroyAfterUses([this, lost]() {
+        std::lock_guard<std::mutex> lock(_mutex);
+        lost->backendContext.fDevice.Destroy();
+      });
+      done->set_value();
+    });
+    replaced.wait();
   }
 
   /**
@@ -1389,8 +1482,8 @@ private:
     // on the warmup thread only.
     RNSkPipelineWarmup::getInstance().start(
         generation->context->makePrecompileContext(),
-        precompileDisplayP3().load(std::memory_order_acquire),
-        &generation->lost, generation->backendContext.fDevice);
+        precompileDisplayP3().load(std::memory_order_acquire), generation->uses,
+        generation->backendContext.fDevice);
     return generation;
   }
 
@@ -1455,8 +1548,9 @@ private:
    Uploads a CPU image (decoded first when encoded) on the upload recorder of
    this thread and submits the upload (see MakeTextureImage), with the
    generation of the device it ran on (see ImageProvider::Upload): no texture
-   when the upload failed or did not run. Throws when no recorder can be
-   made.
+   when the upload failed or did not run. It is recorded as a use of the
+   device in use (see Generation::uses): Graphite writes the pixels into a
+   buffer it keeps mapped on it. Throws when no recorder can be made.
    */
   ImageProvider::Upload upload(const sk_sp<SkImage> &image, bool mipmapped) {
     // A recorder of its own: snapping the recorder of this thread would also
@@ -1464,11 +1558,18 @@ private:
     // Skia's default image provider rather than the image cache, which
     // uploads through here.
     auto &slot = uploadSlot();
-    auto *recorder = currentRecorder(slot, /* forUploads= */ true);
+    auto *current = _current.load(std::memory_order_acquire);
     ImageProvider::Upload result;
-    result.generation = slot.generation;
-    auto texture =
-        SkImages::TextureFromImage(recorder, image.get(), {mipmapped});
+    result.generation = current->id;
+    skgpu::graphite::Recorder *recorder = nullptr;
+    sk_sp<SkImage> texture;
+    // The device stays the one in use while the use is held, as a lost
+    // device's replacement waits for its uses, and the use ends before the
+    // submit, whose snap takes its own.
+    current->uses.runUnlessLost([&]() {
+      recorder = currentRecorder(slot, /* forUploads= */ true);
+      texture = SkImages::TextureFromImage(recorder, image.get(), {mipmapped});
+    });
     if (texture == nullptr || !submitRecording(recorder)) {
       // Not run: the texture would hold nothing.
       return result;
@@ -1513,6 +1614,49 @@ private:
     auto *recorder = currentRecorder(slot);
     slot.budget.update(*recorder);
     return recorder;
+  }
+
+  /**
+   The generation `recorder` records on: `generation`, or the one a thread's
+   recorder was made for; the device in use for a recorder the context does
+   not know. Generations are never destroyed. Any thread, without the
+   context lock.
+   */
+  Generation &recordingDevice(const skgpu::graphite::Recorder *recorder,
+                              std::optional<uint64_t> generation) {
+    if (!generation.has_value()) {
+      generation = threadGeneration(recorder);
+    }
+    // A recording on the device in use, the one every frame makes, takes no
+    // lock: a Generation is never destroyed, so one replaced since is still
+    // the device the recorder records on.
+    auto *current = _current.load(std::memory_order_acquire);
+    if (generation == current->id) {
+      return *current;
+    }
+    std::lock_guard<std::mutex> lock(_mutex);
+    current = _current.load(std::memory_order_acquire);
+    const auto id = generation.value_or(generationOf(recorder));
+    for (auto *retired : _retired) {
+      if (retired->id == id) {
+        return *retired;
+      }
+    }
+    return *current;
+  }
+
+  /**
+   The generation `recorder` was made for when it is one of the calling
+   thread's (see currentRecorder), which needs no lock; none otherwise.
+   */
+  static std::optional<uint64_t>
+  threadGeneration(const skgpu::graphite::Recorder *recorder) {
+    for (const auto *slot : {&threadSlot(), &uploadSlot()}) {
+      if (slot->recorder != nullptr && slot->recorder.get() == recorder) {
+        return slot->generation;
+      }
+    }
+    return std::nullopt;
   }
 
   /**
@@ -1663,9 +1807,8 @@ private:
   // finds the lock taken leaves it at that: whoever holds it is drawing or
   // submitting, and a submit ticks the device too. So does one made during a
   // warmup step: the tick would wait for Dawn's device lock, which the step
-  // holds to its end, with the context lock held, and hold up the frames of
-  // every view meanwhile (see RNSkGpuActivity::BackgroundStep). On the pump's
-  // thread.
+  // takes, with the context lock held, and hold up the frames of every view
+  // meanwhile (see RNSkGpuActivity::BackgroundStep). On the pump's thread.
   bool pollDevice(Generation *generation) {
     std::unique_lock<std::mutex> lock(_mutex, std::try_to_lock);
     if (!lock.owns_lock() ||
@@ -1854,9 +1997,6 @@ private:
   // every view (isDeviceLost, isCurrent), hence atomic.
   std::atomic<Generation *> _current{nullptr};
   std::vector<Generation *> _retired;
-  // Held while Dawn is asked to free memory of a device (see
-  // reduceMemoryUsage) and while one is destroyed. Taken before _mutex.
-  std::mutex _destroyMutex;
   uint64_t _lastGenerationId = 0;
   // Guards every Context operation, and the replacement of the device.
   std::mutex _mutex;

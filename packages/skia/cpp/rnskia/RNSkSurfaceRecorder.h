@@ -6,10 +6,13 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "RNDawnContext.h"
+#include "RNSkDeviceUses.h"
 #include "RNSkGpuBudgets.h"
 
 #include "include/gpu/graphite/GraphiteTypes.h"
@@ -28,26 +31,56 @@ namespace RNSkia {
  * recorder: one thread at a time, as for the surface itself.
  *
  * The recorder must outlive the surface (see SurfaceAndRecorder). One made
- * for a GPU device lost since submits nothing (see DawnContext::generation).
+ * for a GPU device lost since submits nothing (see DawnContext::generation),
+ * and once that device is destroyed nothing is drawn into it (see use).
  */
 class RNSkSurfaceRecorder {
 public:
+  struct Made {
+    std::shared_ptr<RNSkSurfaceRecorder> recorder;
+    RNSkDeviceUses::Use use;
+  };
+
   /**
-   The recorder of a surface of that size, for the GPU device in use. Throws
-   when none can be made. Any thread.
+   The recorder of a surface of that size, for the GPU device in use, with a
+   Use of that device to make the surface under (see
+   DawnContext::makeRecorder). Throws when none can be made. Any thread.
    */
-  static std::shared_ptr<RNSkSurfaceRecorder> Make(int width, int height) {
-    uint64_t generation = 0;
+  static Made Make(int width, int height) {
     const auto limit = budgetFor(width, height);
-    auto recorder = DawnContext::getInstance().makeRecorder(limit, &generation);
-    return std::shared_ptr<RNSkSurfaceRecorder>(
-        new RNSkSurfaceRecorder(std::move(recorder), generation, limit));
+    auto made = DawnContext::getInstance().makeRecorder(limit);
+    return {std::shared_ptr<RNSkSurfaceRecorder>(
+                new RNSkSurfaceRecorder(std::move(made.recorder), limit)),
+            std::move(made.use)};
   }
 
-  skgpu::graphite::Recorder *get() const { return _recorder.get(); }
+  skgpu::graphite::Recorder *get() const { return _own.recorder.get(); }
+
+  /** The uses of the GPU device the recorder records on. */
+  RNSkDeviceUses &deviceUses() const { return *_own.deviceUses; }
+
+  /**
+   A use of the recorder's device for a call into the surface or its
+   recorder, unless that device is destroyed: none then, and the call is
+   not made. Called by the thread using the surface.
+   */
+  std::optional<RNSkDeviceUses::Use> use() const {
+    return _own.deviceUses->useUnlessDestroyed();
+  }
+
+  /**
+   Lets go of the recorder of a destroyed device before the surface goes:
+   Graphite flushes what a surface holds into its recorder as the surface
+   goes, into buffers the destruction freed, unless the recorder went first
+   and abandoned it. Called once the device is destroyed (see
+   RNSkDeviceUses::afterDestroy), by whichever thread lets go of the surface.
+   */
+  void abandon() {
+    std::call_once(_abandoned, [this]() { _own.recorder.reset(); });
+  }
 
   /** The GPU device the recorder was made for (see DawnContext::generation). */
-  uint64_t generation() const { return _generation; }
+  uint64_t generation() const { return _own.generation; }
 
   /** Something is about to be drawn into the surface (see flushIfDirty). */
   void markDirty() { _dirty = true; }
@@ -60,8 +93,12 @@ public:
   bool flush(
       skgpu::graphite::SyncToCpu syncToCpu = skgpu::graphite::SyncToCpu::kNo) {
     _dirty = false;
+    auto use = this->use();
+    if (!use) {
+      return false;
+    }
     const bool submitted = DawnContext::getInstance().submitRecording(
-        _recorder.get(), _generation, syncToCpu);
+        _own.recorder.get(), _own.generation, syncToCpu);
     trimIfDue();
     return submitted;
   }
@@ -74,8 +111,13 @@ public:
    */
   void flushAsync(std::function<void(std::string)> callback) {
     _dirty = false;
+    auto use = this->use();
+    if (!use) {
+      callback(DawnContext::kDeviceLost);
+      return;
+    }
     DawnContext::getInstance().submitRecordingAsync(
-        _recorder.get(), _generation, std::move(callback));
+        _own.recorder.get(), _own.generation, std::move(callback));
     trimIfDue();
   }
 
@@ -100,17 +142,15 @@ private:
     const auto now = std::chrono::steady_clock::now();
     if (now - _lastTrim >= DawnContext::kThreadTrimDelay) {
       _lastTrim = now;
-      _recorder->performDeferredCleanup(DawnContext::kThreadTrimDelay);
+      _own.recorder->performDeferredCleanup(DawnContext::kThreadTrimDelay);
     }
-    _budget.update(*_recorder);
+    _budget.update(*_own.recorder);
     DawnContext::trimThreadIfDue();
   }
 
-  RNSkSurfaceRecorder(std::unique_ptr<skgpu::graphite::Recorder> recorder,
-                      uint64_t generation, size_t limit)
-      : _recorder(std::move(recorder)), _generation(generation),
-        _budget(limit) {
-    _budget.update(*_recorder);
+  RNSkSurfaceRecorder(DawnContext::OwnRecorder own, size_t limit)
+      : _own(std::move(own)), _budget(limit) {
+    _budget.update(*_own.recorder);
   }
 
   /**
@@ -130,11 +170,10 @@ private:
         skgpu::graphite::RecorderOptions::kDefaultRecorderBudget));
   }
 
-  std::unique_ptr<skgpu::graphite::Recorder> _recorder;
-  // The GPU device the recorder was made for (see DawnContext::generation).
-  uint64_t _generation;
+  DawnContext::OwnRecorder _own;
   // Applied and published after each flush (see trimIfDue).
   RNSkRecorderBudget _budget;
+  std::once_flag _abandoned;
   // Whether something was drawn and not submitted. A new surface is dirty:
   // its initial clear is yet to be submitted.
   bool _dirty = true;

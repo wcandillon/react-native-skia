@@ -46,8 +46,10 @@ namespace RNSkia {
  * outlive everything (see DawnContext::getThreadRecorder).
  */
 struct RNSkGraphiteRecorder {
-  std::unique_ptr<skgpu::graphite::Recorder> recorder;
-  uint64_t generation = 0;
+  explicit RNSkGraphiteRecorder(DawnContext::OwnRecorder recorder)
+      : own(std::move(recorder)) {}
+
+  DawnContext::OwnRecorder own;
   // Applied and published at each snap (see RNSkGpuBudgets).
   RNSkRecorderBudget budget;
 };
@@ -220,19 +222,26 @@ public:
     std::lock_guard<std::mutex> lock(_stateMutex);
     // A recorder made for a GPU device that was lost since is replaced: the
     // recordings still holding it keep it alive until they are dropped.
-    const auto generation = DawnContext::generation();
-    if (_ownRecorder == nullptr || _ownRecorder->generation != generation) {
-      auto recorder = std::make_shared<RNSkGraphiteRecorder>();
-      recorder->recorder = DawnContext::getInstance().makeRecorder();
-      recorder->generation = generation;
-      if (recorder->recorder == nullptr) {
-        throw std::runtime_error(
-            "SkiaGraphiteView: could not create a Graphite recorder.");
-      }
-      _ownRecorder = std::move(recorder);
+    if (_ownRecorder == nullptr ||
+        _ownRecorder->own.generation != DawnContext::generation()) {
+      _ownRecorder = std::make_shared<RNSkGraphiteRecorder>(
+          DawnContext::getInstance()
+              .makeRecorder(RNSkGpuBudgets::kNoLimit)
+              .recorder);
     }
-    return openRecordingLocked(_ownRecorder->recorder.get(),
-                               _ownRecorder->generation, _ownRecorder, target);
+    return openRecordingLocked(_ownRecorder->own.recorder.get(),
+                               _ownRecorder->own.generation, _ownRecorder,
+                               target);
+  }
+
+  /**
+   The uses of the GPU device the target's own recorder records on (see
+   beginRecording()): what JS draws into the canvas runs as one. Called on
+   the thread that opened the recording, once it is open.
+   */
+  RNSkDeviceUses &ownDeviceUses() {
+    std::lock_guard<std::mutex> lock(_stateMutex);
+    return *_ownRecorder->own.deviceUses;
   }
 
   /**
@@ -251,11 +260,13 @@ public:
     // The snap compiles the pipelines the frame needs, inline: GPU work the
     // warmup stays behind (see RNSkGpuActivity).
     RNSkGpuActivity::Scope activity;
-    auto recording = recorder->snap();
+    auto recording = DawnContext::getInstance().snap(recorder, _openGeneration);
     if (owner != nullptr) {
       owner->budget.update(*recorder);
     }
-    if (recording == nullptr) {
+    // A device replaced since snaps nothing: submit() drops the frame, as
+    // any made for a lost device.
+    if (recording == nullptr && DawnContext::isCurrent(_openGeneration)) {
       throw std::runtime_error(
           "SkiaGraphiteView: snapping the recording failed.");
     }

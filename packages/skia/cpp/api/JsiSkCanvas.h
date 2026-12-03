@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -43,6 +44,7 @@
 #include "include/core/SkRegion.h"
 #include "include/core/SkSurface.h"
 #include "include/core/SkTypeface.h"
+#include "include/utils/SkNoDrawCanvas.h"
 
 #pragma clang diagnostic pop
 
@@ -51,16 +53,81 @@ namespace RNSkia {
 namespace jsi = facebook::jsi;
 
 /**
- * A surface with the recorder it was made on, destroyed in that order: the
- * surface deregisters itself from its recorder.
+ * A surface with the recorder it was made on, let go of in that order, as a
+ * use of the recorder's GPU device: the surface flushes what it holds into
+ * its recorder and deregisters itself from it. Once that device's
+ * destruction has begun, they are let go of after the destroy, which waits
+ * for the uses another holder of the recorder still makes, the recorder
+ * first (see RNSkSurfaceRecorder::abandon).
  */
 struct SurfaceAndRecorder {
   SurfaceAndRecorder(std::shared_ptr<RNSkSurfaceRecorder> recorder,
                      sk_sp<SkSurface> surface)
       : recorder(std::move(recorder)), surface(std::move(surface)) {}
-  // Destroyed last.
+  SurfaceAndRecorder(const SurfaceAndRecorder &) = delete;
+  SurfaceAndRecorder &operator=(const SurfaceAndRecorder &) = delete;
+
+  ~SurfaceAndRecorder() {
+    if (recorder == nullptr) {
+      return;
+    }
+    auto use = recorder->use();
+    if (use) {
+      surface.reset();
+      recorder.reset();
+      return;
+    }
+    auto &deviceUses = recorder->deviceUses();
+    deviceUses.afterDestroy([recorder = std::move(recorder),
+                             surface = std::move(surface)]() mutable {
+      recorder->abandon();
+      surface.reset();
+      recorder.reset();
+    });
+  }
+
   std::shared_ptr<RNSkSurfaceRecorder> recorder;
   sk_sp<SkSurface> surface;
+};
+
+/**
+ * A copy of what `surface` holds, within `bounds` when given, submitted with
+ * what was drawn into it; a null image where there is none to make (bounds
+ * outside the surface, a texture Graphite can neither copy nor sample, or the
+ * surface of a destroyed GPU device, which lost what it held). `recorder` is
+ * the one the surface was made on, nullptr for a raster surface.
+ */
+inline sk_sp<SkImage> snapshotSurface(SkSurface &surface,
+                                      RNSkSurfaceRecorder *recorder,
+                                      std::optional<SkIRect> bounds) {
+  auto use = recorder ? recorder->use() : std::optional<RNSkDeviceUses::Use>();
+  if (recorder && !use) {
+    return nullptr;
+  }
+  auto image =
+      bounds ? surface.makeImageSnapshot(*bounds) : surface.makeImageSnapshot();
+  if (recorder) {
+    recorder->flush();
+  }
+  return image;
+}
+
+/**
+ * The canvas a draw goes to, holding the GPU device it draws on meanwhile
+ * (see RNSkDeviceUses): the wrapped canvas, or one that draws nothing once
+ * that device is destroyed.
+ */
+class CanvasAccess {
+public:
+  CanvasAccess(SkCanvas *canvas, std::optional<RNSkDeviceUses::Use> use)
+      : _canvas(canvas), _use(std::move(use)) {}
+
+  SkCanvas *operator->() const { return _canvas; }
+  SkCanvas *get() const { return _canvas; }
+
+private:
+  SkCanvas *_canvas;
+  std::optional<RNSkDeviceUses::Use> _use;
 };
 
 class JsiSkCanvas : public JsiSkNativeObject<JsiSkCanvas> {
@@ -327,7 +394,8 @@ public:
   // One drawVertices call for every shape of the blob (see RNSkShapeBlob.h).
   void drawShapes(std::shared_ptr<RNSkShapeBlob> blob,
                   JsiOptional<std::shared_ptr<SkPaint>> paint) {
-    blob->draw(getCanvas(), paint.has_value() ? paint.value().get() : nullptr);
+    blob->draw(getCanvas().get(),
+               paint.has_value() ? paint.value().get() : nullptr);
   }
 
   void drawGlyphs(std::vector<int> glyphIds, std::vector<SkPoint> positions,
@@ -360,7 +428,7 @@ public:
       auto canvasSize = getCanvas()->getBaseLayerSize();
       svgdom->setContainerSize(SkSize::Make(canvasSize));
     }
-    svgdom->render(getCanvas());
+    svgdom->render(getCanvas().get());
   }
 
   void clipPath(std::shared_ptr<SkPathBuilder> path, double op,
@@ -506,8 +574,8 @@ public:
     auto x = SkSpan(xforms.data(), xforms.size());
     auto t = SkSpan(skRects.data(), skRects.size());
     auto c = SkSpan(colors.data(), colors.size());
-    drawAtlasAsVertices(getCanvas(), atlas.get(), x, t, c, blendMode, sampling,
-                        paint.get());
+    drawAtlasAsVertices(getCanvas().get(), atlas.get(), x, t, c, blendMode,
+                        sampling, paint.get());
 
     return jsi::Value::undefined();
   }
@@ -527,17 +595,17 @@ public:
       throw SkiaErrors::typeError("readPixels expects an image info");
     }
     if (_surface) {
-      auto snapshot = _surface->makeImageSnapshot();
-      if (snapshot == nullptr) {
+      auto image = snapshotSurface(*_surface, _recorder.get(), std::nullopt);
+      if (image == nullptr) {
+        // A GPU surface's readback fails on the device of its recorder.
+        auto generation =
+            _recorder ? _recorder->generation() : DawnContext::generation();
         return RNSkAsync::settled(
-            runtime, JsiSkImage::settleError(JsiSkImage::readbackError(
-                         "readPixels", DawnContext::generation())));
+            runtime, JsiSkImage::settleError(
+                         JsiSkImage::readbackError("readPixels", generation)));
       }
-      if (_recorder) {
-        _recorder->flush();
-      }
-      return JsiSkImage::readPixelsAsync(
-          runtime, getContext(), std::move(snapshot), *info, srcX, srcY);
+      return JsiSkImage::readPixelsAsync(runtime, getContext(),
+                                         std::move(image), *info, srcX, srcY);
     }
     auto canvas = getCanvas();
     auto rowBytes = info->minRowBytes();
@@ -631,16 +699,30 @@ public:
   // Every draw goes through here: once the owner of the SkCanvas has
   // detached the wrapper (see detach), the call throws instead of drawing
   // through a dangling pointer.
-  SkCanvas *getCanvas() {
+  CanvasAccess getCanvas() {
     if (_canvas == nullptr) {
       throw std::runtime_error("Attempted to use a canvas whose surface was "
                                "disposed or whose recording has finished.");
     }
+    if (_deviceUses == nullptr) {
+      return CanvasAccess(_canvas, std::nullopt);
+    }
+    auto use = _deviceUses->useUnlessDestroyed();
+    if (!use) {
+      if (_destroyedDeviceCanvas == nullptr) {
+        _destroyedDeviceCanvas = std::make_unique<SkNoDrawCanvas>(0, 0);
+      }
+      return CanvasAccess(_destroyedDeviceCanvas.get(), std::nullopt);
+    }
     if (_recorder) {
       _recorder->markDirty();
     }
-    return _canvas;
+    return CanvasAccess(_canvas, std::move(use));
   }
+
+  // The GPU device a canvas of a recording target draws on (see
+  // RNSkGraphiteTarget::ownDeviceUses); a surface's comes with its recorder.
+  void setDeviceUses(RNSkDeviceUses &deviceUses) { _deviceUses = &deviceUses; }
 
   // Associates the canvas with its owning surface, keeping it alive as long
   // as the canvas, along with the recorder of the surface. This lets readPixels
@@ -650,6 +732,7 @@ public:
                   std::shared_ptr<RNSkSurfaceRecorder> recorder) {
     _surface = std::move(surface);
     _recorder = std::move(recorder);
+    _deviceUses = _recorder ? &_recorder->deviceUses() : nullptr;
   }
 
   // Called by the owner of the SkCanvas (JsiSkSurface, JsiSkPictureRecorder,
@@ -657,14 +740,17 @@ public:
   // forgets the pointer and lets go of the surface and its recorder.
   void detach() {
     _canvas = nullptr;
-    // Declared so that the surface goes before its recorder.
-    auto released =
-        SurfaceAndRecorder(std::move(_recorder), std::move(_surface));
+    SurfaceAndRecorder released(std::move(_recorder), std::move(_surface));
   }
 
 private:
   SkCanvas *_canvas = nullptr;
   sk_sp<SkSurface> _surface;
   std::shared_ptr<RNSkSurfaceRecorder> _recorder;
+  // The uses of the GPU device the canvas draws on; nullptr for a raster or
+  // picture-recording canvas.
+  RNSkDeviceUses *_deviceUses = nullptr;
+  // What the canvas draws on once that device is destroyed.
+  std::unique_ptr<SkNoDrawCanvas> _destroyedDeviceCanvas;
 };
 } // namespace RNSkia

@@ -1,14 +1,16 @@
 import React from "react";
 
 import { itRunsE2eOnly } from "../../../__tests__/setup";
-import { AlphaType, ColorType } from "../../../skia/types";
+import { AlphaType, BlendMode, ColorType } from "../../../skia/types";
 import { Fill, Image as SkiaImage } from "../../components";
 import {
+  DEVICE_TAKES_MILLISECONDS,
   images,
   nameColor,
   readAllPixels,
   readScreenColor,
   surface,
+  wait,
 } from "../setup";
 
 // The share of pixels that are not white.
@@ -39,6 +41,54 @@ const differingShare = (
     }
   }
   return differing / (a.length / 4);
+};
+
+// WebGPU's GPUBufferMapState.
+type GpuBufferMapState = "unmapped" | "pending" | "mapped";
+
+// The harness's own canvas holds a window on the device: unmounted while
+// `run` runs, and mounted again after it, for the cases and specs that follow.
+const withoutHarnessCanvas = async (run: () => Promise<void>) => {
+  await surface.eval(
+    (_Skia, ctx) => {
+      ctx.hideCanvas();
+      return null;
+    },
+    {} as { readonly hideCanvas: () => void }
+  );
+  try {
+    await run();
+  } finally {
+    await surface.eval(
+      (_Skia, ctx) => {
+        ctx.showCanvas();
+        return null;
+      },
+      {} as { readonly showCanvas: () => void }
+    );
+  }
+};
+
+// Loses the device, once it has lived long enough to be replaced at once,
+// after mapping a buffer on it, and reads the buffer once Skia.gpu.lost
+// resolves: Dawn unmaps the buffers of a device it destroys, and a loss alone
+// leaves them mapped.
+const loseDeviceWithMappedBuffer = async () => {
+  await wait(DEVICE_TAKES_MILLISECONDS);
+  return surface.eval(
+    (Skia, ctx) => {
+      // No async/await: the code runs through Hermes' eval on the device.
+      ctx.mapGpuBuffer();
+      const { lost } = Skia.gpu;
+      ctx.forceGpuDeviceLoss();
+      return lost.then(() => ctx.mappedGpuBufferState());
+    },
+    {} as {
+      readonly mapGpuBuffer: () => void;
+      readonly forceGpuDeviceLoss: () => void;
+      readonly mappedGpuBufferState: () => GpuBufferMapState | null;
+    }
+  );
 };
 
 // Skia.gpu describes the GPU probed the first time the GPU is asked for. The
@@ -111,6 +161,7 @@ describe("GPU info", () => {
           const duringLossSnapshot = duringLoss
             ? duringLoss.makeImageSnapshot()
             : null;
+          const staleTexture = stale.asImage();
           // Awaiting them says so: the draws are lost.
           stale.getCanvas().drawColor(Skia.Color("cyan"));
           const staleFlush = stale.flushAsync().then(
@@ -120,9 +171,27 @@ describe("GPU info", () => {
           // The new device renders.
           const fresh = Skia.Surface.MakeOffscreen(16, 16);
           fresh.getCanvas().drawColor(Skia.Color("cyan"));
+          let staleUpload = "returned";
+          try {
+            staleSnapshot.makeTextureImage();
+          } catch (e) {
+            staleUpload = (e as Error).name;
+          }
           return Promise.all([
             fresh.flushAsync().then(() => staleFlush),
-            settled(staleSnapshot.readPixels()),
+            Promise.all([
+              settled(staleSnapshot.readPixels()),
+              settled(
+                stale.getCanvas().readPixels(0, 0, {
+                  width: 1,
+                  height: 1,
+                  colorType: ctx.colorType,
+                  alphaType: ctx.alphaType,
+                })
+              ),
+              settled(staleSnapshot.encodeToBytes()),
+              settled(staleSnapshot.makeRasterImage()),
+            ]),
             duringLossSnapshot
               ? settled(duringLossSnapshot.readPixels())
               : "resolved",
@@ -132,7 +201,7 @@ describe("GPU info", () => {
               colorType: ctx.colorType,
               alphaType: ctx.alphaType,
             }),
-          ]).then(([staleFlushError, staleRead, duringLossRead, pixel]) => ({
+          ]).then(([staleFlushError, staleReads, duringLossRead, pixel]) => ({
             staleFlushError,
             sameLostPromise,
             reason: info.reason,
@@ -141,7 +210,13 @@ describe("GPU info", () => {
             isAvailable: after.isAvailable,
             error: after.error,
             newLostPromise: after.lost !== lost,
-            staleRead,
+            staleReads: [...staleReads, staleUpload],
+            staleSizes: [
+              staleSnapshot.width(),
+              staleSnapshot.height(),
+              staleTexture.width(),
+              staleTexture.height(),
+            ],
             duringLossRead,
             threwAroundLoss,
             pixel: Array.from(pixel),
@@ -166,8 +241,16 @@ describe("GPU info", () => {
     expect(result.newLostPromise).toBe(true);
     // Awaiting the draws of the lost device says so: they are lost.
     expect(result.staleFlushError).toContain("the GPU device was lost");
-    // Nothing can be read back from what the lost device made.
-    expect(result.staleRead).toBe("AbortError");
+    // Nothing can be read back from what the lost device made, its images
+    // keep its size, and a dead image is uploaded as it is.
+    expect(result.staleReads).toEqual([
+      "AbortError",
+      "AbortError",
+      "AbortError",
+      "AbortError",
+      "returned",
+    ]);
+    expect(result.staleSizes).toEqual([16, 16, 16, 16]);
     expect(result.threwAroundLoss).toBeNull();
     // Made before the loss was reported, or dead: either way, no throw.
     expect(["resolved", "AbortError"]).toContain(result.duringLossRead);
@@ -214,4 +297,110 @@ describe("GPU info", () => {
     expect(after.length).toBe(before.length);
     expect(differingShare(before, after)).toBeLessThan(0.001);
   });
+
+  // No window holds a surface on the lost device, and none presents on it
+  // again: the replacement destroys it.
+  itRunsE2eOnly("destroys a lost device as it is replaced", () =>
+    withoutHarnessCanvas(async () => {
+      await surface.screen("Empty");
+      expect(await loseDeviceWithMappedBuffer()).toBe("unmapped");
+    })
+  );
+
+  // The canvas holds a surface on the lost device: the replacement lets go
+  // of it before it destroys the device, and the canvas's next frame makes
+  // one on the new device. A screen shown again keeps its instance, so the
+  // canvas mounts after Empty, on the device about to be lost.
+  itRunsE2eOnly(
+    "draws on the new device in a window the lost device held",
+    () =>
+      withoutHarnessCanvas(async () => {
+        await surface.screen("Empty");
+        expect(
+          await readScreenColor(await surface.screen("GpuReplacement"), 1 / 2)
+        ).toBe("cyan");
+        expect(await loseDeviceWithMappedBuffer()).toBe("unmapped");
+        expect(
+          await readScreenColor(await surface.screen("GpuReplacement"), 1 / 2)
+        ).toBe("red");
+      })
+  );
+
+  // JS keeps drawing on an offscreen surface made before the loss while the
+  // replacement destroys the device, with a blend mode that reads what the
+  // surface holds, which flushes at each draw on a GPU that cannot read its
+  // target as it draws: the surface draws nothing once its device is
+  // destroyed, and one made on the new device draws.
+  itRunsE2eOnly(
+    "keeps drawing on a surface of the device the replacement destroys",
+    () =>
+      withoutHarnessCanvas(async () => {
+        await surface.screen("Empty");
+        await wait(DEVICE_TAKES_MILLISECONDS);
+        const result = await surface.eval(
+          (Skia, ctx) => {
+            // No async/await: the code runs through Hermes' eval on the device.
+            const paint = Skia.Paint();
+            paint.setBlendMode(ctx.multiply);
+            const kept = Skia.Surface.MakeOffscreen(256, 256)!;
+            let draws = 0;
+            const draw = () => {
+              const canvas = kept.getCanvas();
+              for (let index = 0; index < 50; index++) {
+                paint.setColor(Skia.Color(`rgba(${index * 5}, 80, 160, 0.5)`));
+                canvas.drawCircle(
+                  (index * 7) % 256,
+                  (index * 13) % 256,
+                  24,
+                  paint
+                );
+              }
+              kept.makeImageSnapshot();
+              draws++;
+            };
+            const timer = setInterval(draw, 2);
+            const { lost } = Skia.gpu;
+            return new Promise((resolve) => setTimeout(resolve, 300))
+              .then(() => {
+                ctx.forceGpuDeviceLoss();
+                return lost;
+              })
+              .then(() => new Promise((resolve) => setTimeout(resolve, 1000)))
+              .then(() => {
+                clearInterval(timer);
+                kept.dispose();
+                // The new device renders.
+                const fresh = Skia.Surface.MakeOffscreen(4, 4)!;
+                fresh.getCanvas().drawColor(Skia.Color("cyan"));
+                return fresh.flushAsync().then(() =>
+                  fresh.makeImageSnapshot().readPixels(1, 1, {
+                    width: 1,
+                    height: 1,
+                    colorType: ctx.colorType,
+                    alphaType: ctx.alphaType,
+                  })
+                );
+              })
+              .then((pixel) => ({
+                draws,
+                pixel: pixel === null ? null : Array.from(pixel),
+              }));
+          },
+          {
+            multiply: BlendMode.Multiply,
+            colorType: ColorType.RGBA_8888,
+            alphaType: AlphaType.Unpremul,
+          } as {
+            readonly multiply: BlendMode;
+            readonly colorType: ColorType;
+            readonly alphaType: AlphaType;
+            readonly forceGpuDeviceLoss: () => void;
+          }
+        );
+        expect(result.draws).toBeGreaterThan(0);
+        expect(nameColor(result.pixel && Uint8Array.from(result.pixel))).toBe(
+          "cyan"
+        );
+      })
+  );
 });
