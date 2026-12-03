@@ -4,6 +4,7 @@ import path from "path";
 import { BlendMode, FontWeight, ImageFormat, PointMode } from "../types";
 import type { Skia, SkSurface } from "../types";
 import { JsiSkTextStyle } from "../web/JsiSkTextStyle";
+import { describeSkipsWasm, itSkipsWasm } from "../../__tests__/setup";
 
 import { setupSkia } from "./setup";
 
@@ -126,7 +127,8 @@ describe("Zero is a valid value", () => {
   });
 
   describe("Image", () => {
-    it("encodeToBytes honors a quality of 0", async () => {
+    // Encoding: not on skia-wasm yet.
+    itSkipsWasm("encodeToBytes honors a quality of 0", async () => {
       const { Skia } = setupSkia();
       const image = makeGradientImage(Skia);
       const lowest = await image.encodeToBytes(ImageFormat.JPEG, 0);
@@ -137,7 +139,8 @@ describe("Zero is a valid value", () => {
     });
   });
 
-  describe("TextStyle", () => {
+  // JsiSkTextStyle.toTextStyle builds CanvasKit's text style.
+  describeSkipsWasm("TextStyle", () => {
     it("keeps FontWeight.Invisible", () => {
       const style = JsiSkTextStyle.toTextStyle({
         fontStyle: { weight: FontWeight.Invisible },

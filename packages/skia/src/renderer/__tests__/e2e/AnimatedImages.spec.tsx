@@ -1,11 +1,17 @@
 import React from "react";
 
-import { checkImage, itRunsE2eOnly } from "../../../__tests__/setup";
+import {
+  checkImage,
+  itRunsE2eOnly,
+  itSkipsWasm,
+} from "../../../__tests__/setup";
 import { Image } from "../../components";
 import { BirdGIF, importSkia, surface } from "../setup";
 
+// skia-wasm does not decode animated images synchronously (see
+// AnimatedImage.MakeFromEncodedAsync).
 describe("Animated Images", () => {
-  it("should decode gifs (1)", async () => {
+  itSkipsWasm("should decode gifs (1)", async () => {
     const result = await surface.eval((Skia) => {
       const data = Skia.Data.fromBase64(
         "R0lGODlhAQABAIAAAGGqHwAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw=="
@@ -45,7 +51,7 @@ describe("Animated Images", () => {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAA3NCSVQICAjb4U/gAAAAAXNSR0IArs4c6QAAAAxJREFUCJljSFwlDwACmgErMAA+hwAAAABJRU5ErkJggg=="
     );
   });
-  it("should decode the 3rd frame of the GIF", async () => {
+  itSkipsWasm("should decode the 3rd frame of the GIF", async () => {
     const result = await surface.eval(
       (Skia, { bird }) => {
         const data = Skia.Data.fromBase64(bird);

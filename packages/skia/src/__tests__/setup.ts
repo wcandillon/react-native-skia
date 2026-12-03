@@ -8,6 +8,8 @@ import { diff } from "jest-diff";
 import type { Skia, SkSurface, SkImage } from "../skia/types";
 import { AlphaType, ColorType } from "../skia/types";
 
+import { WASM } from "./TestSkia";
+
 export const E2E = process.env.E2E === "true";
 export const CI = process.env.CI === "true";
 export const WEB = process.env.WEB === "true";
@@ -16,11 +18,19 @@ export const itSkipsCanvasKit = WEB || !E2E ? it.skip : it;
 export const itRunsE2eOnly = E2E && !WEB ? it : it.skip;
 export const itRunsNodeOnly = E2E ? it.skip : it;
 export const itRunsCIAndNodeOnly = CI || !E2E ? it : it.skip;
+export { WASM };
+// What skia-wasm does not do yet on the web (decoding images synchronously,
+// encoding them), or what tests CanvasKit itself.
+export const itSkipsWasm = WASM ? it.skip : it;
+export const describeSkipsWasm = WASM ? describe.skip : describe;
 
 // Whether the object behind an object of the web API was freed: CanvasKit's
-// handles report it with isDeleted().
-export const isDeleted = (obj: unknown) =>
-  (obj as { ref: { isDeleted: () => boolean } }).ref.isDeleted();
+// handles report it with isDeleted(), skia-wasm's objects let go of their
+// pointer.
+export const isDeleted = (obj: unknown) => {
+  const host = obj as { ref?: { isDeleted: () => boolean }; pointer?: number };
+  return host.ref !== undefined ? host.ref.isDeleted() : host.pointer === 0;
+};
 
 export const docPath = (relPath: string) =>
   path.resolve(process.cwd(), `../../apps/docs/public/img/${relPath}`);
@@ -103,6 +113,17 @@ const defaultCheckImageOptions = {
   shouldFail: false,
 };
 
+// Graphite (skia-wasm) and CanvasKit can differ by a few pixels, in the
+// sampling of a downscaled image for instance. With SKIA_BACKEND=wasm, a
+// reference foo.wasm.png next to foo.png takes its place.
+const referencePath = (p: string) => {
+  if (!WASM) {
+    return p;
+  }
+  const wasm = p.replace(/\.png$/, ".wasm.png");
+  return fs.existsSync(wasm) ? wasm : p;
+};
+
 export const checkImage = async (
   image: SkImage,
   relPath: string,
@@ -111,7 +132,7 @@ export const checkImage = async (
   const options = { ...defaultCheckImageOptions, ...opts };
   const { overwrite, threshold, mute, maxPixelDiff, shouldFail } = options;
   const png = await encodePNG(image);
-  const p = path.resolve(__dirname, relPath);
+  const p = referencePath(path.resolve(__dirname, relPath));
   if (fs.existsSync(p) && !overwrite) {
     const ref = fs.readFileSync(p);
     const baseline = PNG.sync.read(ref);
