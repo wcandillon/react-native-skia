@@ -25,10 +25,18 @@ const expectDecodeError = (err: Error) => {
   }
 };
 
+// The resource cannot be loaded: like fetch(), Data.fromURI rejects with a
+// TypeError, which the loading hook passes to onError.
+const expectLoadError = (err: Error) => {
+  if (err.name !== "TypeError") {
+    throw new Error(`Expected a TypeError - got ${err.name}: '${err.message}'`);
+  }
+};
+
 export const Images = () => {
   // Verifies that the error handler for images are working correctly.
   useImage(new Uint8Array([0, 0, 0, 255]), expectDecodeError);
-  useImage("https://reactjs.org/invalid.jpg", expectDecodeError);
+  useImage("https://reactjs.org/invalid.jpg", expectLoadError);
 
   // Verifies that we can use this hook with a null/undefined input parameter
   useImage(null);
