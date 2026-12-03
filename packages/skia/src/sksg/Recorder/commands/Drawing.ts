@@ -305,19 +305,41 @@ export const drawImageSVG = (ctx: DrawingContext, props: ImageSVGProps) => {
   canvas.restore();
 };
 
+// A paragraph and a picture draw with their own paints, not with the
+// context's, so the group opacity reaches them through a layer instead.
+const saveOpacityLayer = (ctx: DrawingContext) => {
+  "worklet";
+  const opacity = ctx.getOpacity();
+  if (opacity === 1) {
+    return false;
+  }
+  const paint = ctx.Skia.Paint();
+  paint.setAlphaf(opacity);
+  ctx.canvas.saveLayer(paint);
+  return true;
+};
+
 export const drawParagraph = (ctx: DrawingContext, props: ParagraphProps) => {
   "worklet";
   const { paragraph, x, y, width } = props;
   if (paragraph) {
     paragraph.layout(width);
+    const layer = saveOpacityLayer(ctx);
     paragraph.paint(ctx.canvas, x, y);
+    if (layer) {
+      ctx.canvas.restore();
+    }
   }
 };
 
 export const drawPicture = (ctx: DrawingContext, props: PictureProps) => {
   "worklet";
   const { picture } = props;
+  const layer = saveOpacityLayer(ctx);
   ctx.canvas.drawPicture(picture);
+  if (layer) {
+    ctx.canvas.restore();
+  }
 };
 
 export const drawAtlas = (ctx: DrawingContext, props: AtlasProps) => {
