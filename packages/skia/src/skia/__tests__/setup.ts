@@ -22,6 +22,5 @@ export const setupSkia = (width = 256, height = 256) => {
     center: { x: width / 2, y: height / 2 },
     canvas,
     Skia,
-    CanvasKit: global.CanvasKit,
   };
 };
