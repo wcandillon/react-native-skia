@@ -1,177 +1,261 @@
 /// <reference types="@webgpu/types" />
 /**
- * The ribbon of the home page: one WebGPU pass, ported from the hero of the
- * skia-wasm site (docs/hero/hero.ts in wcandillon/skia-wasm) without Skia.
+ * The wordmark of the home page, written in 3D and settling into the logo.
  *
- * A fragment shader weaves a ribbon through two layers of the page: between
- * them until it loops, over both from there on. The layers are textures the
- * size of the canvas that the caller fills: with HTML-in-Canvas, the page
- * itself draws into them (see components/hero.tsx). Left empty, the ribbon is
- * drawn alone, as a background for the page.
+ * 1. The page is tilted back around the x axis, its grid in perspective. A
+ *    brush writes "Skia" as a tube of colored glass hovering above it, its
+ *    shadow on the page.
+ * 2. Once the word is written, the page tilts back to face the viewer. The
+ *    tube comes down onto it and, as it does, its glass settles into the
+ *    flat colors of the logo and its shadow fades.
  *
- * The ribbon draws itself across the page, curls into a loop where it passes
- * over itself and over the text, and then sways slowly.
+ * The ribbon is a vector brush: a round nib swept along the centerline, per
+ * pixel, in one WebGPU pass (the brush sweep of the vector ribbon demo of
+ * Reframe). Every frame, the control points of the path are placed in 3D
+ * and projected through a perspective camera here, with the radius of the
+ * nib where they are: the brush sweeps in screen space, so the ribbon stays
+ * a round tube from every angle instead of a decal on a tilted plane. The
+ * shadow is a second set of segments after the first in the storage buffer,
+ * projected onto the page, with a soft nib.
+ *
+ * For a pixel, every segment is marched backwards with Lipschitz steps: the
+ * last stamp of the nib that covers the pixel owns it. Later passes of the
+ * ribbon are on top of earlier ones, so it goes over itself where the
+ * letters cross and where the path doubles back. The owner says how far
+ * along the ribbon the pixel is, which picks its hue, and where it is across
+ * the ribbon, which shades it as a tube.
  */
 
-// The samples of the spine of the ribbon sent to the shader, which reads the
-// path as straight between two of them: close enough to stay within half a
-// pixel of the tightest bend on a wide screen.
-const SAMPLES = 256;
-// The stretches between two samples go by groups, each with a circle around
-// it: a pixel far from the circle skips the whole group.
-const GROUP = 16;
-const GROUPS = Math.ceil((SAMPLES - 1) / GROUP);
+import { CANVAS_BLEED, dot, STROKE_WIDTH, strokes, VIEW_BOX } from "./wordmark";
 
-interface Look {
-  // The pigment along the ribbon: one cycle of the palette from end to end.
-  colors: string[];
-  shadow: [number, number, number];
-  highlight: [number, number, number];
-  depth: number;
-  sheen: number;
-}
+const RADIUS = STROKE_WIDTH / 2;
+// Each cubic of the wordmark becomes this many quadratics.
+const SPLIT = 4;
+// Floats per segment: p1, cp, p2, lo, hi, where it is along the path (from,
+// to), its hue (from, to), the radius of the nib (from, to), how fast the
+// nib moves, whether a stroke starts with it, how soft its edge is, and how
+// dark its shadow is.
+const SEGMENT_STRIDE = 20;
+// The dot of the i: the radius of the circle the brush dabs, and how long the
+// dab takes, as if it were this long a stretch of the path.
+const DOT_RING = 1.5;
+const DOT_TIME = 50;
 
-const looks: Record<"light" | "dark", Look> = {
-  light: {
-    colors: [
-      "#F6B8D8",
-      "#FBEF7C",
-      "#C6F5B4",
-      "#A8F0F2",
-      "#7FB4F9",
-      "#A9EEF4",
-      "#8CBDF9",
-      "#B7F3D0",
-      "#FBEE78",
-      "#F9C3CF",
-    ],
-    shadow: [0.48, 0.5, 0.98],
-    highlight: [1, 1, 1],
-    depth: 0.62,
-    sheen: 0.55,
-  },
-  dark: {
-    colors: [
-      "#B4307E",
-      "#C98A1E",
-      "#2F9E6B",
-      "#1B8FA6",
-      "#2F5FE0",
-      "#1E93B0",
-      "#3A63E6",
-      "#2A9C7C",
-      "#C78F22",
-      "#B8386F",
-    ],
-    shadow: [0.05, 0.04, 0.2],
-    highlight: [0.75, 0.9, 1],
-    depth: 0.8,
-    sheen: 0.35,
-  },
-};
-const STOPS = looks.light.colors.length;
-
-// From the top left, leaning toward the viewer.
-const LIGHT = [-0.42, -0.62, 0.66];
-
-// The folds of the ribbon, as waypoints relative to the center of the canvas
-// at scale 1, where the ribbon is 90 wide. Past the title, the ribbon curls
-// into a loop and comes back up through its own path.
-const FOLDS: [number, number][] = [
-  [-470, 160],
-  [-360, 175],
-  [-295, 115],
-  [-320, 5],
-  [-360, -95],
-  [-365, -150],
-  [-325, -175],
-  [-230, -135],
-  [-50, -25],
-  [60, 36],
-  [180, 56],
-  [290, 44],
-  [390, 30],
-  [461, 59],
-  [490, 130],
-  [461, 201],
-  [390, 230],
-  [319, 201],
-  [290, 130],
-  [287, 40],
-  [291, -60],
-  [315, -140],
-  [372, -195],
-  [460, -205],
-  [560, -150],
+// The hues along the path, from the start of the S to the tail of the a, as
+// in the logo: the S from teal to blue, the k from violet through magenta to
+// coral, the i from orange to yellow, the a from lime to green, then back to
+// teal.
+const HUES: [number, string][] = [
+  [0.0, "#40CFC6"],
+  [0.1, "#3DBCE6"],
+  [0.19, "#6191E6"],
+  [0.29, "#9A60E0"],
+  [0.43, "#D9569F"],
+  [0.54, "#FF6461"],
+  [0.62, "#FF9B5C"],
+  [0.7, "#FCC95A"],
+  [0.78, "#B3E36B"],
+  [0.9, "#46DD88"],
+  [1.0, "#40CFC6"],
 ];
-// The fold at the far end of the loop. What comes after it passes over what
-// comes before.
-const TURN = 15;
-const RIBBON_WIDTH = 90;
-// The size the folds are designed for at scale 1.
-const DESIGN_WIDTH = 1040;
-const DESIGN_HEIGHT = 620;
-// The ribbon draws itself across the page in two steps. Its start, which
-// mostly comes in from beyond the edge, takes a fraction of a second. The
-// rest follows an easing that would take this long from start to end, joined
-// where that easing reaches the end of the start, and at the speed it has
-// there. The title is crossed a good second after the page shows it.
-const INTRO = 0.17;
-const INTRO_MS = 400;
-const DRAW_MS = 6400;
-// One slow revolution of the palette, once drawn.
-const DRIFT_MS = 48000;
-// The ribbon sways: every waypoint drifts around its place, by this much at
-// scale 1, and what is next to it drifts along. One period per axis, so that
-// the motion takes a while to come back to where it was.
-const SWAY = 14;
-const SWAY_MS = [11000, 8000];
-// The sway is too slow for every frame to show: one in this many
-// milliseconds is enough once the ribbon is drawn.
-const SWAY_FRAME_MS = 30;
-// How finely the path between two waypoints is read before it is resampled.
-const STEPS = 16;
+const STOPS = HUES.length;
+// How much of the page the shadow of the ribbon darkens.
+const PAGE_SHADOW = { light: 0.16, dark: 0.45 };
+
+// The brush writes the word in this long. The page turns from its tilt to
+// face the viewer in one motion, in this long from the start: slowly while
+// the word is written, fastest as it is done, then easing to rest as the
+// glass settles into the logo.
+const WRITE_MS = 3000;
+const TURN_MS = 4800;
+const TILT = (58 * Math.PI) / 180;
+// How far the eye is from the page, in widths of the title.
+const FOCAL = 1.5;
+// How high the tube hovers above the page while it is written, in units of
+// the wordmark, and where its shadow falls for every unit of height, on
+// the page: to the right and toward the viewer. And how soft the shadow is
+// for every unit of height.
+const HOVER = 14;
+const LIGHT_SLOPE = { x: 0.35, y: 0.6 };
+const SOFTNESS = 0.9;
+
+// The grid on the page: how many columns across the title, the half size of
+// a mark in CSS pixels, and how visible it is.
+const GRID = { columns: 18, arm: 3, alpha: { light: 0.32, dark: 0.22 } };
+
 const shader = /* wgsl */ `
-const SAMPLES = ${SAMPLES};
-const GROUP = ${GROUP};
-const GROUPS = ${GROUPS};
 const STOPS = ${STOPS};
-// The shadow of the ribbon on itself: how far it reaches, in radii, on the
-// side of the light and on the side away from it, then how dark it gets.
-const SHADOW_NEAR = 0.25;
-const SHADOW_FAR = 0.9;
-const SHADOW_DEPTH = 0.5;
-// How many stretches on each side of the turn of the loop are read as one
-// ribbon, whatever the strand.
-const JOIN = 8;
-// How many samples past the turn it takes the ribbon to rise over the layer
-// that is in front of it until there: text at the turn fades, it is not cut.
-const RISE = 12.0;
+// The light, from the top left and leaning toward the viewer.
+const LIGHT = vec3f(-0.42, -0.62, 0.66);
+// A pass of the ribbon shades another one only this far along the path from
+// it: closer, it is the same pass bending.
+const SELF = ${3 * RADIUS}.0;
 
 struct Uniforms {
-  // The width of the ribbon, how many samples of it are drawn so far, where
-  // the palette starts, and the size of a pixel of the page.
-  ribbon: vec4f,
-  // xyz, then how much the shaded side takes of the shadow tint.
-  light: vec4f,
-  // xyz, then how much the lit side takes of the highlight.
-  shadow: vec4f,
-  // xyz, then the sample where the loop of the ribbon turns back.
-  highlight: vec4f,
-  // The palette, in Oklab.
+  // How far the glass has settled into the flat logo.
+  flatten: f32,
+  pad0: f32,
+  // The last segment drawn so far, and how much of it.
+  endSegment: u32,
+  endT: f32,
+  // How much of the page the shadow darkens, where the segments of the
+  // shadow start in the buffer, and whether there is one.
+  shadow: f32,
+  count: u32,
+  lifted: f32,
+  pad1: f32,
+  // The hues in Oklab, then where each one is along the path.
   stops: array<vec4f, STOPS>,
-  // A circle around every group of stretches: xy, then its radius.
-  groups: array<vec4f, GROUPS>,
-  // xy: a point of the spine, at evenly spaced distances. The rest is the
-  // stride of an array in a uniform buffer.
-  spine: array<vec4f, SAMPLES>,
+}
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+// In pixels of the canvas.
+struct Segment {
+  p1: vec2f,
+  cp: vec2f,
+  p2: vec2f,
+  lo: vec2f,
+  hi: vec2f,
+  arc: vec2f,
+  hue: vec2f,
+  radius: vec2f,
+  speed: f32,
+  start: f32,
+  soft: f32,
+  dark: f32,
+}
+@group(0) @binding(1) var<storage, read> segments: array<Segment>;
+
+// One triangle that covers the canvas.
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
 }
 
-@group(0) @binding(0) var<uniform> u: Uniforms;
-// The page, premultiplied: what the whole ribbon passes over, then what stays
-// in front of the ribbon until it loops.
-@group(0) @binding(1) var under: texture_2d<f32>;
-@group(0) @binding(2) var over: texture_2d<f32>;
+fn bezier(s: Segment, t: f32) -> vec2f {
+  let m = 1.0 - t;
+  return m * m * s.p1 + 2.0 * m * t * s.cp + t * t * s.p2;
+}
+
+fn tangentAt(s: Segment, t: f32) -> vec2f {
+  let d = 2.0 * (1.0 - t) * (s.cp - s.p1) + 2.0 * t * (s.p2 - s.cp);
+  let l = length(d);
+  return select(vec2f(1.0, 0.0), d / l, l > 1e-6);
+}
+
+fn radiusAt(s: Segment, t: f32) -> f32 {
+  return mix(s.radius.x, s.radius.y, t);
+}
+
+// The round nib at t, as a distance from p: negative inside.
+fn valueAt(s: Segment, t: f32, p: vec2f) -> f32 {
+  return distance(p, bezier(s, t)) - radiusAt(s, t);
+}
+
+struct Hit {
+  covered: bool,
+  t: f32,
+  fmin: f32,
+}
+
+// The last stamp of a segment, from start back to 0, that covers p: the
+// march steps back by as much as the nib can move, or grow, without
+// reaching p. It goes on until p is deep enough under the nib for its edge,
+// as soft as the segment says.
+fn sweepSegment(s: Segment, p: vec2f, start: f32) -> Hit {
+  let owner = 0.5;
+  let slack = 0.125;
+  let enough = 0.5 - max(s.soft, 1.0);
+  let invL = 1.0 / max(s.speed + abs(s.radius.y - s.radius.x), 1e-4);
+  var hit = Hit(false, 0.0, 1e9);
+  var t = start;
+  var above = start;
+  for (var k = 0u; k < 2048u; k++) {
+    let v = valueAt(s, t, p);
+    hit.fmin = min(hit.fmin, v);
+    if (!hit.covered && v <= owner) {
+      hit.covered = true;
+      hit.t = start;
+      if (t < start) {
+        var lo = t;
+        var hi = above;
+        for (var it = 0; it < 14; it++) {
+          let mid = 0.5 * (lo + hi);
+          if (valueAt(s, mid, p) <= owner) {
+            lo = mid;
+          } else {
+            hi = mid;
+          }
+        }
+        hit.t = lo;
+      }
+    }
+    if ((hit.covered && hit.fmin <= enough) || t <= 0.0) {
+      break;
+    }
+    above = t;
+    let level = min(hit.fmin, owner) - slack;
+    t = max(t - (v - level) * invL, 0.0);
+  }
+  return hit;
+}
+
+struct Owner {
+  covered: bool,
+  // In the buffer.
+  segment: u32,
+  t: f32,
+  fmin: f32,
+  // How far along the path the owner is.
+  arc: f32,
+}
+
+struct Owners {
+  top: Owner,
+  under: Owner,
+}
+
+fn noOwner() -> Owner {
+  return Owner(false, 0u, 0.0, 1e9, 0.0);
+}
+
+// The segments from base in path order: the last chain of them that covers
+// the pixel is on top, the chain before it is under it.
+fn sweep(p: vec2f, base: u32) -> Owners {
+  var top = noOwner();
+  var under = noOwner();
+  var prevWithin = false;
+  var chainMin = 1e9;
+  var inChain = false;
+  for (var i = 0u; i <= u.endSegment; i++) {
+    let s = segments[base + i];
+    var within = false;
+    if (all(p >= s.lo) && all(p <= s.hi)) {
+      let h = sweepSegment(s, p, select(1.0, u.endT, i == u.endSegment));
+      within = h.fmin <= max(s.soft, 1.0);
+      if (!(within && prevWithin)) {
+        chainMin = 1e9;
+        inChain = false;
+      }
+      chainMin = min(chainMin, h.fmin);
+      if (inChain) {
+        top.fmin = chainMin;
+      }
+      if (h.covered) {
+        if (!inChain) {
+          under = top;
+        }
+        top = Owner(true, base + i, h.t, chainMin, mix(s.arc.x, s.arc.y, h.t));
+        inChain = true;
+      }
+    } else {
+      inChain = false;
+    }
+    prevWithin = within;
+  }
+  return Owners(top, under);
+}
 
 const LAB_TO_LMS = mat3x3f(
   1.0, 1.0, 1.0,
@@ -184,167 +268,145 @@ const LMS_TO_RGB = mat3x3f(
   0.2309699292, -0.3413193965, 1.7076147010
 );
 
-fn oklabToSrgb(lab: vec3f) -> vec3f {
+// The hue at h along the path, blended in Oklab between the stops around
+// it, in linear sRGB. The last stop is the first one again.
+fn pigment(h: f32) -> vec3f {
+  let x = fract(h);
+  var lab = u.stops[0].xyz;
+  for (var i = 1; i < STOPS; i++) {
+    let a = u.stops[i - 1];
+    let b = u.stops[i];
+    if (x >= a.w && x <= b.w) {
+      lab = mix(a.xyz, b.xyz, (x - a.w) / max(b.w - a.w, 1e-4));
+    }
+  }
   let lms = LAB_TO_LMS * lab;
-  let rgb = saturate(LMS_TO_RGB * (lms * lms * lms));
+  return saturate(LMS_TO_RGB * (lms * lms * lms));
+}
+
+// Highlights roll off into white instead of clipping each channel.
+fn shoulder(c: vec3f) -> vec3f {
+  let knee = 0.8;
+  let over = max(c - vec3f(knee), vec3f(0.0));
+  let rolled = vec3f(knee) + (1.0 - knee) * (vec3f(1.0) - exp(-over / (1.0 - knee)));
+  let soft = select(rolled, c, c <= vec3f(knee));
+  // What a channel cannot hold spills into the others: bright hues whiten.
+  let spill = max(max(c.r, c.g), c.b) - max(max(soft.r, soft.g), soft.b);
+  return min(soft + vec3f(0.6 * max(spill, 0.0)), vec3f(1.0));
+}
+
+fn encode(rgb: vec3f) -> vec3f {
+  let c = saturate(rgb);
   return mix(
-    12.92 * rgb,
-    1.055 * pow(rgb, vec3f(1.0 / 2.4)) - 0.055,
-    step(vec3f(0.0031308), rgb)
+    12.92 * c,
+    1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055,
+    step(vec3f(0.0031308), c)
   );
 }
 
-// The stops are evenly spaced on a cycle: the last one blends back into the
-// first, and each one weighs by how close it is to t.
-fn pigment(t: f32) -> vec3f {
-  let x = fract(t) * f32(STOPS);
-  var lab = vec3f(0.0);
-  for (var i = 0; i < STOPS; i++) {
-    let gap = abs(x - f32(i));
-    lab += u.stops[i].xyz * max(1.0 - min(gap, f32(STOPS) - gap), 0.0);
+// Where p is across the ribbon, from the spine, in radii. The owner is the
+// last stamp over p, which p is at the back of: what is behind it is inside
+// the ribbon, except before the first stamp of a stroke, in its round cap.
+fn across(o: Owner, p: vec2f) -> vec2f {
+  let s = segments[o.segment];
+  let q = p - bezier(s, o.t);
+  let tangent = tangentAt(s, o.t);
+  var side = q - tangent * min(dot(q, tangent), 0.0);
+  if (s.start > 0.5 && dot(p - s.p1, tangentAt(s, 0.0)) < 0.0) {
+    side = p - s.p1;
   }
-  return oklabToSrgb(lab);
+  return side / radiusAt(s, o.t);
 }
 
-// One triangle that covers the canvas.
-@vertex
-fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
-  let corners = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-  return vec4f(corners[index], 0.0, 1.0);
+// The ribbon as a tube of colored glass, settling into the flat colors of
+// the logo. Linear light.
+fn shade(o: Owner, p: vec2f) -> vec3f {
+  let s = segments[o.segment];
+  var side = across(o, p);
+  side /= max(length(side), 1.0);
+  let tangent = tangentAt(s, o.t);
+  let lean = dot(side, vec2f(-tangent.y, tangent.x));
+  let gloss = 1.0 - u.flatten;
+
+  // The hue along the path, leaning toward the next one on one side of the
+  // ribbon and the previous one on the other, as a gradient of the logo
+  // would across a stroke.
+  let hue = mix(s.hue.x, s.hue.y, o.t) + 0.025 * lean * gloss;
+  let color = pigment(hue);
+  if (gloss <= 0.0) {
+    return color;
+  }
+
+  // The tube as the camera sees it: its normal faces the eye on the spine
+  // and leans away toward the edges, whichever way the tube runs.
+  let normal = vec3f(side, sqrt(max(1.0 - dot(side, side), 0.0)));
+  // How thick the tube is in front of p: one on the spine, none at the edge.
+  let thick = normal.z;
+
+  // Light through the glass: the further it goes, the deeper the color.
+  let body = pow(max(color, vec3f(1e-3)), vec3f(mix(0.45, 1.35, thick)));
+  let light = normalize(LIGHT);
+  let halfway = normalize(light + vec3f(0.0, 0.0, 1.0));
+  let facing = dot(normal, light);
+  // Light wraps around the tube: glass is never dark on its far side.
+  let diffuse = saturate((facing + 0.6) / 1.6);
+  var lit = body * (0.55 + 0.6 * diffuse);
+  // A sharp highlight on the glass, and a broad sheen.
+  let h = max(dot(normal, halfway), 0.0);
+  lit += vec3f(0.55 * pow(h, 60.0) + 0.08 * pow(h, 6.0));
+  // At grazing angles the rim takes the hue that follows, pearly.
+  let rim = pow(1.0 - thick, 3.0);
+  lit = mix(lit, pigment(hue + 0.08) * 1.15, 0.45 * rim);
+  return mix(color, shoulder(lit), gloss);
 }
 
-// The ribbon read as a round tube: the normal faces the viewer on the spine
-// and leans away from it toward the edges. The side turned away from the
-// light slides toward the shadow tint, the side facing it lifts toward the
-// highlight.
-fn pearl(side: vec2f, t: f32) -> vec3f {
-  let across = side / max(length(side), 1.0);
-  let normal = vec3f(across, sqrt(max(1.0 - dot(across, across), 0.0)));
-  let facing = dot(normal, normalize(u.light.xyz));
-  var color = pigment(t / f32(SAMPLES - 1) + u.ribbon.z);
-  color = mix(mix(color, u.shadow.xyz, u.light.w), color, smoothstep(-0.8, 0.7, facing));
-  return mix(color, u.highlight.xyz, pow(max(facing, 0.0), 2.5) * u.shadow.w);
+fn coverage(o: Owner) -> f32 {
+  return select(0.0, saturate(0.5 - o.fmin), o.covered);
+}
+
+// The shadow is softer the higher the tube: its nib is wider by half its
+// softness, which fades in over the whole of it.
+fn shadowCoverage(o: Owner) -> f32 {
+  let s = segments[o.segment];
+  let soft = max(s.soft, 1.0);
+  let cover = saturate((0.5 - o.fmin) / soft) * s.dark;
+  return select(0.0, cover, o.covered);
 }
 
 @fragment
 fn fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let p = position.xy;
-  let below = textureLoad(under, vec2i(p), 0);
-  let above = textureLoad(over, vec2i(p), 0);
-  let radius = 0.5 * u.ribbon.x;
-  let end = u.ribbon.y;
-  let pixel = u.ribbon.w;
-  let turn = u.highlight.w;
-
-  // The ribbon is the union of the capsules around the stretches of its
-  // spine: p is in it if one of them has a point within its radius of p.
-  // That holds whatever the bend, even one tighter than the ribbon is wide.
-  //
-  // Where two stretches meet, as inside a fold, each says something else of
-  // p: where it is across the ribbon, and how far along. Every stretch
-  // weighs in by how deep p is under its surface, so that one takes over
-  // from the other within a few pixels instead of at a line.
-  //
-  // Where the ribbon crosses itself, nothing is to be blended: one strand is
-  // over the other. So there are two accounts of p: one by the stretches
-  // before the turn of the loop, one by those after it. Around the turn the
-  // two strands are one ribbon, and its stretches weigh in both accounts.
-  let blend = 0.08 * radius;
-  // How far p is from the surface of a strand: negative inside.
-  var nearest = array(1e9, 1e9);
-  var weight = array(0.0, 0.0);
-  // Where p is across a strand: zero on the spine, one at the edge.
-  var across = array(vec2f(0.0), vec2f(0.0));
-  // How far p is along the path, in samples.
-  var along = array(0.0, 0.0);
-  // A stretch matters to p as far as its shadow reaches.
-  let range = SHADOW_FAR * radius + 2.0 * pixel;
-  let last = i32(ceil(end));
-  // The first stretch after the turn. The strand that starts there has no
-  // round end: it is cut straight across, where the other one stops.
-  let after = i32(floor(turn)) + 1;
-  let cut = u.spine[after - 1].xy;
-  let behind = dot(p - cut, u.spine[after].xy - cut) < 0.0;
-  for (var g = 0; g < GROUPS; g++) {
-    let first = g * GROUP + 1;
-    if (first > last) {
-      break;
-    }
-    let around = u.groups[g];
-    if (distance(p, around.xy) > around.z + radius + range) {
-      continue;
-    }
-    let stop = min(first + GROUP, min(last + 1, SAMPLES));
-    for (var i = first; i < stop; i++) {
-      let a = u.spine[i - 1].xy;
-      let ab = u.spine[i].xy - a;
-      // How much of this stretch is drawn: all of it, except the last one,
-      // whose end is the round tip of the ribbon.
-      let reach = min(end - f32(i - 1), 1.0);
-      let h = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, reach);
-      let c = a + h * ab;
-      let d = distance(p, c) - radius;
-      if (d > range) {
-        continue;
-      }
-      if (i < after) {
-        nearest[0] = min(nearest[0], d);
-      } else if (i >= after + JOIN || !behind) {
-        nearest[1] = min(nearest[1], d);
-      }
-      let w = exp(-d / blend);
-      if (i < after + JOIN) {
-        weight[0] += w;
-        across[0] += w * (p - c) / radius;
-        along[0] += w * (f32(i - 1) + h);
-      }
-      if (i >= after - JOIN) {
-        weight[1] += w;
-        across[1] += w * (p - c) / radius;
-        along[1] += w * (f32(i - 1) + h);
-      }
-    }
+  let owners = sweep(p, 0u);
+  var dropped = 0.0;
+  var casters = Owners(noOwner(), noOwner());
+  if (u.lifted > 0.0) {
+    casters = sweep(p, u.count);
+    dropped = max(shadowCoverage(casters.top), shadowCoverage(casters.under));
   }
 
-  // How much of the pixel each strand covers. Premultiplied from here on.
-  let lower = saturate(0.5 - nearest[0] / pixel);
-  let upper = saturate(0.5 - nearest[1] / pixel);
-  var ribbon = vec4f(0.0);
-  if (lower > 0.0 && upper < 1.0) {
-    let t = along[0] / weight[0];
-    var color = pearl(across[0] / weight[0], t);
-    if (weight[1] > 0.0) {
-      // The strand that passes over this one casts a soft shadow on it,
-      // which reaches further on the side away from the light. There is
-      // none near the turn, where the two strands are one ribbon.
-      let outward = across[1] / weight[1];
-      let lee = 0.5 - 0.5 * dot(outward / max(length(outward), 1e-4), normalize(u.light.xy));
-      let reach = mix(SHADOW_NEAR, SHADOW_FAR, lee) * radius;
-      let shade = (1.0 - smoothstep(0.0, reach, nearest[1])) * smoothstep(0.0, 12.0, turn - t);
-      color = mix(color, color * u.shadow.xyz, SHADOW_DEPTH * shade);
+  // On the page, premultiplied: the shadow, then the ribbon over it.
+  var color = vec4f(0.0, 0.0, 0.0, u.shadow * dropped);
+  if (owners.under.covered) {
+    let deep = mix(1.0, 0.72, 1.0 - u.flatten);
+    let ink = vec4f(shade(owners.under, p) * deep, 1.0);
+    color = mix(color, ink, coverage(owners.under));
+  }
+  if (owners.top.covered) {
+    var ink = shade(owners.top, p);
+    // What comes later along the path is above: its shadow falls on this.
+    if (casters.top.covered && casters.top.arc > owners.top.arc + SELF) {
+      ink *= mix(1.0, 0.62, shadowCoverage(casters.top));
     }
-    ribbon = vec4f(color, 1.0) * lower;
+    color = mix(color, vec4f(ink, 1.0), coverage(owners.top));
   }
-  // The lower strand over one layer.
-  let base = ribbon + below * (1.0 - ribbon.a);
-  if (upper <= 0.0) {
-    return above + base * (1.0 - above.a);
-  }
-  // The other layer goes over the upper strand where it leaves the turn, as
-  // it does over the lower one, and under it further on. Both orders give the
-  // same pixel where that layer is empty: the two strands join without a seam.
-  let t = along[1] / weight[1];
-  let strand = vec4f(pearl(across[1] / weight[1], t), 1.0) * upper;
-  let front = above + (strand + base * (1.0 - upper)) * (1.0 - above.a);
-  let back = strand + (above + base * (1.0 - above.a)) * (1.0 - upper);
-  return mix(front, back, smoothstep(0.0, RISE, t - turn));
+  return vec4f(encode(color.rgb / max(color.a, 1e-4)) * color.a, color.a);
 }
 `;
 
 const srgbToLinear = (c: number) =>
   c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 
-// The palettes are #RRGGBB colors.
+// The hues are #RRGGBB colors.
 const parseHex = (color: string) =>
   [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16) / 255);
 
@@ -360,114 +422,205 @@ const srgbToOklab = (color: string) => {
   ];
 };
 
+const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
 const easeInOutCubic = (t: number) =>
   t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-
-// Where the easing reaches the end of the intro, and how fast it goes there
-// compared to the intro at a constant speed.
-const JOIN = Math.cbrt(INTRO / 4);
-const JOIN_SPEED = (12 * JOIN * JOIN * INTRO_MS) / (DRAW_MS * INTRO);
-
-/** How much of the ribbon is drawn after some milliseconds, from 0 to 1. */
-const reveal = (elapsed: number) => {
-  if (elapsed < INTRO_MS) {
-    // Fast at first, slowing down to the speed of what follows.
-    const s = elapsed / INTRO_MS;
-    return (
-      INTRO * (JOIN_SPEED * s + (1 - JOIN_SPEED) * (1 - Math.pow(1 - s, 3)))
-    );
-  }
-  return easeInOutCubic(Math.min(JOIN + (elapsed - INTRO_MS) / DRAW_MS, 1));
+const easeInOutSine = (t: number) => (1 - Math.cos(Math.PI * t)) / 2;
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
 };
 
-/**
- * The waypoints of the ribbon for a canvas: the folds around its center,
- * joined to a lead-in from beyond the left edge and a lead-out past the right
- * one, so that the ribbon always bleeds off both sides.
- */
-const waypoints = (width: number, height: number, scale: number) => {
-  const cx = width / 2;
-  const cy = height / 2;
-  const reach = RIBBON_WIDTH * scale;
-  const gap = 260 * scale;
-  const first = cx + FOLDS[0][0] * scale;
-  const lastFold = cx + FOLDS[FOLDS.length - 1][0] * scale;
-  const left = Math.min(-reach, first - gap);
-  const right = Math.max(width + reach, lastFold + gap);
-  return [
-    [left - 420 * scale, cy - 150 * scale],
-    [left, cy - 40 * scale],
-    [(left + first) / 2, cy + 85 * scale],
-    ...FOLDS.map(([x, y]) => [cx + x * scale, cy + y * scale]),
-    [(right + lastFold) / 2, cy - 55 * scale],
-    [right, cy + 60 * scale],
-    [right + 420 * scale, cy + 190 * scale],
-  ];
-};
+type Point = [number, number];
+type Quad = [Point, Point, Point];
+type Cubic = [Point, Point, Point, Point];
 
-/** How far a waypoint is from its place at a time, at scale 1. */
-const sway = (x: number, y: number, elapsed: number) => [
-  SWAY * Math.sin((2 * Math.PI * elapsed) / SWAY_MS[0] + 0.004 * x + 0.003 * y),
-  SWAY * Math.cos((2 * Math.PI * elapsed) / SWAY_MS[1] + 0.003 * x - 0.005 * y),
+const lerp = (a: Point, b: Point, t: number): Point => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
 ];
+const near = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1;
 
 /**
- * Writes SAMPLES points at even distances along the Catmull-Rom spline
- * through some waypoints, as x, y and two zeros each. The first and the last
- * waypoint only steer the tangents at the ends.
- *
- * Returns the sample at which the spline goes through the waypoint `turn`.
+ * A cubic as SPLIT quadratics: each piece of it, cut with de Casteljau, by
+ * the quadratic that leaves and arrives at its ends as close as it can.
  */
-const sampleSpine = (
-  points: number[][],
-  turn: number,
-  out: Float32Array,
-  offset: number
-) => {
-  // The spline as many short lines, and how far along each of them starts.
-  const count = (points.length - 3) * STEPS + 1;
-  const fine = new Float32Array(count * 2);
-  const lengths = new Float32Array(count);
-  for (let i = 0; i < count; i++) {
-    const span = Math.min(Math.floor(i / STEPS), points.length - 4);
-    const [p0, p1, p2, p3] = points.slice(span, span + 4);
-    const s = i / STEPS - span;
-    const r = 1 - s;
-    for (let axis = 0; axis < 2; axis++) {
-      // The same curve as a cubic Bézier from p1 to p2.
-      const b1 = p1[axis] + (p2[axis] - p0[axis]) / 6;
-      const b2 = p2[axis] - (p3[axis] - p1[axis]) / 6;
-      fine[i * 2 + axis] =
-        r * r * r * p1[axis] +
-        3 * r * r * s * b1 +
-        3 * r * s * s * b2 +
-        s * s * s * p2[axis];
-    }
-    if (i > 0) {
-      lengths[i] =
-        lengths[i - 1] +
-        Math.hypot(
-          fine[i * 2] - fine[i * 2 - 2],
-          fine[i * 2 + 1] - fine[i * 2 - 1]
-        );
-    }
+const toQuads = ([p0, c1, c2, p3]: Cubic): Quad[] => {
+  const quads: Quad[] = [];
+  let rest: Point[] = [p0, c1, c2, p3];
+  for (let piece = SPLIT; piece > 0; piece--) {
+    const t = 1 / piece;
+    const [a, b, c, d] = rest;
+    const ab = lerp(a, b, t);
+    const bc = lerp(b, c, t);
+    const cd = lerp(c, d, t);
+    const abc = lerp(ab, bc, t);
+    const bcd = lerp(bc, cd, t);
+    const end = lerp(abc, bcd, t);
+    quads.push([
+      a,
+      [
+        (3 * (ab[0] + abc[0]) - a[0] - end[0]) / 4,
+        (3 * (ab[1] + abc[1]) - a[1] - end[1]) / 4,
+      ],
+      end,
+    ]);
+    rest = [end, bcd, cd, d];
   }
-  const total = lengths[count - 1];
-  let k = 0;
-  for (let i = 0; i < SAMPLES; i++) {
-    const at = (i / (SAMPLES - 1)) * total;
-    while (k < count - 2 && lengths[k + 1] < at) {
-      k++;
-    }
-    const f = (at - lengths[k]) / (lengths[k + 1] - lengths[k] || 1);
-    out[offset + i * 4] = fine[k * 2] + f * (fine[k * 2 + 2] - fine[k * 2]);
-    out[offset + i * 4 + 1] =
-      fine[k * 2 + 1] + f * (fine[k * 2 + 3] - fine[k * 2 + 1]);
-  }
-  return (lengths[(turn - 1) * STEPS] / total) * (SAMPLES - 1);
+  return quads;
 };
 
-/** The size of the canvas in CSS pixels, and how to draw in it. */
+/**
+ * The cubics of a stroke of the wordmark: its absolute M and C commands, the
+ * only ones it uses. A move within a stroke starts where the last curve ended.
+ */
+const parseStroke = (path: string) => {
+  const tokens = path.match(/[MC]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) ?? [];
+  const cubics: Cubic[] = [];
+  let at = 0;
+  let command = "";
+  let current: Point = [0, 0];
+  const next = (): Point => [
+    parseFloat(tokens[at++]),
+    parseFloat(tokens[at++]),
+  ];
+  while (at < tokens.length) {
+    if (/^[MC]$/i.test(tokens[at])) {
+      command = tokens[at++];
+    }
+    if (command === "M") {
+      current = next();
+      command = "";
+    } else if (command === "C") {
+      const c1 = next();
+      const c2 = next();
+      const to = next();
+      cubics.push([current, c1, c2, to]);
+      current = to;
+    } else {
+      throw new Error(`Unexpected path data at ${tokens[at]}.`);
+    }
+  }
+  return cubics;
+};
+
+const quadLength = ([a, b, c]: Quad) => {
+  let length = 0;
+  let last = a;
+  for (let i = 1; i <= 16; i++) {
+    const t = i / 16;
+    const point = lerp(lerp(a, b, t), lerp(b, c, t), t);
+    length += Math.hypot(point[0] - last[0], point[1] - last[1]);
+    last = point;
+  }
+  return length;
+};
+
+/** The dot of the i as quadratics: a small circle, from its top, clockwise. */
+const dotQuads = () => {
+  const quads: Quad[] = [];
+  const pieces = 8;
+  const reach = DOT_RING / Math.cos(Math.PI / pieces);
+  const at = (angle: number, r: number): Point => [
+    dot.x + r * Math.cos(angle),
+    dot.y + r * Math.sin(angle),
+  ];
+  for (let i = 0; i < pieces; i++) {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / pieces;
+    const b = a + (2 * Math.PI) / pieces;
+    quads.push([at(a, DOT_RING), at((a + b) / 2, reach), at(b, DOT_RING)]);
+  }
+  return quads;
+};
+
+interface Piece {
+  quad: Quad;
+  // Along the path, as the brush times it.
+  arc: [number, number];
+  hue: [number, number];
+  start: boolean;
+}
+
+/**
+ * The pieces of the brush in the order it draws them, in the units of the
+ * wordmark: the strokes, with the dot of the i dabbed once its stem is
+ * down.
+ */
+const path = (() => {
+  const strokeQuads = strokes.map((stroke) => parseStroke(stroke).map(toQuads));
+  const written = strokeQuads
+    .flat(2)
+    .reduce((sum, quad) => sum + quadLength(quad), 0);
+  // The hue of the dot is the one of the top of the i: the quad that starts
+  // closest to it.
+  let along = 0;
+  let dotHue = 0;
+  let closest = Infinity;
+  for (const quad of strokeQuads.flat(2)) {
+    const gap = Math.hypot(quad[0][0] - dot.x, quad[0][1] - dot.y);
+    if (gap < closest) {
+      closest = gap;
+      dotHue = along / written;
+    }
+    along += quadLength(quad);
+  }
+  const pieces: Piece[] = [];
+  let arc = 0;
+  let hue = 0;
+  strokeQuads.forEach((cubics) => {
+    cubics.forEach((quads, c) => {
+      quads.forEach((quad, q) => {
+        const length = quadLength(quad);
+        pieces.push({
+          quad,
+          arc: [arc, arc + length],
+          hue: [hue, hue + length / written],
+          start: c === 0 && q === 0,
+        });
+        arc += length;
+        hue += length / written;
+      });
+      if (near(quads[SPLIT - 1][2], [dot.after.x, dot.after.y])) {
+        dotQuads().forEach((quad, k) => {
+          pieces.push({
+            quad,
+            arc: [arc, arc + DOT_TIME / 8],
+            hue: [dotHue, dotHue],
+            start: k === 0,
+          });
+          arc += DOT_TIME / 8;
+        });
+      }
+    });
+  });
+  return {
+    pieces,
+    ends: pieces.map((piece) => piece.arc[1]),
+    total: arc,
+  };
+})();
+const COUNT = path.pieces.length;
+
+/** Where the scene is at a time since the start. */
+const sceneAt = (elapsed: number) => {
+  const writing = clamp01(elapsed / WRITE_MS);
+  const turn = clamp01(elapsed / TURN_MS);
+  // One ease over the whole turn, its fastest a little past the middle.
+  const turned = easeInOutSine(Math.pow(turn, 1.2));
+  // The glass settles once the word is written, and is done as the page
+  // faces the viewer.
+  const settle = WRITE_MS / TURN_MS;
+  return {
+    // How far along the path the brush is.
+    tip: path.total * easeInOutSine(writing),
+    tilt: TILT * (1 - turned),
+    hover: HOVER * (1 - turned),
+    flatten: easeInOutSine(clamp01((turn - settle) / (1 - settle))),
+    done: elapsed >= TURN_MS,
+  };
+};
+
+/** The size of the title in CSS pixels, and how to draw in it. */
 export interface RibbonLayout {
   width: number;
   height: number;
@@ -477,22 +630,9 @@ export interface RibbonLayout {
   still: boolean;
 }
 
-/**
- * Fills the two layers: what the ribbon passes over, then what stays in front
- * of it until it loops. Both are rgba8unorm textures the size of the canvas,
- * in device pixels, read as premultiplied.
- */
-export type DrawLayers = (
-  queue: GPUQueue,
-  under: GPUTexture,
-  over: GPUTexture
-) => void;
-
 export interface Ribbon {
-  /** A new layout: a resize, another theme. The layers are drawn again. */
+  /** A new layout: a resize, another theme. */
   update(layout: RibbonLayout): void;
-  /** Draws the layers again: the page changed. */
-  paint(): void;
   destroy(): void;
 }
 
@@ -510,7 +650,7 @@ const prepare = async (): Promise<Shared> => {
   const device = await adapter.requestDevice();
   const format = navigator.gpu.getPreferredCanvasFormat();
   const module = device.createShaderModule({ code: shader });
-  const pipeline = device.createRenderPipeline({
+  const pipeline = await device.createRenderPipelineAsync({
     layout: "auto",
     vertex: { module },
     fragment: { module, targets: [{ format }] },
@@ -524,10 +664,26 @@ const prepare = async (): Promise<Shared> => {
 // over it.
 let shared: Promise<Shared> | null = null;
 
+// The fields of the uniforms, in floats.
+const AT = {
+  flatten: 0,
+  endSegment: 2,
+  endT: 3,
+  shadow: 4,
+  count: 5,
+  lifted: 6,
+  stops: 8,
+};
+
+/**
+ * Draws the wordmark into two canvases of the same size, one over the
+ * other: the ribbon into a WebGPU one, the grid of the page under it into a
+ * 2D one.
+ */
 export const mountRibbon = async (
   canvas: HTMLCanvasElement,
-  initial: RibbonLayout,
-  drawLayers?: DrawLayers
+  sketch: HTMLCanvasElement,
+  initial: RibbonLayout
 ): Promise<Ribbon> => {
   shared ??= prepare().catch((error: unknown) => {
     shared = null;
@@ -536,92 +692,180 @@ export const mountRibbon = async (
   const { device, format, pipeline } = await shared;
   const context = canvas.getContext("webgpu")!;
   context.configure({ device, format, alphaMode: "premultiplied" });
+  const pen = sketch.getContext("2d")!;
 
-  // Four vectors, the palette, the circles of the groups and the spine.
-  const uniforms = new Float32Array((4 + STOPS + GROUPS + SAMPLES) * 4);
-  const GROUPS_AT = (4 + STOPS) * 4;
-  const SPINE_AT = GROUPS_AT + GROUPS * 4;
+  const uniforms = new ArrayBuffer((AT.stops + STOPS * 4) * 4);
+  const floats = new Float32Array(uniforms);
+  const words = new Uint32Array(uniforms);
   const buffer = device.createBuffer({
     size: uniforms.byteLength,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
+  // The ribbon, then its shadow.
+  const data = new Float32Array(2 * COUNT * SEGMENT_STRIDE);
+  const segments = device.createBuffer({
+    size: data.byteLength,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  });
+  const bindings = device.createBindGroup({
+    layout: pipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer } },
+      { binding: 1, resource: { buffer: segments } },
+    ],
+  });
+  HUES.forEach(([at, color], i) => {
+    floats.set([...srgbToOklab(color), at], AT.stops + i * 4);
+  });
+  words[AT.count] = COUNT;
 
   let layout = initial;
-  // The two layers: behind the ribbon and in front of it.
-  let layers: GPUTexture[] = [];
-  let bindings: GPUBindGroup | null = null;
-  // The waypoints of the ribbon for this layout, and the scale of its folds.
-  let anchors: number[][] = [];
-  let scale = 1;
-  let started = performance.now();
-  // When the last frame was drawn, and whether the ribbon was still drawing
-  // itself in it.
-  let painted = 0;
-  let drawing = true;
+  const started = performance.now();
   let request = 0;
   let alive = true;
+  // The size of the title in pixels, within the canvases that bleed past it.
+  let title = { width: 1, height: 1 };
 
-  // The palette and the light, and where the ribbon goes in this layout.
-  const writeScene = (width: number, height: number) => {
-    scale = Math.min(height / DESIGN_HEIGHT, width / DESIGN_WIDTH);
-    const look = layout.dark ? looks.dark : looks.light;
-    uniforms.set([RIBBON_WIDTH * scale, 0, 0, layout.pixelRatio], 0);
-    uniforms.set([...LIGHT, look.depth], 4);
-    uniforms.set([...look.shadow, look.sheen], 8);
-    uniforms.set([...look.highlight, 0], 12);
-    look.colors.forEach((color, i) => {
-      uniforms.set(srgbToOklab(color), 16 + i * 4);
-    });
-    anchors = waypoints(width, height, scale);
+  /**
+   * The camera at a tilt of the page: from a point of the wordmark, in its
+   * units, and a height above the page, to the pixels of the canvases, with
+   * how much nearer things look larger there.
+   */
+  const camera = (tilt: number) => {
+    const scale = Math.min(
+      title.width / VIEW_BOX.width,
+      title.height / VIEW_BOX.height
+    );
+    const anchor = [
+      VIEW_BOX.x + VIEW_BOX.width / 2,
+      VIEW_BOX.y + VIEW_BOX.height / 2,
+    ];
+    const center = [canvas.width / 2, canvas.height / 2];
+    const focal = FOCAL * title.width;
+    const [c, s] = [Math.cos(tilt), Math.sin(tilt)];
+    // The page turns around the x axis, its top away from the viewer.
+    return ([u, v]: Point, height = 0) => {
+      const x = (u - anchor[0]) * scale;
+      const y = (v - anchor[1]) * scale;
+      const z = height * scale;
+      const k = focal / Math.max(focal - (y * s + z * c), 1);
+      return {
+        at: [center[0] + x * k, center[1] + (y * c - z * s) * k] as Point,
+        k: k * scale,
+      };
+    };
   };
 
-  // The spine of the ribbon at a time: the waypoints wherever the sway has
-  // them, the points at even distances along the path through them, and a
-  // circle around every group of stretches.
-  const writeSpine = (elapsed: number) => {
-    const cx = canvas.width / 2;
-    const cy = canvas.height / 2;
-    const points = layout.still
-      ? anchors
-      : anchors.map(([x, y]) => {
-          const [dx, dy] = sway((x - cx) / scale, (y - cy) / scale, elapsed);
-          return [x + dx * scale, y + dy * scale];
-        });
-    // The folds come after the three waypoints of the lead-in.
-    uniforms[15] = sampleSpine(points, 3 + TURN, uniforms, SPINE_AT);
-    for (let g = 0; g < GROUPS; g++) {
-      const from = SPINE_AT + g * GROUP * 4;
-      const to = SPINE_AT + Math.min((g + 1) * GROUP, SAMPLES - 1) * 4;
-      let left = Infinity;
-      let top = Infinity;
-      let right = -Infinity;
-      let bottom = -Infinity;
-      for (let at = from; at <= to; at += 4) {
-        left = Math.min(left, uniforms[at]);
-        right = Math.max(right, uniforms[at]);
-        top = Math.min(top, uniforms[at + 1]);
-        bottom = Math.max(bottom, uniforms[at + 1]);
-      }
-      const x = (left + right) / 2;
-      const y = (top + bottom) / 2;
-      let reach = 0;
-      for (let at = from; at <= to; at += 4) {
-        reach = Math.max(
-          reach,
-          Math.hypot(uniforms[at] - x, uniforms[at + 1] - y)
+  /** The ribbon above the page, and its shadow on it. */
+  const place = (tilt: number, hover: number, dark: number) => {
+    const project = camera(tilt);
+    const soft = 1 + SOFTNESS * hover * project([0, 0]).k;
+    path.pieces.forEach((piece, index) => {
+      const ribbon = piece.quad.map((point) => project(point, hover));
+      const shadow = piece.quad.map(([u, v]) =>
+        project([u + hover * LIGHT_SLOPE.x, v + hover * LIGHT_SLOPE.y])
+      );
+      const write = (
+        slot: number,
+        projected: { at: Point; k: number }[],
+        grow: number,
+        edge: number
+      ) => {
+        const [p1, cp, p2] = projected.map(({ at }) => at);
+        const r1 = RADIUS * projected[0].k + grow;
+        const r2 = RADIUS * projected[2].k + grow;
+        const reach = Math.max(r1, r2) + edge + 1;
+        data.set(
+          [
+            ...p1,
+            ...cp,
+            ...p2,
+            Math.min(p1[0], cp[0], p2[0]) - reach,
+            Math.min(p1[1], cp[1], p2[1]) - reach,
+            Math.max(p1[0], cp[0], p2[0]) + reach,
+            Math.max(p1[1], cp[1], p2[1]) + reach,
+            ...piece.arc,
+            ...piece.hue,
+            r1,
+            r2,
+            2 *
+              Math.max(
+                Math.hypot(cp[0] - p1[0], cp[1] - p1[1]),
+                Math.hypot(p2[0] - cp[0], p2[1] - cp[1])
+              ),
+            piece.start ? 1 : 0,
+            edge,
+            dark,
+          ],
+          slot * SEGMENT_STRIDE
         );
-      }
-      uniforms.set([x, y, reach], GROUPS_AT + g * 4);
-    }
+      };
+      write(index, ribbon, 0, 1);
+      write(COUNT + index, shadow, soft / 2, soft);
+    });
   };
 
-  const render = () => {
-    const elapsed = layout.still ? 0 : performance.now() - started;
-    const drawn = layout.still ? 1 : reveal(elapsed);
-    writeSpine(elapsed);
-    uniforms[1] = drawn * (SAMPLES - 1);
-    uniforms[2] = elapsed / DRIFT_MS;
+  /** The grid of the page, in perspective, fading toward its edges. */
+  const grid = (tilt: number, elapsed: number) => {
+    const { width, height } = sketch;
+    pen.setTransform(1, 0, 0, 1, 0, 0);
+    pen.clearRect(0, 0, width, height);
+    const project = camera(tilt);
+    const scale = Math.min(
+      title.width / VIEW_BOX.width,
+      title.height / VIEW_BOX.height
+    );
+    const step = VIEW_BOX.width / GRID.columns;
+    const arm = (GRID.arm * layout.pixelRatio) / scale;
+    const reach = {
+      x: (VIEW_BOX.width * (1 + 2 * CANVAS_BLEED.x)) / 2,
+      y: (VIEW_BOX.height * (1 + 2 * CANVAS_BLEED.y)) / 2,
+    };
+    const cx = VIEW_BOX.x + VIEW_BOX.width / 2;
+    const cy = VIEW_BOX.y + VIEW_BOX.height / 2;
+    const shown =
+      (layout.dark ? GRID.alpha.dark : GRID.alpha.light) *
+      smoothstep(0, 600, elapsed);
+    pen.lineWidth = layout.pixelRatio;
+    pen.strokeStyle = layout.dark ? "#ffffff" : "#000000";
+    const columns = Math.ceil(reach.x / step);
+    const rows = Math.ceil(reach.y / step);
+    for (let i = -columns; i <= columns; i++) {
+      for (let j = -rows; j <= rows; j++) {
+        const u = cx + i * step;
+        const v = cy + j * step;
+        const r = Math.hypot((u - cx) / reach.x, (v - cy) / reach.y);
+        const alpha = shown * (1 - smoothstep(0.3, 0.8, r));
+        if (alpha <= 0.005) {
+          continue;
+        }
+        pen.globalAlpha = alpha;
+        pen.beginPath();
+        pen.moveTo(...project([u - arm, v - arm]).at);
+        pen.lineTo(...project([u + arm, v + arm]).at);
+        pen.moveTo(...project([u + arm, v - arm]).at);
+        pen.lineTo(...project([u - arm, v + arm]).at);
+        pen.stroke();
+      }
+    }
+    pen.globalAlpha = 1;
+  };
+
+  const render = (elapsed: number) => {
+    const scene = sceneAt(elapsed);
+    place(scene.tilt, scene.hover, 1 - scene.flatten);
+    floats[AT.flatten] = scene.flatten;
+    // Once the tube is on the page, it casts no shadow: no need to sweep it.
+    floats[AT.lifted] = scene.hover > 0 && scene.flatten < 1 ? 1 : 0;
+    // The piece the brush is in, and how far along it.
+    const { tip } = scene;
+    let end = path.ends.findIndex((at) => at >= tip);
+    end = end < 0 ? COUNT - 1 : end;
+    const from = end > 0 ? path.ends[end - 1] : 0;
+    words[AT.endSegment] = end;
+    floats[AT.endT] = clamp01((tip - from) / (path.ends[end] - from));
     device.queue.writeBuffer(buffer, 0, uniforms);
+    device.queue.writeBuffer(segments, 0, data);
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
@@ -633,89 +877,61 @@ export const mountRibbon = async (
         },
       ],
     });
-    pass.setPipeline(pipeline);
-    pass.setBindGroup(0, bindings);
-    pass.draw(3);
+    if (tip > 0) {
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindings);
+      pass.draw(3);
+    }
     pass.end();
     device.queue.submit([encoder.finish()]);
-    return drawn < 1;
+    grid(scene.tilt, elapsed);
+    return scene.done;
   };
 
-  // Every frame while the ribbon draws itself, then fewer of them: the sway
-  // and the drift of the colors are slow.
+  // Every frame until the word lies flat; then the last frame stays.
   const loop = () => {
     if (!alive) {
       return;
     }
-    const now = performance.now();
-    if (drawing || now - painted >= SWAY_FRAME_MS) {
-      drawing = render();
-      painted = now;
-    }
-    if (!layout.still) {
+    const elapsed = layout.still ? Infinity : performance.now() - started;
+    if (!render(elapsed)) {
       request = requestAnimationFrame(loop);
-    }
-  };
-
-  const paint = () => {
-    if (alive && drawLayers && layers.length === 2) {
-      drawLayers(device.queue, layers[0], layers[1]);
     }
   };
 
   const update = (next: RibbonLayout) => {
     layout = next;
-    const width = Math.max(1, Math.round(next.width * next.pixelRatio));
-    const height = Math.max(1, Math.round(next.height * next.pixelRatio));
-    if (canvas.width !== width || canvas.height !== height || !bindings) {
-      canvas.width = width;
-      canvas.height = height;
-      layers.forEach((texture) => texture.destroy());
-      // Transparent until the page draws into them.
-      layers = [0, 1].map(() =>
-        device.createTexture({
-          size: [width, height],
-          format: "rgba8unorm",
-          usage:
-            GPUTextureUsage.COPY_DST |
-            GPUTextureUsage.TEXTURE_BINDING |
-            GPUTextureUsage.RENDER_ATTACHMENT,
-        })
-      );
-      bindings = device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer } },
-          { binding: 1, resource: layers[0].createView() },
-          { binding: 2, resource: layers[1].createView() },
-        ],
-      });
+    floats[AT.shadow] = next.dark ? PAGE_SHADOW.dark : PAGE_SHADOW.light;
+    title = {
+      width: next.width * next.pixelRatio,
+      height: next.height * next.pixelRatio,
+    };
+    const width = Math.max(
+      1,
+      Math.round(title.width * (1 + 2 * CANVAS_BLEED.x))
+    );
+    const height = Math.max(
+      1,
+      Math.round(title.height * (1 + 2 * CANVAS_BLEED.y))
+    );
+    for (const target of [canvas, sketch]) {
+      target.width = width;
+      target.height = height;
     }
-    paint();
-    writeScene(width, height);
     cancelAnimationFrame(request);
     // Whatever the time since the last frame, this layout gets one now.
-    drawing = true;
     loop();
   };
 
-  started = performance.now();
   update(initial);
 
   return {
     update,
-    paint: () => {
-      paint();
-      // The layers changed: a still ribbon has no loop to show them.
-      if (layout.still) {
-        render();
-      }
-    },
     destroy: () => {
       alive = false;
       cancelAnimationFrame(request);
-      layers.forEach((texture) => texture.destroy());
       buffer.destroy();
+      segments.destroy();
     },
   };
 };
