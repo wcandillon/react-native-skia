@@ -1,10 +1,8 @@
 import fs from "fs";
 import path from "path";
 
-import { BlendMode, FontWeight, ImageFormat, PointMode } from "../types";
-import type { SkCanvas, Skia, SkSurface } from "../types";
-import type { JsiSkCanvas } from "../web/JsiSkCanvas";
-import { JsiSkTextStyle } from "../web/JsiSkTextStyle";
+import { BlendMode, ImageFormat, PointMode } from "../types";
+import type { Skia, SkSurface } from "../types";
 
 import { setupSkia } from "./setup";
 
@@ -41,8 +39,6 @@ const makeGradientImage = (Skia: Skia, size = 64) => {
   return surface.makeImageSnapshot();
 };
 
-const ckRef = (canvas: SkCanvas) => (canvas as JsiSkCanvas).ref;
-
 describe("Zero is a valid value", () => {
   describe("Canvas", () => {
     it("drawColor honors BlendMode.Clear", async () => {
@@ -53,10 +49,26 @@ describe("Zero is a valid value", () => {
       expect(await rgbaAt(surface)).toEqual([0, 0, 0, 0]);
     });
 
-    it("drawPatch forwards BlendMode.Clear", () => {
-      const { Skia, canvas, CanvasKit } = setupSkia(4, 4);
-      const spy = jest.spyOn(ckRef(canvas), "drawPatch");
-      const cubics = Array.from({ length: 12 }, (_, i) => ({ x: i, y: i }));
+    // The mode of a patch and an atlas combines their colors with the shader
+    // (or the atlas): with BlendMode.Clear, they draw nothing.
+    it("drawPatch forwards BlendMode.Clear", async () => {
+      const { Skia, canvas, surface } = setupSkia(4, 4);
+      // A patch over the whole canvas: its four corners and the control
+      // points of its edges, clockwise from the top left.
+      const cubics = [
+        [0, 0],
+        [1, 0],
+        [3, 0],
+        [4, 0],
+        [4, 1],
+        [4, 3],
+        [4, 4],
+        [3, 4],
+        [1, 4],
+        [0, 4],
+        [0, 3],
+        [0, 1],
+      ].map(([x, y]) => ({ x, y }));
       canvas.drawPatch(
         cubics,
         [
@@ -69,14 +81,12 @@ describe("Zero is a valid value", () => {
         BlendMode.Clear,
         Skia.Paint()
       );
-      expect(spy).toHaveBeenCalledTimes(1);
-      expect(spy.mock.calls[0][3]).toBe(CanvasKit.BlendMode.Clear);
-      spy.mockRestore();
+      surface.flush();
+      expect(await rgbaAt(surface, 2, 2)).toEqual([0, 0, 0, 0]);
     });
 
-    it("drawAtlas forwards BlendMode.Clear", () => {
-      const { Skia, canvas, CanvasKit } = setupSkia(4, 4);
-      const spy = jest.spyOn(ckRef(canvas), "drawAtlas");
+    it("drawAtlas forwards BlendMode.Clear", async () => {
+      const { Skia, canvas, surface } = setupSkia(4, 4);
       const image = makeGradientImage(Skia, 8);
       canvas.drawAtlas(
         image,
@@ -86,25 +96,8 @@ describe("Zero is a valid value", () => {
         BlendMode.Clear,
         [Skia.Color("red")]
       );
-      expect(spy).toHaveBeenCalledTimes(1);
-      expect(spy.mock.calls[0][4]).toBe(CanvasKit.BlendMode.Clear);
-      spy.mockRestore();
-    });
-
-    it("drawAtlas forwards BlendMode.Clear when colors are omitted", () => {
-      const { Skia, canvas, CanvasKit } = setupSkia(4, 4);
-      const spy = jest.spyOn(ckRef(canvas), "drawAtlas");
-      const image = makeGradientImage(Skia, 8);
-      canvas.drawAtlas(
-        image,
-        [Skia.XYWHRect(0, 0, 8, 8)],
-        [Skia.RSXform(1, 0, 0, 0)],
-        Skia.Paint(),
-        BlendMode.Clear
-      );
-      expect(spy).toHaveBeenCalledTimes(1);
-      expect(spy.mock.calls[0][4]).toBe(CanvasKit.BlendMode.Clear);
-      spy.mockRestore();
+      surface.flush();
+      expect(await rgbaAt(surface, 2, 2)).toEqual([0, 0, 0, 0]);
     });
 
     it("drawPatch works with omitted optional arguments", () => {
@@ -140,36 +133,6 @@ describe("Zero is a valid value", () => {
       // Quality 0 used to be dropped and fall back to the encoder default,
       // which produced the same bytes as quality 100.
       expect(lowest.byteLength).toBeLessThan(highest.byteLength);
-    });
-  });
-
-  describe("TextStyle", () => {
-    it("keeps FontWeight.Invisible", () => {
-      const style = JsiSkTextStyle.toTextStyle({
-        fontStyle: { weight: FontWeight.Invisible },
-      });
-      expect(style.fontStyle?.weight).toEqual({ value: FontWeight.Invisible });
-    });
-
-    it("keeps zero-valued enums", () => {
-      const style = JsiSkTextStyle.toTextStyle({
-        decorationStyle: 0,
-        textBaseline: 0,
-        fontStyle: { slant: 0, width: 1 },
-      });
-      expect(style.decorationStyle).toEqual({ value: 0 });
-      expect(style.textBaseline).toEqual({ value: 0 });
-      expect(style.fontStyle?.slant).toEqual({ value: 0 });
-      expect(style.fontStyle?.width).toEqual({ value: 1 });
-    });
-
-    it("leaves unset fields undefined", () => {
-      const style = JsiSkTextStyle.toTextStyle({ fontStyle: {} });
-      expect(style.decorationStyle).toBeUndefined();
-      expect(style.textBaseline).toBeUndefined();
-      expect(style.fontStyle?.slant).toBeUndefined();
-      expect(style.fontStyle?.weight).toBeUndefined();
-      expect(style.fontStyle?.width).toBeUndefined();
     });
   });
 

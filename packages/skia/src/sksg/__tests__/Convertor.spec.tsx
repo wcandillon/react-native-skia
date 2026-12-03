@@ -20,9 +20,9 @@ import { Recorder, disposeRecording } from "../Recorder/Recorder";
 const makeSharedValue = <T,>(value: T) =>
   ({ _isReanimatedSharedValue: true, value }) as unknown as SharedValue<T>;
 
-// CanvasKit (emscripten) objects expose isDeleted() on their WASM handle.
-const isDeleted = (obj: unknown) =>
-  (obj as { ref: { isDeleted: () => boolean } }).ref.isDeleted();
+// The objects of the web API (HostObject) let go of their pointer once
+// disposed.
+const isDeleted = (obj: unknown) => (obj as { pointer: number }).pointer === 0;
 
 const lastProps = <T,>(recorder: Recorder) =>
   recorder.commands[recorder.commands.length - 1].props as T;

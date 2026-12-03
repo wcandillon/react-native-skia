@@ -1,14 +1,13 @@
-import type { CanvasKit, MaskFilter } from "canvaskit-wasm";
-
 import type { SkMaskFilter } from "../types";
 
-import { HostObject } from "./Host";
+import type { WebContext } from "./Host";
+import { RefHostObject } from "./Host";
 
 export class JsiSkMaskFilter
-  extends HostObject<MaskFilter, "MaskFilter">
+  extends RefHostObject<"MaskFilter">
   implements SkMaskFilter
 {
-  constructor(CanvasKit: CanvasKit, ref: MaskFilter) {
-    super(CanvasKit, ref, "MaskFilter");
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "MaskFilter");
   }
 }

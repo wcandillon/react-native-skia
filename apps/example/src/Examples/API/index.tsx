@@ -44,9 +44,6 @@ import { AtlasExample } from "./AtlasExample";
 import { Web } from "./Web";
 import { WebLayout } from "./WebLayout";
 import { WebGLContexts } from "./WebGLContexts";
-import { WebGLLifecycle } from "./WebGLLifecycle";
-import { WebMemory } from "./WebMemory";
-import { WebOffscreen } from "./WebOffscreen";
 
 const Stack = createStackNavigator<Routes>();
 
@@ -346,27 +343,6 @@ export const API = () => {
         component={WebGLContexts}
         options={{
           title: "🔥 WebGL Contexts",
-        }}
-      />
-      <Stack.Screen
-        name="WebGLLifecycle"
-        component={WebGLLifecycle}
-        options={{
-          title: "♻️ WebGL Lifecycle",
-        }}
-      />
-      <Stack.Screen
-        name="WebMemory"
-        component={WebMemory}
-        options={{
-          title: "💧 WASM Memory",
-        }}
-      />
-      <Stack.Screen
-        name="WebOffscreen"
-        component={WebOffscreen}
-        options={{
-          title: "🧱 Offscreen Surfaces",
         }}
       />
     </Stack.Navigator>

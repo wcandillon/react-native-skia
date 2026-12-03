@@ -1,22 +1,44 @@
-import type { CanvasKit, Rect } from "canvaskit-wasm";
+import type { SkRect } from "../types";
 
-import type { SkHostRect, SkRect } from "../types";
-
+import type { WebContext } from "./Host";
 import { BaseHostObject } from "./Host";
 
-export class JsiSkRect
-  extends BaseHostObject<Rect, "Rect">
-  implements SkHostRect
-{
-  static fromValue(CanvasKit: CanvasKit, rect: SkRect) {
+/** A rect lives in JS: left, top, right, bottom. */
+export class JsiSkRect extends BaseHostObject<"Rect"> implements SkRect {
+  readonly ref: Float32Array;
+
+  /** Left, top, right and bottom, for a call into wasm. */
+  static fromValue(rect: SkRect): Float32Array {
     if (rect instanceof JsiSkRect) {
       return rect.ref;
     }
-    return CanvasKit.XYWHRect(rect.x, rect.y, rect.width, rect.height);
+    return Float32Array.of(
+      rect.x,
+      rect.y,
+      rect.x + rect.width,
+      rect.y + rect.height
+    );
   }
 
-  constructor(CanvasKit: CanvasKit, ref: Rect) {
-    super(CanvasKit, ref, "Rect");
+  static fromLTRB(
+    ctx: WebContext,
+    left: number,
+    top: number,
+    right: number,
+    bottom: number
+  ) {
+    return new JsiSkRect(ctx, left, top, right - left, bottom - top);
+  }
+
+  constructor(
+    ctx: WebContext,
+    x: number,
+    y: number,
+    width: number,
+    height: number
+  ) {
+    super(ctx, "Rect");
+    this.ref = Float32Array.of(x, y, x + width, y + height);
   }
 
   setXYWH(x: number, y: number, width: number, height: number): void {

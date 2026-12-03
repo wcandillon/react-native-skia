@@ -117,7 +117,7 @@ export class SkiaGPUUnavailableError extends SkiaError {
 }
 
 /** What a {@link SkiaSurfaceUnavailableError} could not get. */
-export type SkiaSurfaceContext = "webgl" | "graphics" | "2d";
+export type SkiaSurfaceContext = "webgl" | "webgpu" | "graphics" | "2d";
 
 /**
  * The browser would not give a drawing surface to render or present with:

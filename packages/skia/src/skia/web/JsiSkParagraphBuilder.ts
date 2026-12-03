@@ -1,12 +1,4 @@
 import type {
-  CanvasKit,
-  InputColor,
-  Paint,
-  ParagraphBuilder,
-  TextStyle,
-} from "canvaskit-wasm";
-
-import type {
   SkParagraphBuilder,
   SkParagraph,
   SkTextStyle,
@@ -14,82 +6,86 @@ import type {
 } from "../types";
 import { PlaceholderAlignment, TextBaseline } from "../types";
 
+import type { WebContext } from "./Host";
 import { HostObject } from "./Host";
 import { JsiSkParagraph } from "./JsiSkParagraph";
-import { JsiSkTextStyle } from "./JsiSkTextStyle";
-import { JsiSkPaint } from "./JsiSkPaint";
+import { JsiSkTextStyle, StyleEncoding } from "./JsiSkTextStyle";
 
 export class JsiSkParagraphBuilder
-  extends HostObject<ParagraphBuilder, "ParagraphBuilder">
+  extends HostObject<"ParagraphBuilder">
   implements SkParagraphBuilder
 {
-  constructor(CanvasKit: CanvasKit, ref: ParagraphBuilder) {
-    super(CanvasKit, ref, "ParagraphBuilder");
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "ParagraphBuilder", (p) =>
+      ctx.module._sk_rn_paragraph_builder_delete(p)
+    );
+  }
+
+  private get b() {
+    return HostObject.fromValue(this);
   }
 
   addPlaceholder(
-    width: number | undefined = 0,
-    height: number | undefined = 0,
-    alignment: PlaceholderAlignment | undefined = PlaceholderAlignment.Baseline,
-    baseline: TextBaseline | undefined = TextBaseline.Alphabetic,
-    offset: number | undefined = 0
+    width = 0,
+    height = 0,
+    alignment = PlaceholderAlignment.Baseline,
+    baseline = TextBaseline.Alphabetic,
+    offset = 0
   ): SkParagraphBuilder {
-    this.ref.addPlaceholder(
+    this.ctx.module._sk_rn_paragraph_builder_add_placeholder(
+      this.b,
       width,
       height,
-      { value: alignment },
-      { value: baseline },
+      alignment,
+      baseline,
       offset
     );
     return this;
   }
+
   addText(text: string): SkParagraphBuilder {
-    this.ref.addText(text);
+    const { module, scratch } = this.ctx;
+    scratch.reset();
+    const pointer = scratch.text(text);
+    module._sk_rn_paragraph_builder_add_text(this.b, pointer, scratch.length);
     return this;
   }
 
   build(): SkParagraph {
-    return new JsiSkParagraph(this.CanvasKit, this.ref.build());
+    return new JsiSkParagraph(
+      this.ctx,
+      this.ctx.module._sk_rn_paragraph_builder_build(this.b)
+    );
   }
 
   reset(): void {
-    this.ref.reset();
+    this.ctx.module._sk_rn_paragraph_builder_reset(this.b);
   }
 
   pushStyle(
     style: SkTextStyle,
-    foregroundPaint?: SkPaint | undefined,
-    backgroundPaint?: SkPaint | undefined
+    foregroundPaint?: SkPaint,
+    backgroundPaint?: SkPaint
   ): SkParagraphBuilder {
-    const textStyle: TextStyle = JsiSkTextStyle.toTextStyle(style);
-    if (foregroundPaint || backgroundPaint) {
-      // Due the canvaskit API not exposing textStyle methods,
-      // we set the default paint color to black for the foreground
-      // and transparent for the background
-      const fg: Paint = foregroundPaint
-        ? JsiSkPaint.fromValue(foregroundPaint)
-        : this.makePaint(textStyle.color ?? Float32Array.of(0, 0, 0, 1));
-      const bg: Paint = backgroundPaint
-        ? JsiSkPaint.fromValue(backgroundPaint)
-        : this.makePaint(
-            textStyle.backgroundColor ?? Float32Array.of(0, 0, 0, 0)
-          );
-      this.ref.pushPaintStyle(new this.CanvasKit.TextStyle(textStyle), fg, bg);
-    } else {
-      this.ref.pushStyle(new this.CanvasKit.TextStyle(textStyle));
-    }
-
+    const { module, scratch } = this.ctx;
+    scratch.reset();
+    const encoding = new StyleEncoding();
+    JsiSkTextStyle.encode(style, encoding);
+    const { values, strings } = encoding.write(this.ctx);
+    this.ctx.check(
+      module._sk_rn_paragraph_builder_push(
+        this.b,
+        values,
+        strings,
+        HostObject.fromValueOrNull(foregroundPaint),
+        HostObject.fromValueOrNull(backgroundPaint)
+      )
+    );
     return this;
   }
 
   pop(): SkParagraphBuilder {
-    this.ref.pop();
+    this.ctx.module._sk_rn_paragraph_builder_pop(this.b);
     return this;
-  }
-
-  private makePaint(color: InputColor) {
-    const paint = new this.CanvasKit.Paint();
-    paint.setColor(color);
-    return paint;
   }
 }

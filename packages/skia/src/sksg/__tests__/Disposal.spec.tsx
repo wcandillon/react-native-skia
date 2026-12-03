@@ -6,9 +6,9 @@ import { createDrawingContext } from "../Recorder/DrawingContext";
 import type { SkPaint } from "../../skia/types";
 import { TileMode } from "../../skia/types";
 
-// CanvasKit (emscripten) objects expose isDeleted() on their WASM handle.
-const isDeleted = (obj: unknown) =>
-  (obj as { ref: { isDeleted: () => boolean } }).ref.isDeleted();
+// The objects of the web API (HostObject) let go of their pointer once
+// disposed.
+const isDeleted = (obj: unknown) => (obj as { pointer: number }).pointer === 0;
 
 describe("Disposal", () => {
   it("deletes renderer-created objects at the end of the frame", () => {

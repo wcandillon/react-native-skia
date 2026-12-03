@@ -1,14 +1,13 @@
-import type { CanvasKit, ColorFilter } from "canvaskit-wasm";
-
 import type { SkColorFilter } from "../types";
 
-import { HostObject } from "./Host";
+import type { WebContext } from "./Host";
+import { RefHostObject } from "./Host";
 
 export class JsiSkColorFilter
-  extends HostObject<ColorFilter, "ColorFilter">
+  extends RefHostObject<"ColorFilter">
   implements SkColorFilter
 {
-  constructor(CanvasKit: CanvasKit, ref: ColorFilter) {
-    super(CanvasKit, ref, "ColorFilter");
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "ColorFilter");
   }
 }
