@@ -1,3 +1,4 @@
+import { describeSkipsWasm } from "../../../__tests__/setup";
 import { surface } from "../setup";
 
 const MAGIC_BYTES = {
@@ -17,7 +18,10 @@ const IMAGE_INFO_BASE = {
   colorType: 4, // ColorType.RGBA_8888,
 };
 
-describe("Image Encoding", () => {
+// skia-wasm does not encode images on the web yet: with SKIA_BACKEND=wasm,
+// the tests encode with a helper of their own (__tests__/TestImages.ts),
+// which these tests would only check.
+describeSkipsWasm("Image Encoding", () => {
   it("SkImage.encodeToBase64: check WEBP format by magic bytes sequence UklGR...", async () => {
     const result = await surface.eval(
       (Skia, ctx) => {
