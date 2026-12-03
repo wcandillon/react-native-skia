@@ -165,10 +165,10 @@ export function Hero() {
           ))}
         {mode === "stroke" && <Stroke />}
       </h1>
-      <p className="max-w-xl text-lg text-fd-muted-foreground">
-        High performance 2D graphics for React Native on iOS, Android, macOS,
-        and the Web. Zero-copy interop with WebGPU, 3D scenes, and video and
-        camera pipelines.
+      <p className="max-w-xl text-balance text-lg text-fd-muted-foreground">
+        High performance 2D graphics for mobile, desktop, and web.
+        <br />
+        Powered by WebGPU.
       </p>
       <div className="flex flex-row flex-wrap justify-center gap-3">
         <Link
