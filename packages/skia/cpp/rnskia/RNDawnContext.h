@@ -531,7 +531,9 @@ public:
       skgpu::graphite::Recorder *recorder,
       skgpu::graphite::SyncToCpu syncToCpu = skgpu::graphite::SyncToCpu::kNo) {
     const bool inserted = submitRecording(recorder, std::nullopt, syncToCpu);
-    if (recorder != nullptr && recorder == threadSlot().recorder.get()) {
+    if (recorder != nullptr &&
+        (recorder == threadSlot().recorder.get() ||
+         recorder == uploadSlot().recorder.get())) {
       trimThreadIfDue();
     }
     return inserted;
