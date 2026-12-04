@@ -175,7 +175,9 @@ public:
     return JsiSkColor::createCtor()(runtime, thisValue, arguments, count);
   }
   JSI_HOST_FUNCTION(purgeGpuResources) {
-    // The recorders of this thread, which only it may touch, then Dawn.
+    // Release cached image textures back to their upload recorders first, then
+    // purge this thread's recorders (including its upload recorder), then Dawn.
+    ImageProvider::invalidateAll();
     DawnContext::purgeThreadRecorders();
     RNSkGpuPurge::request();
     return jsi::Value::undefined();
