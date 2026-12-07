@@ -62,3 +62,6 @@ buck-out/
 
 # Per-machine editor state (the launch configuration is shared).
 .vscode/settings.json
+
+# Copied from the root before packing (see prepack)
+packages/skia/README.md
