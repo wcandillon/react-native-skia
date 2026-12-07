@@ -76,10 +76,9 @@ export class WebGLRenderer implements Renderer {
       );
     }
     this.shared = shared;
-    // Wide gamut, like the shared drawing buffer the frame comes from (see
-    // SharedWebGLContext); ignored where unsupported, which then converts
-    // the frame to sRGB.
-    const ctx = canvas.getContext("2d", { colorSpace: "display-p3" });
+    // sRGB, like the shared drawing buffer the frame comes from (see
+    // SharedWebGLContext).
+    const ctx = canvas.getContext("2d", { colorSpace: "srgb" });
     if (!ctx) {
       throw new SkiaSurfaceUnavailableError(
         "Could not create a 2D context",
