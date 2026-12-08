@@ -69,8 +69,7 @@ protected:
     if (skiaView == nullptr) {
       return;
     }
-    manager->setSkiaView(skiaView->getNativeId(), nullptr);
-    manager->unregisterSkiaView(skiaView->getNativeId());
+    manager->unregisterSkiaView(skiaView->getNativeId(), skiaView.get());
   }
 
   virtual jni::local_ref<jni::JArrayInt> getBitmap(int width, int height) {
