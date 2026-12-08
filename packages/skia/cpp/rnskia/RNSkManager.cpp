@@ -50,8 +50,12 @@ void RNSkManager::registerSkiaView(size_t nativeId,
   _viewApi->registerSkiaView(nativeId, std::move(view));
 }
 
-void RNSkManager::unregisterSkiaView(size_t nativeId) {
-  _viewApi->unregisterSkiaView(nativeId);
+void RNSkManager::unregisterSkiaView(size_t nativeId, const RNSkView *view) {
+  _viewApi->unregisterSkiaView(nativeId, view);
+}
+
+void RNSkManager::detachSkiaView(size_t nativeId, const RNSkView *view) {
+  _viewApi->detachSkiaView(nativeId, view);
 }
 
 void RNSkManager::setSkiaView(size_t nativeId, std::shared_ptr<RNSkView> view) {

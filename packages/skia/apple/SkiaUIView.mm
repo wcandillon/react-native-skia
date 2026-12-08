@@ -72,7 +72,7 @@
 
     auto manager = _manager.lock();
     if (_nativeId != 0 && manager != nullptr) {
-      manager->setSkiaView(_nativeId, nullptr);
+      manager->detachSkiaView(_nativeId, _impl->getDrawView().get());
     }
 
     _impl = nullptr;
@@ -103,7 +103,8 @@
 - (void)unregisterView {
   auto manager = _manager.lock();
   if (manager != nullptr && _nativeId != 0) {
-    manager->unregisterSkiaView(_nativeId);
+    manager->unregisterSkiaView(
+        _nativeId, _impl != nullptr ? _impl->getDrawView().get() : nullptr);
   }
 }
 

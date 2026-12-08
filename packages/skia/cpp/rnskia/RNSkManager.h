@@ -44,7 +44,9 @@ public:
    * Unregisters the RNSkView from the list of registered views
    * @param nativeId Native view Id
    */
-  void unregisterSkiaView(size_t nativeId);
+  void unregisterSkiaView(size_t nativeId, const RNSkView *view);
+
+  void detachSkiaView(size_t nativeId, const RNSkView *view);
 
   /**
    Sets the view pointed to by nativeId to the provided value.
