@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -90,12 +91,12 @@ public:
     }
     // A recorder of its own: the surface may be drawn into on another thread
     // than this one (see RNSkSurfaceRecorder).
-    std::shared_ptr<RNSkSurfaceRecorder> recorder;
+    std::optional<RNSkSurfaceRecorder::Made> made;
     sk_sp<SkSurface> surface;
     try {
-      recorder = RNSkSurfaceRecorder::Make(width, height);
-      surface =
-          dawn->MakeOffscreen(width, height, useP3ColorSpace, recorder->get());
+      made.emplace(RNSkSurfaceRecorder::Make(width, height));
+      surface = dawn->MakeOffscreen(width, height, useP3ColorSpace,
+                                    made->recorder->get());
     } catch (const std::exception &) {
       surface = nullptr;
     }
@@ -108,9 +109,9 @@ public:
                                     std::to_string(width) + "x" +
                                     std::to_string(height) + " surface");
     }
-    return makeJsiObject(
-        runtime, std::make_shared<JsiSkSurface>(
-                     getContext(), std::move(surface), std::move(recorder)));
+    return makeJsiObject(runtime, std::make_shared<JsiSkSurface>(
+                                      getContext(), std::move(surface),
+                                      std::move(made->recorder)));
   }
 
   // Pointer-based texture interop with react-native-webgpu, the surface
@@ -141,11 +142,11 @@ public:
       throw SkiaErrors::validation("MakeFromGPUTexture: the texture needs the "
                                    "RENDER_ATTACHMENT usage");
     }
-    std::shared_ptr<RNSkSurfaceRecorder> recorder;
+    std::optional<RNSkSurfaceRecorder::Made> made;
     sk_sp<SkSurface> surface;
     try {
-      recorder = RNSkSurfaceRecorder::Make(width, height);
-      surface = dawn->MakeSurfaceFromTexture(texture, recorder->get());
+      made.emplace(RNSkSurfaceRecorder::Make(width, height));
+      surface = dawn->MakeSurfaceFromTexture(texture, made->recorder->get());
     } catch (const std::exception &) {
       surface = nullptr;
     }
@@ -158,9 +159,9 @@ public:
           "MakeFromGPUTexture: the texture cannot be drawn into: it must be "
           "made on the shared device, in a format Skia renders to");
     }
-    return makeJsiObject(
-        runtime, std::make_shared<JsiSkSurface>(
-                     getContext(), std::move(surface), std::move(recorder)));
+    return makeJsiObject(runtime, std::make_shared<JsiSkSurface>(
+                                      getContext(), std::move(surface),
+                                      std::move(made->recorder)));
   }
 
   size_t getMemoryPressure() override { return 2048; }
