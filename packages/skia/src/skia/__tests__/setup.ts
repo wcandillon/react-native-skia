@@ -1,17 +1,18 @@
-import { LoadSkiaWeb } from "../../web/LoadSkiaWeb";
-import { Skia } from "../types";
-import { JsiSkApi } from "../web";
+import type { Skia as SkiaApi } from "../types";
+import { WASM, loadTestSkia } from "../../__tests__/TestSkia";
 
-let Skia: ReturnType<typeof JsiSkApi>;
+let Skia: SkiaApi;
 
 beforeAll(async () => {
-  await LoadSkiaWeb();
-  Skia = JsiSkApi(global.CanvasKit);
+  Skia = await loadTestSkia();
 });
 
 export const setupSkia = (width = 256, height = 256) => {
   expect(Skia).toBeDefined();
-  const surface = Skia.Surface.MakeRaster(width, height)!;
+  // skia-wasm draws with Graphite: its surfaces are on the GPU.
+  const surface = WASM
+    ? Skia.Surface.MakeOffscreen(width, height)!
+    : Skia.Surface.MakeRaster(width, height)!;
   expect(surface).toBeDefined();
   const canvas = surface.getCanvas();
   expect(canvas).toBeDefined();

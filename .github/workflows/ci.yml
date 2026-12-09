@@ -1,5 +1,5 @@
 name: Run CI
-# Pushes to main/next only run the cheap ubuntu jobs (lint, test, test-web,
+# Pushes to main/next only run the cheap ubuntu jobs (lint, test, test-wasm, test-web,
 # build-library), the Android build (with its emulator and device runs on main
 # only), the SwiftPM build, the Apple SDK check, and (on main only) the macOS
 # build. The native builds and the emulator/simulator runs happen on pull
@@ -75,6 +75,30 @@ jobs:
       - name: Test the C++ helpers
         working-directory: packages/skia
         run: yarn test-cpp
+
+  # The tests of the API on skia-wasm (Skia Graphite compiled to wasm), which
+  # the web does not draw with yet: Dawn's bindings for Node need a GPU
+  # adapter, and the runner has none. lavapipe, Mesa's software Vulkan
+  # driver, provides one.
+  test-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
+        with:
+          submodules: recursive
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install a software Vulkan driver (lavapipe)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
+      - name: Test on skia-wasm
+        working-directory: packages/skia
+        run: yarn test:wasm
 
   test-web:
     runs-on: ubuntu-latest
