@@ -42,6 +42,7 @@ const { isAvailable, backend, device, description, error } = Skia.gpu;
 | `isAvailable` | Whether Skia can render on this device, right now |
 | `backend` | `"Vulkan"`, `"Metal"` or `"WebGL"`; empty when unavailable |
 | `vendor`, `architecture`, `device`, `description` | The adapter, in the terms of WebGPU's `GPUAdapterInfo` (native only) |
+| `isFallbackAdapter` | Whether the adapter is a software one, which renders on the CPU: an emulator without GPU acceleration (native only) |
 | `featureLevel` | The WebGPU feature level Skia renders at: `"core"`, or `"compatibility"` on a device without a core adapter (native only), see [the Vulkan section of the installation guide](/docs/getting-started/installation#vulkan) |
 | `error` | Why the GPU is unavailable; `null` when it is |
 | `lost` | The promise of the loss of the device, see [device loss](#device-loss) |
@@ -153,6 +154,34 @@ const Demo = () => {
 ```
 
 Code sharing the device with React Native WebGPU imports it again the same way, see [sharing the device](#sharing-the-device).
+
+### Errors
+
+`Skia.getGpuErrors()` returns the latest errors of the GPU device, oldest first: a call the device refused as invalid, the GPU out of memory, a failure of the driver.
+These are the errors WebGPU calls uncaptured.
+The device reports them to React Native Skia alone, so a device imported with React Native WebGPU gets no `uncapturederror` event for them, and they are otherwise only written to the native log.
+
+```tsx twoslash
+import { Skia } from "react-native-skia";
+
+for (const { type, message, count } of Skia.getGpuErrors()) {
+  console.log(`GPU error (${type}, ${count} times): ${message}`);
+}
+```
+
+| Property | Description |
+|:--|:--|
+| `id` | The rank of the entry among those of the process, from 1 |
+| `type` | `"validation"`, `"out-of-memory"`, `"internal"` or `"unknown"` |
+| `message` | The message of the GPU device, cut to 4096 bytes |
+| `count` | How many times in a row the error was reported |
+| `timestamp` | When it was last reported, in milliseconds since the epoch |
+
+The 32 latest entries are kept, and an error that repeats the latest one counts on that entry rather than as a new one.
+Read it to report what went wrong on a user's device, when a canvas stays blank or after [a device loss](#device-loss), and tell the new entries from one read to the next by their `id`.
+It covers every device React Native Skia creates, including the calls React Native WebGPU makes on [the shared device](#sharing-the-device).
+A release build skips the validation of its first device, which then reports no validation error.
+On the Web it returns an empty array.
 
 ### Pipeline compilation
 
