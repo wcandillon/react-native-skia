@@ -68,6 +68,14 @@ public:
     _slots[slot] = std::move(object);
   }
 
+  /**
+   * Binds to a slot the object another block binds to one of its own: both
+   * share it, as two copies of a block do.
+   */
+  void bind(int32_t slot, const ValueBlock &from, int32_t fromSlot) {
+    _slots[slot] = from._slots[fromSlot];
+  }
+
   /** Whether the block has the cells of `layout`, all of them. */
   bool covers(const ValueBlock &layout) const {
     return _words.size() == layout._words.size() &&

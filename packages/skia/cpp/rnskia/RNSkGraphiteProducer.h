@@ -41,7 +41,8 @@ class RNSkGraphiteTarget;
  * reads none, see Variables) and is not replayed before the mapper has read
  * them once (Recorder::isReady): the view keeps showing its previous frame
  * until then, one UI frame at most, rather than a frame with unset
- * properties.
+ * properties. A recording that replaces one reading the same shared values
+ * does not wait: it takes the values that one read last (see setRecorder).
  *
  * Pacing: the view's frame scheduler (rnsurface::FrameScheduler) lives here,
  * under the producer's lock, as its record side is called from these three
@@ -79,7 +80,11 @@ public:
   /**
    Takes ownership of the recorder (or releases it with nullptr). A recording
    without shared values is played once into a picture: nothing will ever
-   update it, and drawing a picture is cheaper than replaying commands. The
+   update it, and drawing a picture is cheaper than replaying commands. One
+   with shared values takes the values the recording it replaces read last
+   for them, when it can (see Recorder::inheritValues), and is replayed at
+   once; the updates of the mapper of that recording, until it stops, are
+   then read into this one. The
    recorder is owned here rather than by a JS wrapper: its commands hold
    every native resource the canvas draws (images, pictures, paths), and
    tying their lifetime to the garbage collector of a runtime that rarely
@@ -103,7 +108,8 @@ public:
   /**
    Reads the shared values on the calling runtime into the recorder and
    schedules a frame. Returns false when there is no recorder to update, or
-   another recording than recorderId (a stale mapper).
+   one that does not take the updates of recorderId (a stale mapper, see
+   Recorder::takesUpdatesOf).
    */
   bool applyUpdates(jsi::Runtime &runtime, double recorderId,
                     const jsi::Array &values);

@@ -239,13 +239,13 @@ protected:
                   std::move(_published), std::move(_cache)});
   }
 
-private:
   /** The block published last, or nullptr before the first read. */
   std::shared_ptr<const ValueBlock> publishedBlock() const {
     std::lock_guard<std::mutex> lock(_publishMutex);
     return _published;
   }
 
+private:
   /** The values to replay with, or nullptr when nothing is animated. */
   std::shared_ptr<const ValueBlock> publishedValues() const {
     if (!isAnimated()) {
