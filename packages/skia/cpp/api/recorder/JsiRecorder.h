@@ -100,6 +100,32 @@ public:
 
   JSI_HOST_FUNCTION(getId) { return jsi::Value(getObject()->id); }
 
+  /**
+   * (recorderId, slots): the recording this one replaces in its view, and
+   * for each shared value of this one, in the order of getSharedValues(),
+   * its index among the shared values of that recording, or -1 (see
+   * Recorder::setPredecessor).
+   */
+  JSI_HOST_FUNCTION(setPredecessor) {
+    if (count != 2 || !arguments[0].isNumber() || !arguments[1].isObject() ||
+        !arguments[1].asObject(runtime).isArray(runtime)) {
+      throw jsi::JSError(runtime,
+                         "setPredecessor: expected (recorderId: number, slots: "
+                         "number[])");
+    }
+    auto array = arguments[1].asObject(runtime).asArray(runtime);
+    const auto size = array.size(runtime);
+    std::vector<int32_t> slots;
+    slots.reserve(size);
+    for (size_t i = 0; i < size; i++) {
+      const auto slot = array.getValueAtIndex(runtime, i);
+      slots.push_back(slot.isNumber() ? static_cast<int32_t>(slot.asNumber())
+                                      : -1);
+    }
+    getObject()->setPredecessor(arguments[0].asNumber(), std::move(slots));
+    return jsi::Value::undefined();
+  }
+
   JSI_HOST_FUNCTION(saveGroup) {
     const jsi::Value *value = count > 0 ? &arguments[0] : nullptr;
     getObject()->saveGroup(runtime, value);
@@ -358,6 +384,8 @@ public:
     installHostMethod(runtime, prototype, "getSharedValues",
                       &JsiRecorder::getSharedValues);
     installHostMethod(runtime, prototype, "getId", &JsiRecorder::getId);
+    installHostMethod(runtime, prototype, "setPredecessor",
+                      &JsiRecorder::setPredecessor);
   }
 
   // The recorder itself is a small command list. The resources it references

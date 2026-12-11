@@ -113,6 +113,20 @@ void RNSkGraphiteProducer::setRecorder(std::shared_ptr<Recorder> recorder) {
     picture = recorder->makePicture();
     recorder = nullptr;
   }
+  if (recorder != nullptr) {
+    // The values the recording it replaces read last, for the shared values
+    // both read: the view draws this one now rather than once its mapper has
+    // run. Only this thread replaces the recording, so the one read here is
+    // the one replaced below.
+    std::shared_ptr<Recorder> previous;
+    {
+      std::lock_guard<std::mutex> lock(_mutex);
+      previous = _recorder;
+    }
+    if (previous != nullptr) {
+      recorder->inheritValues(*previous);
+    }
+  }
   replaceContent(std::move(recorder), std::move(picture), /* dirty= */ true);
 }
 
@@ -159,7 +173,7 @@ bool RNSkGraphiteProducer::hasContentLocked() const {
 bool RNSkGraphiteProducer::applyUpdatesTo(
     const std::shared_ptr<Recorder> &recorder, jsi::Runtime &runtime,
     double recorderId, const jsi::Array &values) {
-  if (recorder == nullptr || recorder->id != recorderId) {
+  if (recorder == nullptr || !recorder->takesUpdatesOf(recorderId)) {
     return false;
   }
   // The values are published for the next replay to draw with, which the
@@ -167,7 +181,10 @@ bool RNSkGraphiteProducer::applyUpdatesTo(
   // recording cannot read (invalid for its prop) leaves its property unset
   // and is reported here, once: an error escaping into the mapper would be
   // fatal and take the other mappers of that frame down with it.
-  if (auto error = recorder->readUpdates(runtime, values)) {
+  auto error = recorder->id == recorderId
+                   ? recorder->readUpdates(runtime, values)
+                   : recorder->readPredecessorUpdates(runtime, values);
+  if (error) {
     const auto message = "React Native Skia: a shared value could not be "
                          "read, its property stays unset: " +
                          *error;

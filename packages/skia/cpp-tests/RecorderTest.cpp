@@ -387,6 +387,147 @@ void testMissingChildren(jsi::Runtime &runtime) {
          "the rect without the displacement map is drawn");
 }
 
+// A recording that replaces another one in its view takes the values that
+// one read last, for the shared values both read (Recorder::inheritValues),
+// and the updates of its mapper from there on.
+void testInheritedValues(jsi::Runtime &runtime) {
+  Scene first(runtime, R"JS(
+    var x = sv(0);
+    var other = sv(0);
+    var position = sv({ x: 0 });
+    rect({ x: x, y: other, width: 10, height: 10, color: "red" });
+    rect({ x: { __sv: position, __key: "x" }, y: 30, width: 10, height: 10,
+           color: "red" });
+    globalThis.first = { id: recorder.getId(), x: x, other: other,
+                         position: position };
+    return { x: x, other: other, position: position,
+             values: recorder.getSharedValues() };
+  )JS");
+  // The slots of `first`: x, other, position.
+  const char *kReplacement = R"JS(
+    var first = globalThis.first;
+    rect({ x: first.other, y: 20, width: 10, height: 10, color: "red" });
+    rect({ x: first.x, y: 0, width: 10, height: 10, color: "blue" });
+    rect({ x: { __sv: first.position, __key: "x" }, y: 30, width: 10,
+           height: 10, color: "blue" });
+    recorder.setPredecessor(first.id, [1, 0, 2]);
+    return { values: recorder.getSharedValues() };
+  )JS";
+  {
+    Scene early(runtime, kReplacement);
+    expect(!early.recorder->inheritValues(*first.recorder),
+           "nothing is taken from a recording that has read nothing");
+    expect(!early.recorder->isReady(), "and the recording still waits");
+    expect(!early.recorder->takesUpdatesOf(first.recorder->id),
+           "and takes its own updates only");
+  }
+  first.set("x", "20");
+  first.set("other", "10");
+  first.set("position", "{ x: 20 }");
+  first.read();
+
+  Scene second(runtime, kReplacement);
+  expect(!second.recorder->isReady(), "a recording arrives without values");
+  expect(second.recorder->inheritValues(*first.recorder),
+         "it takes those of the recording it replaces");
+  expect(second.recorder->isReady(), "and is ready without a read");
+  expect(second.draw(25, 5) == SK_ColorBLUE,
+         "a value goes to the property the shared value drives here");
+  expect(second.draw(15, 25) == SK_ColorRED,
+         "whatever the order the shared values are read in");
+  expect(second.draw(25, 35) == SK_ColorBLUE, "a selector takes its key");
+  expect(first.draw(25, 15) == SK_ColorRED,
+         "the recording replaced is left as it was");
+
+  // The mapper of `first` still runs: its updates are for `second` too.
+  expect(second.recorder->takesUpdatesOf(first.recorder->id) &&
+             second.recorder->takesUpdatesOf(second.recorder->id) &&
+             !second.recorder->takesUpdatesOf(first.recorder->id + 100),
+         "it takes the updates of that recording and its own");
+  first.set("x", "30");
+  first.set("other", "0");
+  expect(
+      !second.recorder
+           ->readPredecessorUpdates(
+               runtime, first.get("values").asObject(runtime).asArray(runtime))
+           .has_value(),
+      "an update of the previous mapper reads");
+  expect(second.draw(35, 5) == SK_ColorBLUE &&
+             second.draw(5, 25) == SK_ColorRED,
+         "in the slot order of that recording");
+  expect(second.recorder->isReady(), "and leaves the recording ready");
+
+  // Its own mapper takes over, in its own slot order.
+  first.set("x", "0");
+  expect(!second.read().has_value() && second.draw(5, 5) == SK_ColorBLUE,
+         "its own updates read as before");
+
+  struct Case {
+    const char *script;
+    const char *what;
+  };
+  for (const auto &[script, what] : {
+           Case{R"JS(
+             rect({ x: globalThis.first.x, y: 0, width: 10, height: 10 });
+             return { values: recorder.getSharedValues() };
+           )JS",
+                "nothing is taken without a predecessor"},
+           Case{R"JS(
+             rect({ x: globalThis.first.x, y: 0, width: 10, height: 10 });
+             recorder.setPredecessor(globalThis.first.id + 100, [0]);
+             return { values: recorder.getSharedValues() };
+           )JS",
+                "nothing is taken from another recording than the predecessor"},
+           Case{R"JS(
+             rect({ x: globalThis.first.x, y: sv(0), width: 10, height: 10 });
+             recorder.setPredecessor(globalThis.first.id, [0, -1]);
+             return { values: recorder.getSharedValues() };
+           )JS",
+                "nothing is taken with a shared value the predecessor lacks"},
+           Case{R"JS(
+             rect({ x: 0, y: 0, width: 10, height: 10,
+                    color: globalThis.first.x });
+             recorder.setPredecessor(globalThis.first.id, [0]);
+             return { values: recorder.getSharedValues() };
+           )JS",
+                "nothing is taken for a type the predecessor does not read"},
+           Case{R"JS(
+             rect({ x: { __sv: globalThis.first.position, __key: "y" }, y: 0,
+                    width: 10, height: 10 });
+             recorder.setPredecessor(globalThis.first.id, [2]);
+             return { values: recorder.getSharedValues() };
+           )JS",
+                "nothing is taken for a key the predecessor does not read"},
+           Case{R"JS(
+             rect({ x: globalThis.first.x, y: 0, width: 10, height: 10 });
+             recorder.setPredecessor(globalThis.first.id, [7]);
+             return { values: recorder.getSharedValues() };
+           )JS",
+                "nothing is taken from a slot the predecessor does not have"},
+           Case{R"JS(
+             rect({ x: globalThis.first.x, y: 0, width: 10, height: 10 });
+             recorder.setPredecessor(globalThis.first.id, []);
+             return { values: recorder.getSharedValues() };
+           )JS",
+                "nothing is taken without a slot per shared value"},
+       }) {
+    Scene scene(runtime, script);
+    expect(!scene.recorder->inheritValues(*first.recorder) &&
+               !scene.recorder->isReady() &&
+               !scene.recorder->takesUpdatesOf(first.recorder->id),
+           what);
+  }
+
+  // A predecessor whose last read failed holds a value that is not the
+  // shared value's.
+  first.set("x", "'not a number'");
+  expect(first.read().has_value(), "the read of the predecessor fails");
+  Scene late(runtime, kReplacement);
+  expect(!late.recorder->inheritValues(*first.recorder) &&
+             !late.recorder->isReady(),
+         "nothing is taken from a recording whose read failed");
+}
+
 } // namespace
 
 int main() {
@@ -403,6 +544,7 @@ int main() {
   testPictureAfterMapper(runtime);
   testThrowingReplay(runtime);
   testMissingChildren(runtime);
+  testInheritedValues(runtime);
   if (failures > 0) {
     return 1;
   }

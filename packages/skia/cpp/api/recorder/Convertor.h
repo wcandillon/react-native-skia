@@ -132,9 +132,30 @@ bool writeValue(jsi::Runtime &runtime, const jsi::Value &value,
   }
 }
 
+/**
+ * Copies the value of a cell of one block into a cell of another, for two
+ * properties of the same type: what a recording takes from the one it
+ * replaces (see Recorder::inheritValues). A plain function per value type,
+ * like ValueWriter.
+ */
+using ValueCopier = void (*)(const ValueBlock &from, int32_t fromCell,
+                             ValueBlock &to, int32_t toCell);
+
+template <typename T>
+void copyValue(const ValueBlock &from, int32_t fromCell, ValueBlock &to,
+               int32_t toCell) {
+  if constexpr (Prop<T>::kNumeric) {
+    to.write(toCell, from.template read<T>(fromCell));
+  } else {
+    to.bind(toCell, from, fromCell);
+  }
+}
+
 /** What an update writes for a shared value: one entry per animated prop. */
 struct Binding {
   ValueWriter write;
+  /** Copies the cell from the block of another recording. */
+  ValueCopier copy;
   /** The cell of the property in the value block (see Prop). */
   int32_t cell;
   /** The cell of the version of the command (see Command::versionCell). */
@@ -184,8 +205,8 @@ public:
     if (version < 0) {
       version = _layout.allocate<uint64_t>(0);
     }
-    _bindings[slot].push_back({&writeValue<T>, prop.animate(_layout), version,
-                               key != nullptr,
+    _bindings[slot].push_back({&writeValue<T>, &copyValue<T>,
+                               prop.animate(_layout), version, key != nullptr,
                                key != nullptr ? *key : std::string()});
   }
 

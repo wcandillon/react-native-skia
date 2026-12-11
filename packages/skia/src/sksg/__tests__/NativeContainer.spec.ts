@@ -5,7 +5,8 @@
 // view owns the recording, that unmount leaves the view's last frame in place,
 // that offscreen rendering plays the recording into a picture, that the JS
 // thread reads no shared value (the mapper does, on the UI thread) except
-// for a snapshot, and that a recording that fails never throws out of
+// for a snapshot, that a recording tells the view where the one it replaces
+// read the same shared values, and that a recording that fails never throws out of
 // React's commit.
 
 type MockPicture = { dispose: jest.Mock };
@@ -13,6 +14,7 @@ type MockRecorder = {
   id: number;
   getId: () => number;
   getSharedValues: jest.Mock;
+  setPredecessor: jest.Mock;
   makePicture: jest.Mock;
   dispose: jest.Mock;
 };
@@ -55,6 +57,7 @@ const mockRecorder = (): MockRecorder => {
       return this.id;
     },
     getSharedValues: jest.fn(() => mockSharedValues),
+    setPredecessor: jest.fn(),
     makePicture: jest.fn(() => {
       const picture = { dispose: jest.fn() };
       mockPictures.push(picture);
@@ -185,6 +188,48 @@ describe("NativeContainer", () => {
       "recorder",
       mockRecorders[1]
     );
+  });
+
+  it("tells a recording where the one it replaces read its shared values", () => {
+    const a = { value: 0 };
+    const b = { value: 0 };
+    const c = { value: 0 };
+    mockSharedValues = [a, b];
+    const { SkiaViewApi, container } = setup();
+    container.redraw();
+    // Nothing to take values from: the first recording of the view.
+    expect(mockRecorders[0].setPredecessor).not.toHaveBeenCalled();
+    mockSharedValues = [b, c, a];
+    container.redraw();
+    expect(mockRecorders[1].setPredecessor).toHaveBeenCalledWith(0, [1, -1, 0]);
+    // Before the view is handed the recording, which reads it then.
+    expect(
+      mockRecorders[1].setPredecessor.mock.invocationCallOrder[0]
+    ).toBeLessThan(SkiaViewApi.setJsiProperty.mock.invocationCallOrder[1]);
+    // No value is read on this thread for it.
+    expect(SkiaViewApi.applyUpdates).not.toHaveBeenCalled();
+  });
+
+  it("names no predecessor after a static scene or a failure", () => {
+    mockSharedValues = [{ value: 0 }];
+    const { container } = setup();
+    container.redraw();
+    // The view turned a static recording into a picture: it holds no value.
+    mockSharedValues = [];
+    container.redraw();
+    expect(mockRecorders[1].setPredecessor).not.toHaveBeenCalled();
+    mockSharedValues = [{ value: 0 }];
+    container.redraw();
+    expect(mockRecorders[2].setPredecessor).not.toHaveBeenCalled();
+    // A recording that failed was never handed to the view.
+    mockVisit.mockImplementationOnce(() => {
+      throw new Error("invalid prop");
+    });
+    expect(() => container.redraw()).toThrow("invalid prop");
+    container.redraw();
+    expect(mockRecorders[4].setPredecessor).not.toHaveBeenCalled();
+    container.redraw();
+    expect(mockRecorders[5].setPredecessor).toHaveBeenCalledWith(4, [0]);
   });
 
   it("stops the mapper and keeps the last frame on the view on unmount", () => {
