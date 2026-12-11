@@ -18,6 +18,7 @@
 #include "rnskia/RNDawnContext.h"
 #include "rnskia/RNImageProvider.h"
 #include "rnskia/RNSkGpuBudgets.h"
+#include "rnskia/RNSkGpuErrors.h"
 #include "rnskia/RNSkGpuPurge.h"
 #include "rnskia/RNSkThreadPool.h"
 
@@ -236,6 +237,25 @@ public:
         usage(ImageProvider::bytesUsed(), ImageProvider::budget()));
     return result;
   }
+  JSI_HOST_FUNCTION(getGpuErrors) {
+    // A new array of plain objects per read, oldest first. Never starts the
+    // GPU: before it is first used, there is nothing to report.
+    const auto entries = RNSkGpuErrors::entries();
+    jsi::Array result(runtime, entries.size());
+    for (size_t i = 0; i < entries.size(); i++) {
+      const auto &entry = entries[i];
+      jsi::Object error(runtime);
+      error.setProperty(runtime, "id", static_cast<double>(entry.id));
+      error.setProperty(runtime, "type",
+                        jsi::String::createFromUtf8(runtime, entry.type));
+      error.setProperty(runtime, "message",
+                        jsi::String::createFromUtf8(runtime, entry.message));
+      error.setProperty(runtime, "count", static_cast<double>(entry.count));
+      error.setProperty(runtime, "timestamp", entry.timestamp);
+      result.setValueAtIndex(runtime, i, error);
+    }
+    return result;
+  }
   JSI_HOST_FUNCTION(getNativeDevice) {
     // Raw WGPUDevice pointer of the Graphite device, as a BigInt. Consumed by
     // react-native-webgpu's importDevice(), which AddRefs it; the pointer
@@ -268,6 +288,8 @@ public:
                        string(gpu.adapter.architecture));
     result.setProperty(runtime, "device", string(gpu.adapter.device));
     result.setProperty(runtime, "description", string(gpu.adapter.description));
+    result.setProperty(runtime, "isFallbackAdapter",
+                       gpu.adapter.isFallbackAdapter);
     result.setProperty(runtime, "featureLevel", string(gpu.featureLevel));
     result.setProperty(runtime, "error",
                        gpu.available ? jsi::Value::null()
@@ -342,6 +364,8 @@ public:
                       &JsiSkApi::setGpuBudgets);
     installHostMethod(runtime, prototype, "getGpuMemory",
                       &JsiSkApi::getGpuMemory);
+    installHostMethod(runtime, prototype, "getGpuErrors",
+                      &JsiSkApi::getGpuErrors);
     installHostMethod(runtime, prototype, "getNativeDevice",
                       &JsiSkApi::getNativeDevice);
     installGetterWithRuntime(runtime, prototype, "gpu", &JsiSkApi::getGpu);

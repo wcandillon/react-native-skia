@@ -148,6 +148,8 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
     recorders: { bytes: 0, budget: 0 },
     imageCache: { bytes: 0, budget: 0 },
   }),
+  // CanvasKit reports no GPU error.
+  getGpuErrors: () => [],
   getNativeDevice: () => {
     return throwNotImplementedOnRNWeb<bigint>();
   },
@@ -160,6 +162,7 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
     architecture: "",
     device: "",
     description: "",
+    isFallbackAdapter: false,
     featureLevel: "",
     error: null,
     lost: new Promise<SkGpuLostInfo>(() => {}),

@@ -87,6 +87,13 @@ export interface SkGpuInfo {
   readonly device: string;
   readonly description: string;
   /**
+   * Whether the adapter is a software one, which renders on the CPU (native
+   * only), as GPUAdapterInfo's member of the same name tells: an emulator
+   * without GPU acceleration. Skia renders, slowly, and what it measures
+   * there says nothing of a real device.
+   */
+  readonly isFallbackAdapter: boolean;
+  /**
    * The WebGPU feature level Skia renders at (native only): "core", or
    * "compatibility" on a device whose driver falls short of a WebGPU core
    * requirement but meets the compatibility ones (Skia asks for core first
@@ -159,6 +166,34 @@ export interface SkGpuMemory {
   /** Summed over the live drawing recorders, budgets included. */
   readonly recorders: SkGpuMemoryUsage;
   readonly imageCache: SkGpuMemoryUsage;
+}
+
+/**
+ * A GPU error, as `Skia.getGpuErrors()` lists them: what the GPU device
+ * reports outside of an error scope, an uncaptured error in WebGPU's terms.
+ */
+export interface SkGpuError {
+  /**
+   * The rank of the entry among those of the process, from 1. An app that
+   * reads now and then tells the new entries by it, and how many it missed
+   * when ranks are skipped.
+   */
+  readonly id: number;
+  /**
+   * What went wrong, as WebGPU names it: a call that is not valid
+   * ("validation"), the GPU out of memory ("out-of-memory") or a failure of
+   * the driver ("internal").
+   */
+  readonly type: "validation" | "out-of-memory" | "internal" | "unknown";
+  /** The message of the GPU device, cut to 4096 bytes. */
+  readonly message: string;
+  /**
+   * How many times in a row the error was reported: an error that repeats
+   * the latest one counts here rather than as a new entry.
+   */
+  readonly count: number;
+  /** When it was last reported, in milliseconds since the epoch. */
+  readonly timestamp: number;
 }
 
 /**
@@ -269,6 +304,22 @@ export interface Skia {
    * time each one drew or was trimmed. Zeros on the Web.
    */
   getGpuMemory(): SkGpuMemory;
+  /**
+   * The latest errors of the GPU device, oldest first: the 32 latest entries
+   * (see `SkGpuError`), a new array on each read. They are the errors
+   * nothing else tells JS of: the device reports them to React Native Skia
+   * alone, so that a `GPUDevice` imported from `getNativeDevice()` gets no
+   * `uncapturederror` for them, and they were only written to the native
+   * log. Read it to report what went wrong on a user's device: when a canvas
+   * stays blank, after `Skia.gpu.lost`, or now and then.
+   *
+   * It covers every device Skia creates, the ones that replace a lost device
+   * included, and the calls React Native WebGPU makes on the imported
+   * device. A release build skips the validation of the first device, which
+   * then reports no validation error. Reading never starts the GPU. An
+   * empty array on the Web.
+   */
+  getGpuErrors(): SkGpuError[];
   /**
    * Raw WGPUDevice pointer of Skia's Graphite device, as a BigInt. Pass it to
    * react-native-webgpu's importDevice() to get a GPUDevice sharing Skia's
