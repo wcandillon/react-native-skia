@@ -178,9 +178,10 @@ for (const { type, message, count } of Skia.getGpuErrors()) {
 | `timestamp` | When it was last reported, in milliseconds since the epoch |
 
 The 32 latest entries are kept, and an error that repeats the latest one counts on that entry rather than as a new one.
-Read it to report what went wrong on a user's device, when a canvas stays blank or after [a device loss](#device-loss), and tell the new entries from one read to the next by their `id`.
+Read it to report what went wrong on a user's device when a canvas stays blank or after [a device loss](#device-loss).
+Between reads, look for new entries by `id` and check whether the previous last entry's `count` increased.
 It covers every device React Native Skia creates, including the calls React Native WebGPU makes on [the shared device](#sharing-the-device).
-A release build skips the validation of its first device, which then reports no validation error.
+Release builds skip some validation checks on the first device. Shader compilation errors can still appear as validation errors.
 On the Web it returns an empty array.
 
 ### Pipeline compilation

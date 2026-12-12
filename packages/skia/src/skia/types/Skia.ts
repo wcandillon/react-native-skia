@@ -315,9 +315,9 @@ export interface Skia {
    *
    * It covers every device Skia creates, the ones that replace a lost device
    * included, and the calls React Native WebGPU makes on the imported
-   * device. A release build skips the validation of the first device, which
-   * then reports no validation error. Reading never starts the GPU. An
-   * empty array on the Web.
+   * device. Release builds skip some validation checks on the first device.
+   * Shader compilation errors can still appear as validation errors.
+   * Reading never starts the GPU. An empty array on the Web.
    */
   getGpuErrors(): SkGpuError[];
   /**
