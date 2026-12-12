@@ -154,11 +154,11 @@ describe("SkiaView.web", () => {
     const ctx = contextOf(canvas);
     // Each frame replaces the previous one, transparent pixels included
     // (sizing the element resets the context's state, so the operation has
-    // to hold at the time of the copy), and keeps the wide gamut of the
-    // shared drawing buffer.
+    // to hold at the time of the copy), and renders in sRGB, like the
+    // shared drawing buffer (#4482).
     expect(ctx.compositeOperations).toEqual(["copy"]);
-    expect(ctx.colorSpace).toBe("display-p3");
-    expect(sharedContext().drawingBufferColorSpace).toBe("display-p3");
+    expect(ctx.colorSpace).toBe("srgb");
+    expect(sharedContext().drawingBufferColorSpace).toBe("srgb");
 
     // A resize in between doesn't lose it.
     canvasSize.width = 400;

@@ -164,10 +164,10 @@ export class SharedWebGLContext {
     this.handle = handle;
     this.grContext = grContext;
     this.generation++;
-    // Wide gamut where the display has it. Surfaces stay tagged sRGB, so
-    // their colors land in the buffer as they are and the display shows its
-    // own primaries for them.
-    this.gl.drawingBufferColorSpace = "display-p3";
+    // The web renders in sRGB, like Android: surfaces are tagged sRGB, so the
+    // buffer has to be too. Tagged Display P3, the browser would read their
+    // sRGB values as P3 and show every color more saturated (#4482).
+    this.gl.drawingBufferColorSpace = "srgb";
   }
 
   // Frees everything built on the context. The GL objects are already gone
