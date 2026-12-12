@@ -258,7 +258,41 @@ public class SkiaView extends ReactViewGroup implements SkiaViewAPI {
         // child ourselves or it stays 0x0 and never gets a surface.
         if (getWidth() > 0 || getHeight() > 0) {
             mView.layout(0, 0, getWidth(), getHeight());
+            adoptParkedSurface(getWidth(), getHeight());
         }
+    }
+
+    // Gives the TextureView, before it makes a SurfaceTexture of its own (it
+    // does as it first draws), the one of a canvas of this size that went,
+    // with the window parked over it (see ParkedSurfaces): the native side
+    // then has a configured swapchain to present its first frame onto.
+    // TextureView reports no onSurfaceTextureAvailable for a SurfaceTexture
+    // it is given, so the adoption is posted from here. Main thread.
+    private void adoptParkedSurface(int width, int height) {
+        if (mKind != BackingViewKind.TEXTURE_VIEW || !hasNativeView() || width <= 0
+                || height <= 0) {
+            return;
+        }
+        SkiaTextureView view = (SkiaTextureView) mView;
+        if (view.getSurfaceTexture() != null) {
+            return;
+        }
+        ParkedSurfaces.Entry parked = ParkedSurfaces.take(width, height);
+        if (parked == null) {
+            return;
+        }
+        view.setSurfaceTexture(parked.texture);
+        int generation = mSurfaceGeneration;
+        PresentThread.post(() -> {
+            if (mHybridData.isValid() && generation == mSurfaceGeneration) {
+                surfaceAdopted(parked.token, width, height);
+            } else {
+                // The view or its SurfaceTexture went meanwhile: the
+                // TextureView gave the SurfaceTexture back (see
+                // onSurfaceTextureDestroyed), which releases it.
+                releaseParkedSurface(parked.token);
+            }
+        });
     }
 
     // React drops the view for good: it is never recycled (ReactViewManager
@@ -329,6 +363,7 @@ public class SkiaView extends ReactViewGroup implements SkiaViewAPI {
         }
         if (mView != null) {
             mView.layout(0, 0, right - left, bottom - top);
+            adoptParkedSurface(right - left, bottom - top);
         }
     }
 
@@ -487,14 +522,27 @@ public class SkiaView extends ReactViewGroup implements SkiaViewAPI {
         // An attach or a resize still posted for this SurfaceTexture is stale:
         // the window over it goes below, and the SurfaceTexture with it.
         mSurfaceGeneration++;
+        int width = mView.getWidth();
+        int height = mView.getHeight();
         PresentThread.post(() -> {
             // Whatever the window had not drawn goes with it.
             cancelFrames();
-            // A dropped native view let go of the window with itself.
+            // The window is kept for the next canvas of this size, with the
+            // SurfaceTexture it draws into, when it can be (see
+            // ParkedSurfaces). A dropped native view let go of the window
+            // with itself.
+            long token = 0;
             if (mHybridData.isValid()) {
-                surfaceDestroyed();
+                token = surfaceParked();
+                if (token == 0) {
+                    surfaceDestroyed();
+                }
             }
-            surfaceTexture.release();
+            if (token != 0) {
+                ParkedSurfaces.put(surfaceTexture, width, height, token);
+            } else {
+                surfaceTexture.release();
+            }
         });
         return false;
     }
@@ -512,6 +560,15 @@ public class SkiaView extends ReactViewGroup implements SkiaViewAPI {
     private native void surfaceDestroyed();
 
     private native void surfaceAbandoned();
+
+    // The window is parked (see ParkedSurfaces): its token, or 0. Present thread.
+    private native long surfaceParked();
+
+    // The view takes a parked window. Present thread.
+    private native void surfaceAdopted(long token, int width, int height);
+
+    // A parked window no view took. Present thread.
+    static native void releaseParkedSurface(long token);
 
     private native void setLayoutSize(int width, int height, float pixelDensity);
 

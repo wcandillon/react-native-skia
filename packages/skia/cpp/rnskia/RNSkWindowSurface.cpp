@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -42,6 +43,33 @@ std::mutex &windowsMutex() {
 std::vector<RNSkWindowSurface *> &windows() {
   static std::vector<RNSkWindowSurface *> list;
   return list;
+}
+
+/**
+ A window no view holds (see RNSkWindowSurface::park): its Dawn surface, kept
+ configured, and what it takes to give the native handle back.
+ */
+struct ParkedWindow {
+  wgpu::Device device;
+  uint64_t generation = 0;
+  wgpu::Surface surface;
+  void *nativeHandle = nullptr;
+  RNSkWindowSurface::Releaser releaser;
+  int width = 0;
+  int height = 0;
+  wgpu::TextureFormat format = wgpu::TextureFormat::Undefined;
+  wgpu::TextureUsage usage = wgpu::TextureUsage::RenderAttachment;
+  SkColorType colorType = kUnknown_SkColorType;
+  bool useP3ColorSpace = false;
+};
+
+// The parked windows by token, under the mutex of the list of windows: the
+// sweep that lets go of the surfaces of a lost device covers them too (see
+// releaseSurfacesOn). Never destroyed: a window may be parked while the
+// process exits.
+std::unordered_map<uint64_t, ParkedWindow> &parkedWindows() {
+  static auto *parked = new std::unordered_map<uint64_t, ParkedWindow>();
+  return *parked;
 }
 
 } // namespace
@@ -158,6 +186,146 @@ void RNSkWindowSurface::detachNow() {
   // here, not in attach(): an abandon is always followed by this detach,
   // and an attach for another window comes behind it.
   _abandoned.store(false, std::memory_order_release);
+}
+
+uint64_t RNSkWindowSurface::park() {
+  RNSURFACE_ASSERT_THREAD(_presentingThread, "RNSkWindowSurface::park");
+  // Only a window another view can draw onto as it is: configured, at the
+  // size the view has, with nothing of this view left to present.
+  if (!_surface || _nativeHandle == nullptr || _needsConfigure ||
+      !_showsFrame || _presentDeferred ||
+      _abandoned.load(std::memory_order_acquire) ||
+      DawnContext::isDeviceLost() || _generation != DawnContext::generation()) {
+    return 0;
+  }
+  {
+    std::lock_guard<std::mutex> infoLock(_targetInfoMutex);
+    if (_hasPendingSize &&
+        (_pendingWidth != _width || _pendingHeight != _height)) {
+      return 0;
+    }
+  }
+  if (!presentClear()) {
+    return 0;
+  }
+  ParkedWindow parked;
+  parked.device = std::move(_device);
+  parked.generation = _generation;
+  parked.surface = std::move(_surface);
+  parked.nativeHandle = _nativeHandle;
+  parked.releaser = std::move(_releaser);
+  parked.width = _width;
+  parked.height = _height;
+  parked.format = _format;
+  parked.usage = _usage;
+  parked.colorType = _colorType;
+  parked.useP3ColorSpace = _useP3ColorSpace;
+  // What releaseWindow() does, but for giving the handle back.
+  _device = nullptr;
+  _surface = nullptr;
+  _hasPresentedWork = false;
+  {
+    std::lock_guard<std::mutex> infoLock(_targetInfoMutex);
+    _hasPendingSize = false;
+  }
+  _generation = 0;
+  updateTargetInfo();
+  _releaser = nullptr;
+  _nativeHandle = nullptr;
+  _showsFrame = false;
+  static uint64_t lastToken = 0;
+  std::lock_guard<std::mutex> lock(windowsMutex());
+  const auto token = ++lastToken;
+  parkedWindows().emplace(token, std::move(parked));
+  return token;
+}
+
+bool RNSkWindowSurface::adopt(uint64_t token, int width, int height) {
+  RNSURFACE_ASSERT_THREAD(_presentingThread, "RNSkWindowSurface::adopt");
+  ParkedWindow parked;
+  {
+    std::lock_guard<std::mutex> lock(windowsMutex());
+    auto &all = parkedWindows();
+    auto it = all.find(token);
+    if (it == all.end()) {
+      return false;
+    }
+    parked = std::move(it->second);
+    all.erase(it);
+  }
+  // The surface is null once its device was lost and replaced (see
+  // releaseSurfacesOn): the window is then a new one for the device in use.
+  if (!parked.surface || parked.generation != DawnContext::generation() ||
+      DawnContext::isDeviceLost() || parked.width != width ||
+      parked.height != height) {
+    parked.surface = nullptr;
+    attach(parked.nativeHandle, width, height,
+           parked.colorType == DawnUtils::HighBitDepthColorType,
+           parked.useP3ColorSpace, std::move(parked.releaser));
+    return true;
+  }
+  releaseWindow();
+  _device = std::move(parked.device);
+  _generation = parked.generation;
+  _surface = std::move(parked.surface);
+  _nativeHandle = parked.nativeHandle;
+  _releaser = std::move(parked.releaser);
+  _width = parked.width;
+  _height = parked.height;
+  _format = parked.format;
+  _usage = parked.usage;
+  _colorType = parked.colorType;
+  _useP3ColorSpace = parked.useP3ColorSpace;
+  // The swapchain is the one the window was parked with.
+  _needsConfigure = false;
+  updateTargetInfo();
+  requestRedraw();
+  return true;
+}
+
+void RNSkWindowSurface::releaseParked(uint64_t token) {
+  ParkedWindow parked;
+  {
+    std::lock_guard<std::mutex> lock(windowsMutex());
+    auto &all = parkedWindows();
+    auto it = all.find(token);
+    if (it == all.end()) {
+      return;
+    }
+    parked = std::move(it->second);
+    all.erase(it);
+  }
+  // The surface goes before the window it draws into.
+  parked.surface = nullptr;
+  if (parked.releaser && parked.nativeHandle != nullptr) {
+    parked.releaser(parked.nativeHandle);
+  }
+}
+
+bool RNSkWindowSurface::presentClear() {
+  RNSkGpuActivity::Scope activity;
+  wgpu::SurfaceTexture surfaceTexture;
+  _surface.GetCurrentTexture(&surfaceTexture);
+  auto texture = surfaceTexture.texture;
+  if (!texture) {
+    return false;
+  }
+  auto *recorder = presentRecorder();
+  if (recorder == nullptr) {
+    return false;
+  }
+  auto backendTex = skgpu::graphite::BackendTextures::MakeDawn(texture.Get());
+  SkSurfaceProps surfaceProps;
+  auto surface = SkSurfaces::WrapBackendTexture(
+      recorder, backendTex, _colorType,
+      DawnUtils::viewColorSpace(_useP3ColorSpace), &surfaceProps);
+  if (!surface) {
+    return false;
+  }
+  surface->getCanvas()->clear(SK_ColorTRANSPARENT);
+  DawnContext::getInstance().submitRecording(recorder);
+  _surface.Present();
+  return true;
 }
 
 void RNSkWindowSurface::releaseWindow() {
@@ -506,6 +674,15 @@ void RNSkWindowSurface::releaseSurfacesOn(uint64_t generation) {
       window->_presentDeferred = false;
       window->_hasPresentedWork = false;
       window->_generation = 0;
+    }
+  }
+  // A parked window keeps its native handle: the view that takes it attaches
+  // it again, on the device in use by then (see adopt).
+  for (auto &[token, parked] : parkedWindows()) {
+    if (parked.generation == generation) {
+      parked.surface = nullptr;
+      parked.device = nullptr;
+      parked.generation = 0;
     }
   }
 }
