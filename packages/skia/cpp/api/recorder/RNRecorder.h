@@ -62,6 +62,91 @@ public:
   const double id = nextId();
 
   /**
+   * The recording this one replaces in its view, and where it reads the
+   * shared values this one reads: for each slot of this recording, the slot
+   * of the same shared value there, or -1 when it does not read it. Set on
+   * the JS thread before the view is handed the recording (see
+   * Container.native.ts), and not changed afterwards.
+   */
+  void setPredecessor(double recorderId, std::vector<int32_t> slots) {
+    _predecessorId = recorderId;
+    _predecessorSlots = std::move(slots);
+  }
+
+  /**
+   * Takes from the recording this one replaces the values it read last, for
+   * the shared values both read, and publishes them: this recording is ready
+   * from here on, and replays with them until its own mapper has run. A
+   * commit that replaces the recording while a shared value animates would
+   * otherwise leave the view without a frame to draw until the next run of
+   * the mappers, on the next frame of the UI thread, and a commit per frame
+   * (a chart that re-renders as it is panned) one frame in two or three.
+   *
+   * Every binding of this recording needs one of the same shared value, the
+   * same type and the same key in `previous`: both then hold the same value,
+   * whichever property each is for. Returns false, and takes nothing,
+   * otherwise: a shared value `previous` does not read, or reads for
+   * another type, or a read that failed there. The recording then waits for
+   * its mapper, as one that replaces nothing does.
+   */
+  bool inheritValues(const Recorder &previous) {
+    if (variables.empty() || _predecessorId != previous.id ||
+        _predecessorSlots.size() != variables.size() || !previous.isReady() ||
+        previous.readError().has_value()) {
+      return false;
+    }
+    const auto from = previous.publishedBlock();
+    if (from == nullptr || !from->covers(previous.layout)) {
+      return false;
+    }
+    // The binding of `previous` each binding takes its value from, all of
+    // them before anything is written.
+    std::vector<const Binding *> sources;
+    for (size_t slot = 0; slot < variables.size(); slot++) {
+      const auto source = _predecessorSlots[slot];
+      if (source < 0 ||
+          static_cast<size_t>(source) >= previous.variables.size()) {
+        return false;
+      }
+      const auto &candidates = previous.variables.bindings(source);
+      for (const auto &binding : variables.bindings(slot)) {
+        const auto match =
+            std::find_if(candidates.begin(), candidates.end(),
+                         [&binding](const Binding &candidate) {
+                           return candidate.write == binding.write &&
+                                  candidate.hasKey == binding.hasKey &&
+                                  candidate.key == binding.key;
+                         });
+        if (match == candidates.end()) {
+          return false;
+        }
+        sources.push_back(&*match);
+      }
+    }
+    auto next = beginRead();
+    auto source = sources.begin();
+    for (size_t slot = 0; slot < variables.size(); slot++) {
+      for (const auto &binding : variables.bindings(slot)) {
+        binding.copy(*from, (*source++)->cell, *next, binding.cell);
+        next->write(binding.version, nextVersion());
+      }
+    }
+    endRead(std::move(next), std::nullopt, true);
+    _followsPredecessor = true;
+    return true;
+  }
+
+  /**
+   * Whether an update tagged `recorderId` is one for this recording: its
+   * own, or one of the recording it took its values from, whose mapper runs
+   * until its stop reaches the UI thread and reads the same shared values.
+   */
+  bool takesUpdatesOf(double recorderId) const {
+    return recorderId == id ||
+           (_followsPredecessor && recorderId == _predecessorId);
+  }
+
+  /**
    * Runs on whichever thread drops the last reference: the UI thread when a
    * mapper is the last to let go of a replaced recording, a render thread when
    * a replay is. The commands and the values hold GPU backed resources
@@ -344,6 +429,33 @@ public:
   }
 
   /**
+   * Same as readUpdates(), for the update of the mapper of the recording
+   * this one took its values from (see takesUpdatesOf): `values` are in the
+   * slot order of that recording.
+   */
+  std::optional<std::string> readPredecessorUpdates(jsi::Runtime &runtime,
+                                                    const jsi::Array &values) {
+    if (variables.empty()) {
+      return std::nullopt;
+    }
+    auto next = beginRead();
+    std::optional<std::string> error;
+    const auto size = values.size(runtime);
+    bool everyValue = true;
+    for (size_t slot = 0; slot < variables.size(); slot++) {
+      const auto source = static_cast<size_t>(_predecessorSlots[slot]);
+      if (source >= size) {
+        everyValue = false;
+        continue;
+      }
+      auto sharedValue =
+          values.getValueAtIndex(runtime, source).asObject(runtime);
+      readSlot(runtime, slot, sharedValue, *next, error);
+    }
+    return endRead(std::move(next), std::move(error), everyValue);
+  }
+
+  /**
    * Reads the shared values the recording still holds (getSharedValues() has
    * not taken them), on the recording runtime. For a recording played on the
    * JS thread, which no mapper updates: on Reanimated 4, each read is a
@@ -367,6 +479,12 @@ public:
   }
 
 private:
+  // The recording this one replaces (see setPredecessor), and whether this
+  // one took its values (see inheritValues).
+  double _predecessorId = 0;
+  std::vector<int32_t> _predecessorSlots;
+  bool _followsPredecessor = false;
+
   /**
    * Reads one shared value, once, and writes it through the bindings of its
    * slot into `next`. A binding that throws (a value invalid for its prop)

@@ -72,6 +72,13 @@ const reportUnsupportedReanimated = () => {
  * recording from that first read on (see RNSkGraphiteProducer) and keeps
  * showing the previous frame until then.
  *
+ * That first run is a frame of the UI thread away (the mappers run once per
+ * frame), which a commit per frame cannot afford: the recording would often
+ * be replaced before it is ever drawn. A recording that replaces another
+ * one in the view therefore says where that one read the same shared values
+ * (setPredecessor), and the view draws it at once with the values read last
+ * for them, when it can (see Recorder::inheritValues).
+ *
  * Unmounting does not clear the view: the native view can outlive the React
  * tree (exit animations, screen transitions) and keeps showing its last frame
  * until it is torn down, which is when the recording is released.
@@ -112,6 +119,7 @@ class NativeContainer extends Container {
 
   redraw() {
     this.stopMapper();
+    const previous = this.installed;
     this.installed = null;
     if (this.unmounted) {
       // The unmount commit triggers a last redraw: recording it would
@@ -130,7 +138,7 @@ class NativeContainer extends Container {
         this.picture?.dispose();
         this.picture = picture;
       } else {
-        this.installRecording(recorder);
+        this.installRecording(recorder, previous);
       }
     } finally {
       // The wrapper is disposed right away: it would otherwise co-own the
@@ -143,12 +151,27 @@ class NativeContainer extends Container {
    * Hands the recording to the view, which owns it from here on, and drives
    * its shared values from the UI thread.
    */
-  private installRecording(recorder: JsiRecorder) {
+  private installRecording(
+    recorder: JsiRecorder,
+    previous: NativeContainer["installed"]
+  ) {
     const { nativeId } = this;
     const sharedValues = recorder.getSharedValues();
+    if (previous !== null && sharedValues.length > 0) {
+      // Shared values are matched by identity, which only this runtime can
+      // tell: the view gets their slots in the recording it replaces.
+      const slots = new Map<unknown, number>();
+      previous.sharedValues.forEach((value, slot) => slots.set(value, slot));
+      recorder.setPredecessor(
+        previous.recorderId,
+        sharedValues.map((value) => slots.get(value) ?? -1)
+      );
+    }
     // stopMapper() only takes effect on the UI thread later, so the previous
     // mapper can still fire after the new recording is installed. Tagging the
-    // updates with the recording id lets the view ignore them.
+    // updates with the recording id lets the view tell them apart: it reads
+    // them into a recording that took its values from that one, and ignores
+    // them otherwise.
     const recorderId = recorder.getId();
     // The view takes ownership of the recorder and draws it (right away for a
     // static scene, from the first update on otherwise).

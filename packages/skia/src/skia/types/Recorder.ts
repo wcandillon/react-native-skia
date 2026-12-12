@@ -113,6 +113,15 @@ export interface JsiRecorder extends BaseRecorder {
    */
   getId(): number;
   /**
+   * Names the recording this one replaces in its view (its `getId()`), and
+   * for each shared value of this one, in the order of `getSharedValues()`,
+   * its index among the shared values of that recording, or -1 when that
+   * recording does not read it. The view then draws this recording with the
+   * values that one read last, until the mapper of this one has run, when
+   * every shared value has an index and is read for the same types.
+   */
+  setPredecessor(recorderId: number, slots: number[]): void;
+  /**
    * Releases the wrapper's reference to the native recorder. A recording
    * that a view owns stays alive until the view replaces it or is torn down.
    */
