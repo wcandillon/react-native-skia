@@ -41,6 +41,15 @@ const differingShare = (
   return differing / (a.length / 4);
 };
 
+// The slice of react-native-webgpu the suite uses to make a GPU error: the
+// example app installs it, and its RNWebGPU global is available to code
+// evaluated on the device. The package does not depend on @webgpu/types.
+declare const RNWebGPU: {
+  importDevice: (pointer: bigint) => {
+    createSampler(descriptor: { maxAnisotropy: number }): unknown;
+  };
+};
+
 // Skia.gpu describes the GPU probed the first time the GPU is asked for. The
 // test devices have one; a device without one keeps the app running with blank
 // canvases, which this suite cannot exercise.
@@ -55,6 +64,8 @@ describe("GPU info", () => {
     expect(gpu.backend).toBe(surface.OS === "android" ? "Vulkan" : "Metal");
     expect(typeof gpu.device).toBe("string");
     expect(typeof gpu.description).toBe("string");
+    // True on an emulator that renders on the CPU, which CI's may be.
+    expect(typeof gpu.isFallbackAdapter).toBe("boolean");
     // Metal adapters meet the WebGPU core requirements; an Android device
     // without a core Vulkan adapter renders at the compatibility level.
     if (surface.OS === "ios") {
@@ -213,5 +224,68 @@ describe("GPU info", () => {
     expect(paintedShare(after)).toBeGreaterThan(0.1);
     expect(after.length).toBe(before.length);
     expect(differingShare(before, after)).toBeLessThan(0.001);
+  });
+});
+
+// Skia.getGpuErrors() lists what the GPU device reports outside of an error
+// scope. The error is made through react-native-webgpu, on the device Skia
+// shares with it: a sampler that is not valid, twice. The device tells Skia
+// alone, which is the point: the imported GPUDevice hears nothing of it. The
+// test apps are debug builds, whose device validates sampler descriptors.
+describe("GPU errors", () => {
+  itRunsE2eOnly("lists the errors of the GPU device", async () => {
+    const result = await surface.eval((Skia) => {
+      // Uses the GPU, so that the device exists.
+      const offscreen = Skia.Surface.MakeOffscreen(16, 16)!;
+      offscreen.getCanvas().drawColor(Skia.Color("cyan"));
+      offscreen.flush();
+      offscreen.dispose();
+      const before = Skia.getGpuErrors();
+      const last = before[before.length - 1];
+      const start = Date.now();
+      const device = RNWebGPU.importDevice(Skia.getNativeDevice());
+      device.createSampler({ maxAnisotropy: 0 });
+      device.createSampler({ maxAnisotropy: 0 });
+      // Dawn reports before the call returns or right after it: read a
+      // little later.
+      return new Promise<void>((resolve) => setTimeout(resolve, 200)).then(
+        () => {
+          const errors = Skia.getGpuErrors();
+          // Running this test again in the same app can increment the last
+          // entry without creating a new one.
+          const added = errors
+            .filter(({ id }) => !last || id >= last.id)
+            .map((error) => ({
+              ...error,
+              count: error.count - (error.id === last?.id ? last.count : 0),
+            }))
+            .filter(({ count }) => count > 0);
+          return {
+            added: added.map(({ type, count }) => ({ type, count })),
+            hasMessage: added.every((error) => error.message.length > 0),
+            timed: added.every(
+              (error) =>
+                error.timestamp >= start - 1000 &&
+                error.timestamp <= Date.now() + 1000
+            ),
+            oldestFirst: errors.every(
+              (error, i) => i === 0 || error.id === errors[i - 1].id + 1
+            ),
+            bounded: errors.length <= 32,
+            newArrayOnEachRead: Skia.getGpuErrors() !== errors,
+            // An error is not a loss: the device still renders.
+            isAvailable: Skia.gpu.isAvailable,
+          };
+        }
+      );
+    });
+    // The same error twice in a row is one entry, counted twice.
+    expect(result.added).toEqual([{ type: "validation", count: 2 }]);
+    expect(result.hasMessage).toBe(true);
+    expect(result.timed).toBe(true);
+    expect(result.oldestFirst).toBe(true);
+    expect(result.bounded).toBe(true);
+    expect(result.newArrayOnEachRead).toBe(true);
+    expect(result.isAvailable).toBe(true);
   });
 });
