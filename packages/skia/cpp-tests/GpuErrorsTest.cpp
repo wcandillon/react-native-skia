@@ -94,6 +94,23 @@ int main() {
   }
 
   {
+    // Shader diagnostics can first differ beyond the part shown to JS.
+    const std::string prefix(RNSkGpuErrors::kMaxMessageLength, 'x');
+    const auto before = RNSkGpuErrors::entries().back().id;
+    RNSkGpuErrors::report("validation", prefix);
+    RNSkGpuErrors::report("validation", prefix + "A");
+    RNSkGpuErrors::report("validation", prefix + "B");
+    RNSkGpuErrors::report("validation", prefix + "B");
+    const auto entries = RNSkGpuErrors::entries();
+    check(entries.back().id == before + 3, "different suffixes get new ids");
+    check(entries.back().message == prefix && entries.back().count == 2,
+          "only the identical long message repeats");
+    RNSkGpuErrors::report("validation", prefix);
+    check(RNSkGpuErrors::entries().back().id == before + 4,
+          "the prefix alone is a different error");
+  }
+
+  {
     // Dawn reports from any thread.
     const auto before = RNSkGpuErrors::entries().back().id;
     std::vector<std::thread> threads;

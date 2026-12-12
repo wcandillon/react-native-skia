@@ -4,8 +4,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -52,21 +55,29 @@ public:
   static constexpr size_t kMaxMessageLength = 4096;
 
   /** Reports an error, as of now. */
-  static void report(std::string type, std::string message) {
+  static void report(std::string_view type, std::string_view message) {
     const auto now = std::chrono::duration<double, std::milli>(
                          std::chrono::system_clock::now().time_since_epoch())
                          .count();
-    report(std::move(type), std::move(message), now);
+    report(type, message, now);
   }
 
   /** Reports an error as of `timestamp` (see Entry::timestamp). */
-  static void report(std::string type, std::string message, double timestamp) {
-    truncate(message);
+  static void report(std::string_view type, std::string_view message,
+                     double timestamp) {
+    const auto prefix = truncate(message);
+    // Two shader errors can share the entire prefix. Only the latest entry
+    // needs a fingerprint of the omitted text to recognize a repeat.
+    std::optional<size_t> suffixHash;
+    if (prefix.size() < message.size()) {
+      suffixHash = std::hash<std::string_view>{}(message.substr(prefix.size()));
+    }
     auto &journal = get();
     std::lock_guard<std::mutex> lock(journal.mutex);
     if (!journal.entries.empty()) {
       auto &latest = journal.entries.back();
-      if (latest.type == type && latest.message == message) {
+      if (latest.type == type && latest.message == prefix &&
+          journal.lastSuffixHash == suffixHash) {
         latest.count++;
         latest.timestamp = timestamp;
         return;
@@ -77,10 +88,12 @@ public:
     }
     Entry entry;
     entry.id = ++journal.lastId;
-    entry.type = std::move(type);
-    entry.message = std::move(message);
+    entry.type = type;
+    // Copy only the prefix. Resizing a long string keeps its allocation.
+    entry.message = prefix;
     entry.timestamp = timestamp;
     journal.entries.push_back(std::move(entry));
+    journal.lastSuffixHash = suffixHash;
   }
 
   /** The errors kept, oldest first. */
@@ -95,6 +108,7 @@ private:
     std::mutex mutex;
     std::deque<Entry> entries;
     uint64_t lastId = 0;
+    std::optional<size_t> lastSuffixHash;
   };
 
   // Never destroyed: an error may be reported during process teardown.
@@ -108,16 +122,16 @@ private:
    message is UTF-8 (it can quote the source of a shader), and half a
    character would not make a JS string.
    */
-  static void truncate(std::string &message) {
+  static std::string_view truncate(std::string_view message) {
     if (message.size() <= kMaxMessageLength) {
-      return;
+      return message;
     }
     size_t length = kMaxMessageLength;
     while (length > 0 &&
            (static_cast<unsigned char>(message[length]) & 0xC0) == 0x80) {
       length--;
     }
-    message.resize(length);
+    return message.substr(0, length);
   }
 };
 

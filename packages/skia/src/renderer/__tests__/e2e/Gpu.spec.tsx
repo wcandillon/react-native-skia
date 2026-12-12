@@ -231,8 +231,7 @@ describe("GPU info", () => {
 // scope. The error is made through react-native-webgpu, on the device Skia
 // shares with it: a sampler that is not valid, twice. The device tells Skia
 // alone, which is the point: the imported GPUDevice hears nothing of it. The
-// test apps are debug builds, whose device validates (a release build skips
-// the validation of its first device).
+// test apps are debug builds, whose device validates sampler descriptors.
 describe("GPU errors", () => {
   itRunsE2eOnly("lists the errors of the GPU device", async () => {
     const result = await surface.eval((Skia) => {
@@ -242,7 +241,7 @@ describe("GPU errors", () => {
       offscreen.flush();
       offscreen.dispose();
       const before = Skia.getGpuErrors();
-      const lastId = before.length > 0 ? before[before.length - 1].id : 0;
+      const last = before[before.length - 1];
       const start = Date.now();
       const device = RNWebGPU.importDevice(Skia.getNativeDevice());
       device.createSampler({ maxAnisotropy: 0 });
@@ -252,13 +251,17 @@ describe("GPU errors", () => {
       return new Promise<void>((resolve) => setTimeout(resolve, 200)).then(
         () => {
           const errors = Skia.getGpuErrors();
-          const added = errors.filter((error) => error.id > lastId);
+          // Running this test again in the same app can increment the last
+          // entry without creating a new one.
+          const added = errors
+            .filter(({ id }) => !last || id >= last.id)
+            .map((error) => ({
+              ...error,
+              count: error.count - (error.id === last?.id ? last.count : 0),
+            }))
+            .filter(({ count }) => count > 0);
           return {
-            added: added.map(({ id, type, count }) => ({
-              id: id - lastId,
-              type,
-              count,
-            })),
+            added: added.map(({ type, count }) => ({ type, count })),
             hasMessage: added.every((error) => error.message.length > 0),
             timed: added.every(
               (error) =>
@@ -277,7 +280,7 @@ describe("GPU errors", () => {
       );
     });
     // The same error twice in a row is one entry, counted twice.
-    expect(result.added).toEqual([{ id: 1, type: "validation", count: 2 }]);
+    expect(result.added).toEqual([{ type: "validation", count: 2 }]);
     expect(result.hasMessage).toBe(true);
     expect(result.timed).toBe(true);
     expect(result.oldestFirst).toBe(true);

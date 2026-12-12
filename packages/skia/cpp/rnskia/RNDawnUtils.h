@@ -617,9 +617,9 @@ requestDevice(dawn::native::Adapter &nativeAdapter,
   // the device: logged, and kept for JS to read (Skia.getGpuErrors()).
   desc.SetUncapturedErrorCallback(
       [](const wgpu::Device &, wgpu::ErrorType type, wgpu::StringView message) {
-        auto text = toString(message);
-        RNSkia::RNSkLogger::logToConsole("Device error: " + text);
-        RNSkia::RNSkGpuErrors::report(errorTypeName(type), std::move(text));
+        RNSkia::RNSkLogger::logToConsole("Device error: " + toString(message));
+        RNSkia::RNSkGpuErrors::report(errorTypeName(type),
+                                      std::string_view(message));
       });
 
   return wgpu::Device::Acquire(nativeAdapter.CreateDevice(&desc));
