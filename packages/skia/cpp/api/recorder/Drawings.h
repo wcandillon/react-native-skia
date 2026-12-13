@@ -949,7 +949,16 @@ public:
   }
 
   void play(DrawingCtx *ctx) const override {
+    // The picture draws with its own paints, so the group opacity reaches it
+    // through a layer.
+    const auto opacity = ctx->getOpacity();
+    if (opacity < 1.0f) {
+      ctx->canvas->saveLayerAlphaf(nullptr, opacity);
+    }
     ctx->canvas->drawPicture(props.picture.get(ctx->values));
+    if (opacity < 1.0f) {
+      ctx->canvas->restore();
+    }
   }
 };
 
@@ -1046,7 +1055,16 @@ public:
       // Laying the paragraph out changes it.
       const auto lock = ctx->lockStatefulResources();
       paragraph->layout(props.width.get(values));
+      // The paragraph draws with its own paints, so the group opacity
+      // reaches it through a layer.
+      const auto opacity = ctx->getOpacity();
+      if (opacity < 1.0f) {
+        ctx->canvas->saveLayerAlphaf(nullptr, opacity);
+      }
       paragraph->paint(ctx->canvas, props.x.get(values), props.y.get(values));
+      if (opacity < 1.0f) {
+        ctx->canvas->restore();
+      }
     }
   }
 };
