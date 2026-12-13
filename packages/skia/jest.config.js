@@ -1,3 +1,17 @@
+// SKIA_BACKEND=wasm runs the tests on skia-wasm (Skia Graphite compiled to
+// WebAssembly) on Dawn's bindings for Node, instead of CanvasKit. The web
+// does not draw with it yet: see src/skia/wasm.
+const WASM = process.env.SKIA_BACKEND === "wasm";
+
+// Tests of one backend only.
+const canvasKitOnly = [
+  "<rootDir>/src/skia/web/__tests__/",
+  "<rootDir>/src/web/__tests__/",
+  "<rootDir>/src/views/__tests__/",
+  "<rootDir>/src/mock/__tests__/",
+];
+const wasmOnly = ["<rootDir>/src/skia/wasm/__tests__/"];
+
 module.exports = {
   preset: "ts-jest",
   testEnvironment: "node",
@@ -9,10 +23,23 @@ module.exports = {
   ],
   transform: {
     "^.+\\.(ts|tsx)$": ["ts-jest", { tsconfig: "./tsconfig.test.json" }],
+    // skia-wasm and webgpu are ES modules (see jest/esm-to-cjs.js).
+    "node_modules/(skia-wasm/dist/lib|webgpu)/.+\\.js$":
+      "<rootDir>/jest/esm-to-cjs.js",
   },
+  transformIgnorePatterns: ["/node_modules/(?!(webgpu|skia-wasm)/)"],
+  testPathIgnorePatterns: [
+    "/node_modules/",
+    // Helpers of the tests, not tests.
+    "/__tests__/(LoadSkiaNode|TestImages|TestSkia)\\.ts$",
+    ...(WASM ? canvasKitOnly : wasmOnly),
+  ],
   // The source reads __DEV__, which react-native defines (its jest preset
   // sets it to true as well).
   globals: { __DEV__: true },
+  // Each test file loads skia-wasm on a Dawn device of its own, which a
+  // worker does not give back: workers past this limit are replaced.
+  ...(WASM ? { workerIdleMemoryLimit: "1GB" } : {}),
   globalSetup: "<rootDir>/src/__tests__/globalSetup.ts",
   globalTeardown: "<rootDir>/src/__tests__/globalTeardown.ts",
 };

@@ -1,3 +1,5 @@
+import { WASM } from "../../__tests__/TestSkia";
+
 import { setupSkia } from "./setup";
 
 jest.mock("../../Platform", () => ({ Platform: { OS: "web" } }));
@@ -15,11 +17,14 @@ describe("Decoding and compiling errors", () => {
     expect(() => Skia.Image.MakeFromEncoded(garbage())).toThrow(
       expect.objectContaining({ name: "SkiaDecodeError", format: "image" })
     );
+    // skia-wasm has no synchronous decoder for animated images (see
+    // AnimatedImage.MakeFromEncodedAsync).
     expect(() => Skia.AnimatedImage.MakeFromEncoded(garbage())).toThrow(
-      expect.objectContaining({
-        name: "SkiaDecodeError",
-        format: "animated-image",
-      })
+      expect.objectContaining(
+        WASM
+          ? { name: "NotSupportedError" }
+          : { name: "SkiaDecodeError", format: "animated-image" }
+      )
     );
   });
 
