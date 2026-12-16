@@ -56,6 +56,7 @@ public:
                           JniSkiaPictureView::surfaceDestroyed),
          makeNativeMethod("surfaceSizeChanged",
                           JniSkiaPictureView::surfaceSizeChanged),
+         makeNativeMethod("isContentDrawn", JniSkiaPictureView::isContentDrawn),
          makeNativeMethod("setDebugMode", JniSkiaPictureView::setDebugMode),
          makeNativeMethod("registerView", JniSkiaPictureView::registerView),
          makeNativeMethod("unregisterView", JniSkiaPictureView::unregisterView),
@@ -65,6 +66,7 @@ public:
 protected:
   void surfaceAvailable(jobject surface, int width, int height, bool isSurface,
                         bool highBitDepth) override {
+    getPictureRenderer()->setContentDrawn(false);
     JniSkiaBaseView::surfaceAvailable(surface, width, height, isSurface,
                                       highBitDepth);
   }
@@ -76,6 +78,13 @@ protected:
   }
 
   void surfaceDestroyed() override { JniSkiaBaseView::surfaceDestroyed(); }
+
+  bool isContentDrawn() { return getPictureRenderer()->isContentDrawn(); }
+
+  std::shared_ptr<RNSkia::RNSkPictureRenderer> getPictureRenderer() {
+    return std::static_pointer_cast<RNSkia::RNSkPictureRenderer>(
+        _skiaAndroidView->getSkiaView()->getRenderer());
+  }
 
   void setDebugMode(bool show) override { JniSkiaBaseView::setDebugMode(show); }
 
