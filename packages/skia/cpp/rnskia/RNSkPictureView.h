@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -128,9 +129,9 @@ public:
   /**
    * Draws the current content (recorder or picture) into the canvas, scaled
    * by the pixel density. Used for onscreen draws, snapshots and the Android
-   * bitmap export.
+   * bitmap export. Returns false when there is no content yet.
    */
-  void drawInto(SkCanvas *canvas, float pixelDensity) {
+  bool drawInto(SkCanvas *canvas, float pixelDensity) {
     // Copy the content under the lock and draw from the copies: a React
     // commit swapping the content must only ever wait for a pointer swap,
     // never for a draw. If the recorder is replaced mid-draw, this frame
@@ -151,21 +152,31 @@ public:
       canvas->drawPicture(picture);
     }
     canvas->restore();
+    return recorder != nullptr || picture != nullptr;
   }
+
+  bool isContentDrawn() const { return _contentDrawn; }
+  void setContentDrawn(bool drawn) { _contentDrawn = drawn; }
 
 private:
   void replay(SkCanvas *canvas, Recorder *recorder);
 
   bool performDraw(std::shared_ptr<RNSkCanvasProvider> canvasProvider) {
     auto pd = _platformContext->getPixelDensity();
-    return canvasProvider->renderToCanvas(
-        [this, pd](SkCanvas *canvas) { drawInto(canvas, pd); });
+    bool hasContent = false;
+    bool drawn = canvasProvider->renderToCanvas(
+        [&](SkCanvas *canvas) { hasContent = drawInto(canvas, pd); });
+    if (drawn && hasContent) {
+      _contentDrawn = true;
+    }
+    return drawn;
   }
 
   std::shared_ptr<RNSkPlatformContext> _platformContext;
   mutable std::mutex _mutex;
   sk_sp<SkPicture> _picture;
   std::shared_ptr<Recorder> _recorder;
+  std::atomic<bool> _contentDrawn{false};
 };
 
 class RNSkPictureView : public RNSkView {
