@@ -71,6 +71,34 @@ describe("Paths", () => {
     });
     expect(result[result.length - 1]).toEqual([5]);
   });
+  it("should not add a command to a closed path", async () => {
+    const result = await surface.eval((Skia) => {
+      const path = Skia.PathBuilder.Make()
+        .moveTo(0, 0)
+        .lineTo(1, 0)
+        .lineTo(1, 1)
+        .close()
+        .moveTo(5, 5)
+        .lineTo(6, 5)
+        .lineTo(5, 5)
+        .close()
+        .build();
+      const cmds = path.toCmds();
+      const copy = Skia.Path.MakeFromCmds(cmds);
+      return { cmds, points: [path.countPoints(), copy?.countPoints()] };
+    });
+    expect(result.cmds).toEqual([
+      [0, 0, 0],
+      [1, 1, 0],
+      [1, 1, 1],
+      [5],
+      [0, 5, 5],
+      [1, 6, 5],
+      [1, 5, 5],
+      [5],
+    ]);
+    expect(result.points[1]).toBe(result.points[0]);
+  });
   it("toCmd should work properly", async () => {
     const result = await surface.eval((Skia) => {
       const path = Skia.Path.MakeFromSVGString(
