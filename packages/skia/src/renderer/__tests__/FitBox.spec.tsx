@@ -688,4 +688,22 @@ describe("FitBox", () => {
       expect(bounds.height).toBeCloseTo(275.55, 2);
     });
   });
+
+  it.each([0, 90, 180, 270] as const)(
+    "fits a rectangle that is not at the origin with a rotation of %i",
+    (rotation) => {
+      const { Skia, processTransform2d } = importSkia();
+      const src = Skia.XYWHRect(10, 20, 100, 50);
+      const dst = Skia.XYWHRect(30, 40, 200, 200);
+      const path = Skia.PathBuilder.Make()
+        .addRect(src)
+        .transform(processTransform2d(fitbox("fill", src, dst, rotation)))
+        .build();
+      const { x, y, width: w, height: h } = path.computeTightBounds();
+      expect(x).toBeCloseTo(30, 3);
+      expect(y).toBeCloseTo(40, 3);
+      expect(w).toBeCloseTo(200, 3);
+      expect(h).toBeCloseTo(200, 3);
+    }
+  );
 });
