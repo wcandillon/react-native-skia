@@ -202,9 +202,8 @@ public:
         strokePaint.setStrokeJoin(stroke.join.value());
       }
 
-      if (stroke.width.has_value()) {
-        strokePaint.setStrokeWidth(stroke.width.value());
-      }
+      // The default of Skia.Path.Stroke
+      strokePaint.setStrokeWidth(stroke.width.value_or(1));
 
       if (stroke.miter_limit.has_value()) {
         strokePaint.setStrokeMiter(stroke.miter_limit.value());
@@ -995,17 +994,17 @@ public:
         svg->setContainerSize(SkSize::Make(rect.width(), rect.height()));
       } else {
         // Otherwise use individual x, y, width, height properties
-        float x = props.x.get(values).value_or(-1);
-        float y = props.y.get(values).value_or(-1);
-        float width = props.width.get(values).value_or(-1);
-        float height = props.height.get(values).value_or(-1);
+        const auto x = props.x.get(values);
+        const auto y = props.y.get(values);
+        const auto width = props.width.get(values);
+        const auto height = props.height.get(values);
 
-        if (x != -1 && y != -1) {
-          ctx->canvas->translate(x, y);
+        if (x.has_value() && y.has_value()) {
+          ctx->canvas->translate(x.value(), y.value());
         }
 
-        if (width != -1 && height != -1) {
-          svg->setContainerSize(SkSize::Make(width, height));
+        if (width.has_value() && height.has_value()) {
+          svg->setContainerSize(SkSize::Make(width.value(), height.value()));
         }
       }
 

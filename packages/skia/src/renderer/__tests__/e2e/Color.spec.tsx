@@ -139,4 +139,14 @@ describe("Skia.Color", () => {
     expect(result[2]).toBeCloseTo(0.5);
     expect(result[3]).toBeCloseTo(1);
   });
+
+  it("should read a color from a view in a larger buffer", async () => {
+    const result = await surface.eval((Skia) => {
+      const colors = new Float32Array([1, 0, 0, 1, 0, 0, 1, 1]);
+      const paint = Skia.Paint();
+      paint.setColor(colors.subarray(4, 8));
+      return Array.from(paint.getColor());
+    });
+    expect(result).toEqual([0, 0, 1, 1]);
+  });
 });
