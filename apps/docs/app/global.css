@@ -1,0 +1,36 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+@import "fumadocs-twoslash/twoslash.css";
+
+@source "../src/**/*.tsx";
+
+/* The home page without WebGPU: the wordmark stroked along its centerline,
+   drawn on once. See src/components/hero.tsx. */
+:root {
+  /* The hues of the logo, as in src/hero/ribbon.ts. */
+  --hero-logo-0: #3dbce6;
+  --hero-logo-1: #9a60e0;
+  --hero-logo-2: #ff6461;
+  --hero-logo-3: #fcc95a;
+  --hero-logo-4: #46dd88;
+  --hero-logo-5: #40cfc6;
+}
+.hero-logo path {
+  fill: none;
+  stroke: url(#hero-logo-gradient);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hero-logo path {
+    animation: hero-logo-draw 2.4s cubic-bezier(0.65, 0, 0.35, 1) 0.2s both;
+  }
+}
+@keyframes hero-logo-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}

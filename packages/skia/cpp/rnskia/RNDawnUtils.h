@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "webgpu/webgpu_cpp.h"
@@ -21,6 +22,7 @@
 #include "include/core/SkColorType.h"
 #include "include/gpu/graphite/dawn/DawnBackendContext.h"
 #include "rnskia/RNDawnFeatureLevel.h"
+#include "rnskia/RNSkGpuErrors.h"
 #include "rnwgpu/DawnBlobCache.h"
 #include "utils/RNSkLog.h"
 
@@ -223,6 +225,9 @@ struct AdapterDescription {
   std::string architecture;
   std::string device;
   std::string description;
+  // A software adapter, which renders on the CPU: SwiftShader, on an
+  // emulator without GPU acceleration.
+  bool isFallbackAdapter = false;
 };
 
 inline AdapterDescription describeAdapter(const wgpu::Adapter &adapter) {
@@ -234,6 +239,7 @@ inline AdapterDescription describeAdapter(const wgpu::Adapter &adapter) {
   result.architecture = toString(info.architecture);
   result.device = toString(info.device);
   result.description = toString(info.description);
+  result.isFallbackAdapter = info.adapterType == wgpu::AdapterType::CPU;
   return result;
 }
 
@@ -432,6 +438,21 @@ inline const char *deviceLostReasonName(wgpu::DeviceLostReason reason) {
   }
 }
 
+// The name WebGPU gives the type of an error (the GPUErrorFilter of its
+// scope, and "unknown" for what has none).
+inline const char *errorTypeName(wgpu::ErrorType type) {
+  switch (type) {
+  case wgpu::ErrorType::Validation:
+    return "validation";
+  case wgpu::ErrorType::OutOfMemory:
+    return "out-of-memory";
+  case wgpu::ErrorType::Internal:
+    return "internal";
+  default:
+    return "unknown";
+  }
+}
+
 // Create a Dawn device from the given adapter, at the feature level the
 // adapter was found at (see getMatchedAdapter), with the requested features.
 // Features not supported by the adapter are silently skipped. The device's
@@ -592,9 +613,13 @@ requestDevice(dawn::native::Adapter &nativeAdapter,
         }
       },
       listener);
+  // On whichever thread Dawn detects the error, possibly inside a call on
+  // the device: logged, and kept for JS to read (Skia.getGpuErrors()).
   desc.SetUncapturedErrorCallback(
-      [](const wgpu::Device &, wgpu::ErrorType, wgpu::StringView message) {
+      [](const wgpu::Device &, wgpu::ErrorType type, wgpu::StringView message) {
         RNSkia::RNSkLogger::logToConsole("Device error: " + toString(message));
+        RNSkia::RNSkGpuErrors::report(errorTypeName(type),
+                                      std::string_view(message));
       });
 
   return wgpu::Device::Acquire(nativeAdapter.CreateDevice(&desc));

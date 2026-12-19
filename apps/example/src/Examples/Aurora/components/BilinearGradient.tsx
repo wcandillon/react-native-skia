@@ -24,7 +24,9 @@ export const BilinearGradient = ({ rect, colors }: BilinearGradientProps) => {
       source={source}
       uniforms={{
         position: [rect.x, rect.y, rect.width, rect.height],
-        colors: colors.map(Skia.Color).map(([r, g, b, a]) => [r, g, b, a]),
+        colors: colors
+          .map((color) => Skia.Color(color))
+          .map(([r, g, b, a]) => [r, g, b, a]),
       }}
     />
   );

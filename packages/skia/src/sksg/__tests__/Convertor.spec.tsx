@@ -2,6 +2,7 @@ import React from "react";
 import type { ReactNode } from "react";
 import type { SharedValue } from "react-native-reanimated";
 
+import { isDeleted } from "../../__tests__/setup";
 import { importSkia } from "../../renderer/__tests__/setup";
 import {
   AlphaType,
@@ -19,10 +20,6 @@ import { Recorder, disposeRecording } from "../Recorder/Recorder";
 // `_isReanimatedSharedValue` flag, so we don't need the Reanimated runtime.
 const makeSharedValue = <T,>(value: T) =>
   ({ _isReanimatedSharedValue: true, value }) as unknown as SharedValue<T>;
-
-// CanvasKit (emscripten) objects expose isDeleted() on their WASM handle.
-const isDeleted = (obj: unknown) =>
-  (obj as { ref: { isDeleted: () => boolean } }).ref.isDeleted();
 
 const lastProps = <T,>(recorder: Recorder) =>
   recorder.commands[recorder.commands.length - 1].props as T;
@@ -200,7 +197,11 @@ describe("Record-time conversion", () => {
     const root = new SkiaSGRoot(Skia);
     await root.render(<skPath path="not a path" start={0} end={1} />);
     expect(() => root.drawOnCanvas(surface.getCanvas())).toThrow(
-      /Invalid path/
+      expect.objectContaining({
+        name: "SkiaDecodeError",
+        format: "path",
+        message: expect.stringMatching(/invalid SVG path string "not a path"/),
+      })
     );
     await root.unmount();
   });

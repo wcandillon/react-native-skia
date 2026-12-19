@@ -22,7 +22,7 @@ export interface TextBlobFactory {
    * It does not perform typeface fallback for characters not found in the Typeface.
    * It does not perform kerning or other complex shaping; glyphs are positioned based on their
    * default advances.
-   * @param glyphs - if using Malloc'd array, be sure to use CanvasKit.MallocGlyphIDs().
+   * @param glyphs - the glyph identifiers
    * @param font
    */
   MakeFromGlyphs(glyphs: number[], font: SkFont): SkTextBlob;
@@ -40,7 +40,7 @@ export interface TextBlobFactory {
   /**
    * Returns a TextBlob built from a single run of text with rotation, scale, and translations.
    *
-   * @param glyphs - if using Malloc'd array, be sure to use CanvasKit.MallocGlyphIDs().
+   * @param glyphs - the glyph identifiers
    * @param rsxforms
    * @param font
    */

@@ -297,7 +297,10 @@ private:
       if (activity.isIdle(kIdle)) {
         const uint64_t refused =
             rnwgpu::DawnBlobCache::refusedStoresOnThisThread();
-        dawn::native::PerformIdleTasks(device);
+        {
+          RNSkGpuActivity::BackgroundStep step;
+          dawn::native::PerformIdleTasks(device);
+        }
         if (rnwgpu::DawnBlobCache::refusedStoresOnThisThread() != refused) {
           return;
         }
@@ -363,8 +366,13 @@ private:
                     keys.end());
         break;
       }
-      if (context->precompile(
-              SkData::MakeWithCopy(keys[i].data(), keys[i].size()))) {
+      bool read = false;
+      {
+        RNSkGpuActivity::BackgroundStep step;
+        read = context->precompile(
+            SkData::MakeWithCopy(keys[i].data(), keys[i].size()));
+      }
+      if (read) {
         kept.push_back(keys[i]);
       }
     }
@@ -438,6 +446,7 @@ private:
               if (!activity.waitForIdle(kIdle, lost)) {
                 return false;
               }
+              RNSkGpuActivity::BackgroundStep step;
               graphite::Precompile(
                   context, options, drawType,
                   SkSpan<const RenderPassProperties>(&passes[i], 1));

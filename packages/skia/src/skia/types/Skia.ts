@@ -55,7 +55,7 @@ export interface SkGpuLostInfo {
  * none, `isAvailable` is false and `error` says why: every `Canvas` stays
  * blank, CPU work (paths, decoding, encoding, raster images) still runs, and
  * the APIs that need the GPU (offscreen surfaces, snapshots, texture images)
- * throw an Error with the same message. The library's Android manifest
+ * throw a `SkiaGPUUnavailableError` with the same message. The library's Android manifest
  * declares Vulkan 1.1 as a required feature, so the Play Store does not
  * serve the app to such devices unless the app removes that declaration and
  * handles them itself with this flag.
@@ -65,11 +65,14 @@ export interface SkGpuLostInfo {
  * iOS. React Native Skia then replaces it with a new device, and `lost`
  * resolves once it has. Canvases render again on their own. Everything made
  * on the lost device is gone for good, though safe to use (it draws
- * nothing): offscreen surfaces and the images taken from them, texture
- * images (`makeTextureImage`, `MakeFromGPUTexture`), snapshots of views,
- * and the device `Skia.getNativeDevice()` returned, which WebGPU code
- * imports again. An app that keeps such objects makes them again when `lost`
- * resolves, or with the `useGpu` hook in React. `isAvailable` is false
+ * nothing, and reading it back rejects with an `AbortError`): offscreen
+ * surfaces and the images taken from them, texture images
+ * (`makeTextureImage`, `MakeFromGPUTexture`), snapshots of views, and the
+ * device `Skia.getNativeDevice()` returned, which WebGPU code imports again.
+ * Like a lost WebGPU device's, the GPU factories do not throw while the
+ * device is lost: what they make meanwhile is dead the same way. An app that
+ * keeps such objects makes them again when `lost` resolves, or with the
+ * `useGpu` hook in React. `isAvailable` is false
  * between the loss and the replacement, and stays false, with `error` saying
  * why, if no replacement could be made.
  */
@@ -83,6 +86,13 @@ export interface SkGpuInfo {
   readonly architecture: string;
   readonly device: string;
   readonly description: string;
+  /**
+   * Whether the adapter is a software one, which renders on the CPU (native
+   * only), as GPUAdapterInfo's member of the same name tells: an emulator
+   * without GPU acceleration. Skia renders, slowly, and what it measures
+   * there says nothing of a real device.
+   */
+  readonly isFallbackAdapter: boolean;
   /**
    * The WebGPU feature level Skia renders at (native only): "core", or
    * "compatibility" on a device whose driver falls short of a WebGPU core
@@ -156,6 +166,34 @@ export interface SkGpuMemory {
   /** Summed over the live drawing recorders, budgets included. */
   readonly recorders: SkGpuMemoryUsage;
   readonly imageCache: SkGpuMemoryUsage;
+}
+
+/**
+ * A GPU error, as `Skia.getGpuErrors()` lists them: what the GPU device
+ * reports outside of an error scope, an uncaptured error in WebGPU's terms.
+ */
+export interface SkGpuError {
+  /**
+   * The rank of the entry among those of the process, from 1. An app that
+   * reads now and then tells the new entries by it, and how many it missed
+   * when ranks are skipped.
+   */
+  readonly id: number;
+  /**
+   * What went wrong, as WebGPU names it: a call that is not valid
+   * ("validation"), the GPU out of memory ("out-of-memory") or a failure of
+   * the driver ("internal").
+   */
+  readonly type: "validation" | "out-of-memory" | "internal" | "unknown";
+  /** The message of the GPU device, cut to 4096 bytes. */
+  readonly message: string;
+  /**
+   * How many times in a row the error was reported: an error that repeats
+   * the latest one counts here rather than as a new entry.
+   */
+  readonly count: number;
+  /** When it was last reported, in milliseconds since the epoch. */
+  readonly timestamp: number;
 }
 
 /**
@@ -266,6 +304,22 @@ export interface Skia {
    * time each one drew or was trimmed. Zeros on the Web.
    */
   getGpuMemory(): SkGpuMemory;
+  /**
+   * The latest errors of the GPU device, oldest first: the 32 latest entries
+   * (see `SkGpuError`), a new array on each read. They are the errors
+   * nothing else tells JS of: the device reports them to React Native Skia
+   * alone, so that a `GPUDevice` imported from `getNativeDevice()` gets no
+   * `uncapturederror` for them, and they were only written to the native
+   * log. Read it to report what went wrong on a user's device: when a canvas
+   * stays blank, after `Skia.gpu.lost`, or now and then.
+   *
+   * It covers every device Skia creates, the ones that replace a lost device
+   * included, and the calls React Native WebGPU makes on the imported
+   * device. Release builds skip some validation checks on the first device.
+   * Shader compilation errors can still appear as validation errors.
+   * Reading never starts the GPU. An empty array on the Web.
+   */
+  getGpuErrors(): SkGpuError[];
   /**
    * Raw WGPUDevice pointer of Skia's Graphite device, as a BigInt. Pass it to
    * react-native-webgpu's importDevice() to get a GPUDevice sharing Skia's

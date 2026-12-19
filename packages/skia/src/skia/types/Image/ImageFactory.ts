@@ -1,4 +1,5 @@
 import type { SkData } from "../Data";
+import type { SkiaDecodeError } from "../Errors";
 import type { GPUTextureHandle } from "../GPUTexture";
 
 import type { ColorType } from "./ColorType";
@@ -26,13 +27,20 @@ export interface ImageFactory {
    * Return an Image backed by the encoded data, but attempt to defer decoding until the image
    * is actually used/drawn. This deferral allows the system to cache the result, either on the
    * CPU or on the GPU, depending on where the image is drawn.
-   * This decoding uses the codecs that have been compiled into CanvasKit. If the bytes are
-   * invalid (or an unrecognized codec), null will be returned. See Image.h for more details.
+   * Throws a `SkiaDecodeError` when the bytes are not an image format Skia
+   * can decode.
    * @param data - Data object with bytes of data
-   * @returns If the encoded format is not supported, or subset is outside of the bounds of the decoded
-   *  image, nullptr is returned.
    */
-  MakeFromEncoded: (encoded: SkData) => SkImage | null;
+  MakeFromEncoded: (encoded: SkData) => SkImage;
+
+  /**
+   * Decodes the given bytes off the JS thread and resolves to the decoded
+   * image (a raster image: drawing it uploads it to the GPU on the first
+   * frame that draws it). Rejects with a {@link SkiaDecodeError} (format
+   * "image") when the bytes are not an image Skia can decode.
+   * @param encoded - Data object with the bytes of an image file
+   */
+  MakeFromEncodedAsync: (encoded: SkData) => Promise<SkImage>;
 
   /**
    * Web only. Creates an image from a `CanvasImageSource`: an
@@ -54,15 +62,14 @@ export interface ImageFactory {
    * it, once, shared by every canvas; call `makeTextureImage()` on it to
    * upload it beforehand.
    *
+   * Throws a `SkiaValidationError` when the image info is invalid, or the
+   * data does not hold `bytesPerRow * height` bytes.
+   *
    * @param info
    * @param data - bytes representing the pixel data.
    * @param bytesPerRow
    */
-  MakeRaster(
-    info: ImageInfo,
-    data: SkData,
-    bytesPerRow: number
-  ): SkImage | null;
+  MakeRaster(info: ImageInfo, data: SkData, bytesPerRow: number): SkImage;
 
   /**
    * Creates an SkImage from a WebGPU texture, without copying it.
@@ -76,7 +83,11 @@ export interface ImageFactory {
    * Native only.
    *
    * @param texture - The GPUTexture (see {@link GPUTextureHandle})
-   * @returns An SkImage sampling the texture, or throws if the texture is invalid
+   * Throws a `SkiaValidationError` for a texture without the
+   * TEXTURE_BINDING usage, or that is not of the shared device. While the
+   * GPU device is lost, it returns an image that draws nothing.
+   *
+   * @returns An SkImage sampling the texture
    */
   MakeFromGPUTexture(texture: GPUTextureHandle): SkImage;
 
@@ -89,7 +100,10 @@ export interface ImageFactory {
    * Native only.
    *
    * @param image - The SkImage to draw into the texture
-   * @returns A WGPUTexture pointer for adoptTexture(), or throws on failure
+   * Throws a `SkiaOutOfMemoryError` when there is no GPU memory for the
+   * texture.
+   *
+   * @returns A WGPUTexture pointer for adoptTexture()
    */
   MakeGPUTextureFromImage(image: SkImage): bigint;
 }
