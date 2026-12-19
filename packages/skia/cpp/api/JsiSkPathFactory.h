@@ -200,6 +200,9 @@ public:
     SkPath path = srcPath->snapshot();
     SkPaint p;
     p.setStyle(SkPaint::kStroke_Style);
+    // The default width of CanvasKit: that of a paint is 0, a hairline, which
+    // Skia does not outline.
+    p.setStrokeWidth(1);
 
     if (count > 1 && !arguments[1].isUndefined()) {
       auto opts = arguments[1].asObject(runtime);
