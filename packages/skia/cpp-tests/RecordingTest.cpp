@@ -27,6 +27,7 @@
 #include "api/recorder/Shaders.h"
 
 #include "include/core/SkPixmap.h"
+#include "include/core/SkStream.h"
 #include "include/core/SkSurface.h"
 #include "include/utils/SkNoDrawCanvas.h"
 
@@ -202,6 +203,30 @@ void testStaticScene() {
   raster.draw(recording);
   expect(raster.at(5, 5) == SK_ColorRED, "the rectangle is drawn");
   expect(raster.at(20, 20) == SK_ColorWHITE, "nothing is drawn beside it");
+}
+
+// An <ImageSVG> of a red square, at offsets that include -1.
+void testImageSVGOffset() {
+  const char svg[] = "<svg xmlns='http://www.w3.org/2000/svg' width='10' "
+                     "height='10'><rect width='10' height='10' fill='red'/>"
+                     "</svg>";
+  SkMemoryStream stream(svg, sizeof(svg) - 1);
+  const auto dom = SkSVGDOM::MakeFromStream(stream);
+  expect(dom != nullptr, "the SVG is parsed");
+
+  const auto draw = [&](float x, float y) {
+    TestRecording recording;
+    auto image = recording.props();
+    image.set("svg", dom);
+    image.set("x", std::optional<float>(x)).set("y", std::optional<float>(y));
+    recording.add<ImageSVGCmd>(image);
+    Raster raster;
+    raster.draw(recording);
+    return raster;
+  };
+  expect(draw(-2, 20).at(5, 25) == SK_ColorRED, "the SVG is at its offset");
+  expect(draw(-1, 20).at(5, 25) == SK_ColorRED, "also when x is -1");
+  expect(draw(20, -1).at(25, 5) == SK_ColorRED, "also when y is -1");
 }
 
 void testAnimatedValues() {
@@ -420,6 +445,7 @@ void testConcurrentReplays() {
 
 int main() {
   testStaticScene();
+  testImageSVGOffset();
   testAnimatedValues();
   testObjectSlot();
   testZIndex();
