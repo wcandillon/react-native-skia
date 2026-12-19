@@ -124,16 +124,15 @@ export const drawDiffRect = (ctx: DrawingContext, props: DiffRectProps) => {
 export const drawTextPath = (ctx: DrawingContext, props: TextPathProps) => {
   "worklet";
   const path = processPath(ctx.Skia, props.path);
-  const { font, initialOffset } = props;
+  const { font, initialOffset, text } = props;
   if (font) {
-    let { text } = props;
     const ids = font.getGlyphIDs(text);
     const widths = font.getGlyphWidths(ids);
     const rsx: SkRSXform[] = [];
     const meas = ctx.Skia.ContourMeasureIter(path, false, 1);
     let cont = ctx.track(meas.next());
     let dist = initialOffset;
-    for (let i = 0; i < text.length && cont; i++) {
+    for (let i = 0; i < ids.length && cont; i++) {
       const width = widths[i];
       dist += width / 2;
       if (dist > cont.length()) {
@@ -142,7 +141,6 @@ export const drawTextPath = (ctx: DrawingContext, props: TextPathProps) => {
         if (!cont) {
           // We have come to the end of the path - terminate the string
           // right here.
-          text = text.substring(0, i);
           break;
         }
         dist = width / 2;
@@ -155,7 +153,14 @@ export const drawTextPath = (ctx: DrawingContext, props: TextPathProps) => {
       rsx.push(ctx.Skia.RSXform(t.x, t.y, adjustedX, adjustedY));
       dist += width / 2;
     }
-    const derived = ctx.Skia.TextBlob.MakeFromRSXform(text, rsx, font);
+    // The glyphs that fit on the path, one transform each: by glyph id, as a
+    // character can take two UTF-16 code units (an emoji). The native recorder
+    // does the same.
+    const derived = ctx.Skia.TextBlob.MakeFromRSXformGlyphs(
+      ids.slice(0, rsx.length),
+      rsx,
+      font
+    );
     ctx.canvas.drawTextBlob(derived, 0, 0, ctx.paint);
   }
 };
