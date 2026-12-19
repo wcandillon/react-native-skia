@@ -387,6 +387,43 @@ void testMissingChildren(jsi::Runtime &runtime) {
          "the rect without the displacement map is drawn");
 }
 
+// The uniforms of a <Shader>, as the arrays and typed arrays JS passes.
+void testUniforms(jsi::Runtime &runtime) {
+  auto result = SkRuntimeEffect::MakeForShader(
+      SkString("uniform float3x3 m; half4 main(float2 p) {"
+               "  return half4(m[0][0], m[1][1], m[2][2], 1); }"));
+  expect(result.effect != nullptr, "the shader compiles");
+  runtime.global().setProperty(
+      runtime, "source",
+      RNSkia::makeJsiObject(runtime,
+                            std::make_shared<RNSkia::JsiSkRuntimeEffect>(
+                                nullptr, result.effect)));
+  for (const auto *matrix :
+       {"[1, 0, 0, 0, 1, 0, 0, 0, 0]",
+        "new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 0])",
+        "[new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 0])]",
+        "[new Float32Array([1, 0, 0]), [0, 1, 0], [0, 0, 0]]"}) {
+    auto script = std::string(R"JS(
+      recorder.saveGroup();
+      recorder.savePaint({}, false);
+      recorder.pushShader("skShader", { source: source, uniforms: { m: )JS") +
+                  matrix + R"JS( } }, 0);
+      recorder.materializePaint();
+      recorder.drawPaint();
+      recorder.restorePaint();
+      recorder.restoreGroup();
+      return {};
+    )JS";
+    Scene scene(runtime, script.c_str());
+    try {
+      expect(scene.draw(5, 5) == SK_ColorYELLOW, matrix);
+    } catch (const std::exception &error) {
+      std::fprintf(stderr, "%s\n", error.what());
+      expect(false, matrix);
+    }
+  }
+}
+
 } // namespace
 
 int main() {
@@ -403,6 +440,7 @@ int main() {
   testPictureAfterMapper(runtime);
   testThrowingReplay(runtime);
   testMissingChildren(runtime);
+  testUniforms(runtime);
   if (failures > 0) {
     return 1;
   }
