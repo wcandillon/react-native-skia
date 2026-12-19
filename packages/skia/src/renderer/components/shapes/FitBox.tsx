@@ -28,24 +28,26 @@ export const fitbox = (
     dst
   );
   const result = rect2rect(rects.src, rects.dst);
+  // The rotation is around (0, 0): the translation brings src back where
+  // rects.src expects it, at (0, 0) or at its own origin for 180.
   if (rotation === 90) {
     return [
       ...result,
-      { translate: [src.height, 0] },
+      { translate: [src.y + src.height, -src.x] },
       { rotate: Math.PI / 2 },
     ] as Transforms3d;
   }
   if (rotation === 180) {
     return [
       ...result,
-      { translate: [src.width, src.height] },
+      { translate: [2 * src.x + src.width, 2 * src.y + src.height] },
       { rotate: Math.PI },
     ] as Transforms3d;
   }
   if (rotation === 270) {
     return [
       ...result,
-      { translate: [0, src.width] },
+      { translate: [-src.y, src.x + src.width] },
       { rotate: -Math.PI / 2 },
     ] as Transforms3d;
   }
