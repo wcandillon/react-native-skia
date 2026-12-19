@@ -6,7 +6,7 @@
  * In `@expo/webpack-config` this is `./web` (default for now).
  *
  * This script does the following:
- * 0. Try to detect if it's an expo project and if the bundler is set to metro
+ * 0. Try to detect if it's an expo project and if its web bundler is metro
  * 1. Resolve the public path relative to wherever the script is being run.
  * 2. Log out some useful info about the web setup, just in case anything goes wrong.
  * 3. Resolve the installed wasm file `canvaskit-wasm/bin/full/canvaskit.wasm`
@@ -36,6 +36,22 @@ const args = process.argv.slice(2);
 const gray = (text) => `\x1b[90m${text}\x1b[0m`;
 const lime = (text) => `\x1b[32m${text}\x1b[0m`;
 
+// Expo itself: without a bundler in the config, it is webpack only for a project
+// that has @expo/webpack-config (since SDK 50).
+function getExpoWebBundler(expo) {
+  if (expo.web && expo.web.bundler) {
+    return expo.web.bundler;
+  }
+  try {
+    require.resolve("@expo/webpack-config/package.json", {
+      paths: [process.cwd()],
+    });
+    return "webpack";
+  } catch (error) {
+    return "metro";
+  }
+}
+
 function getWetherItsAnExpoProjectWithMetro() {
   try {
     const appJsonPath = path.join(process.cwd(), "app.json");
@@ -46,13 +62,15 @@ function getWetherItsAnExpoProjectWithMetro() {
 
     const appJson = require(appJsonPath);
     const isAnExpoProjectWithMetro =
-      appJson.expo && appJson.expo.web && appJson.expo.web.bundler === "metro";
+      appJson.expo && getExpoWebBundler(appJson.expo) === "metro";
     if (isAnExpoProjectWithMetro) {
       console.log(`  ${gray("Expo project with metro bundler detected")}\n`);
       return true;
     } else {
       console.log(
-        `  ${gray(`Metro bundler not detected. Assuming the project is using Webpack.`)}\n`
+        `  ${gray(
+          `Metro bundler not detected. Assuming the project is using Webpack.`
+        )}\n`
       );
       return false;
     }
