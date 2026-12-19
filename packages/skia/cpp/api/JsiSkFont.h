@@ -227,21 +227,19 @@ public:
   static const jsi::HostFunctionType
   createCtor(std::shared_ptr<RNSkPlatformContext> context) {
     return JSI_HOST_FUNCTION_LAMBDA {
-      // Handle arguments
-      if (count == 2) {
-        auto typeface = JsiSkTypeface::fromValue(runtime, arguments[0]);
-        auto size = arguments[1].asNumber();
-        return makeJsiObject(runtime, std::make_shared<JsiSkFont>(
-                                          context, SkFont(typeface, size)));
-      } else if (count == 1) {
-        auto typeface = JsiSkTypeface::fromValue(runtime, arguments[0]);
-        return makeJsiObject(
-            runtime, std::make_shared<JsiSkFont>(context, SkFont(typeface)));
-      } else {
-        // Return the newly constructed object
-        return makeJsiObject(runtime,
-                             std::make_shared<JsiSkFont>(context, SkFont()));
+      // Both arguments are optional
+      const auto has = [&](size_t i) {
+        return count > i && !arguments[i].isUndefined() &&
+               !arguments[i].isNull();
+      };
+      SkFont font;
+      if (has(0)) {
+        font.setTypeface(JsiSkTypeface::fromValue(runtime, arguments[0]));
       }
+      if (has(1)) {
+        font.setSize(arguments[1].asNumber());
+      }
+      return makeJsiObject(runtime, std::make_shared<JsiSkFont>(context, font));
     };
   }
 };
