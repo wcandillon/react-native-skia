@@ -12,7 +12,7 @@ From v2.6.0 and above, the Path API is immutable: build paths with `Skia.PathBui
 | path      | `SkPath` or `string` | Path to draw. Can be a string using the [SVG Path notation](https://developer.mozilla.org/en-US/docs/Web/SVG/Tutorial/Paths#line_commands) or an object created with `Skia.PathBuilder`. |
 | start     | `number` | Trims the start of the path. Value is in the range `[0, 1]` (default is 0). |
 | end       | `number` | Trims the end of the path. Value is in the range `[0, 1]` (default is 1). |
-| stroke    | `StrokeOptions` | Turns this path into the filled equivalent of the stroked path. This will fail if the path is a hairline. `StrokeOptions` describes how the stroked path should look. It contains three properties: `width`, `strokeMiterLimit` and, `precision` |
+| stroke    | `StrokeOptions` | Turns this path into the filled equivalent of the stroked path. This will fail if the path is a hairline. `StrokeOptions` describes how the stroked path should look. Its properties are all optional: `width` (default is 1), `miter_limit`, `precision`, `join` and `cap` |
 
 React Native Skia also provides [Path Effects](/docs/path-effects) and [Path hooks](/docs/animations/hooks) for animations.
 

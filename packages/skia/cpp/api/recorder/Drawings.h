@@ -202,9 +202,8 @@ public:
         strokePaint.setStrokeJoin(stroke.join.value());
       }
 
-      if (stroke.width.has_value()) {
-        strokePaint.setStrokeWidth(stroke.width.value());
-      }
+      // The default of Skia.Path.Stroke
+      strokePaint.setStrokeWidth(stroke.width.value_or(1));
 
       if (stroke.miter_limit.has_value()) {
         strokePaint.setStrokeMiter(stroke.miter_limit.value());
