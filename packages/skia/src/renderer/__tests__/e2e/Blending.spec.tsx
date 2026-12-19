@@ -112,4 +112,41 @@ describe("Test Blending", () => {
     );
     await checkImage(image, "snapshots/runtime-effects/blend-color-burn3.png");
   });
+
+  // Expected failure: a fix was proposed in #4608.
+  it.failing(
+    "should blend the children of a nested blend with their own mode",
+    async () => {
+      const { vec } = importSkia();
+      const { width } = surface;
+      const r = width / 2;
+      const c = vec(r, r);
+      // Multiply is commutative: the nested blend gives the same result whether
+      // it comes before or after its sibling.
+      let image = await surface.draw(
+        <Fill>
+          <Blend mode="multiply">
+            <Blend mode="screen">
+              <RadialGradient r={r} c={c} colors={["red", "black"]} />
+              <RadialGradient r={r} c={c} colors={["black", "blue"]} />
+            </Blend>
+            <RadialGradient r={r} c={c} colors={["cyan", "magenta"]} />
+          </Blend>
+        </Fill>
+      );
+      await checkImage(image, "snapshots/runtime-effects/blend-nested.png");
+      image = await surface.draw(
+        <Fill>
+          <Blend mode="multiply">
+            <RadialGradient r={r} c={c} colors={["cyan", "magenta"]} />
+            <Blend mode="screen">
+              <RadialGradient r={r} c={c} colors={["red", "black"]} />
+              <RadialGradient r={r} c={c} colors={["black", "blue"]} />
+            </Blend>
+          </Blend>
+        </Fill>
+      );
+      await checkImage(image, "snapshots/runtime-effects/blend-nested.png");
+    }
+  );
 });
