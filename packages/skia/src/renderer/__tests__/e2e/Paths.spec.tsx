@@ -332,6 +332,22 @@ describe("Paths", () => {
       return path;
     });
   });
+  it("should dispose a path with the symbol that `using` looks up", async () => {
+    // Called by hand: the e2e app replaces the helpers `using` compiles to.
+    const isDisposed = await surface.eval((Skia) => {
+      const path = Skia.PathBuilder.Make().lineTo(10, 10).build();
+      const symbol: typeof Symbol.dispose =
+        Symbol.dispose ?? Symbol.for("Symbol.dispose");
+      path[symbol]();
+      try {
+        path.getBounds();
+        return false;
+      } catch (e) {
+        return true;
+      }
+    });
+    expect(isDisposed).toBe(true);
+  });
   it("Path with default fillType", async () => {
     const { Skia } = importSkia();
     const path = star(Skia);
