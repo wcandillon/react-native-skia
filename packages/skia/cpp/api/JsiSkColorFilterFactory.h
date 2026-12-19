@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CustomBlendModes.h"
 #include "JsiSkColor.h"
 #include "JsiSkColorFilter.h"
 #include "JsiSkConverters.h"
@@ -38,7 +39,7 @@ public:
   std::shared_ptr<JsiSkColorFilter> MakeBlend(JsiColor color, double blend) {
     return std::make_shared<JsiSkColorFilter>(
         getContext(),
-        SkColorFilters::Blend(color, static_cast<SkBlendMode>(blend)));
+        SkColorFilters::Blend(color, toBlendMode(blend)));
   }
 
   std::shared_ptr<JsiSkColorFilter> MakeCompose(sk_sp<SkColorFilter> outer,

@@ -8,6 +8,7 @@
 
 #include <jsi/jsi.h>
 
+#include "CustomBlendModes.h"
 #include "JsiSkColor.h"
 #include "JsiSkColorFilter.h"
 #include "JsiSkConverters.h"
@@ -103,8 +104,7 @@ public:
             JsiOptional<SkRect> crop) {
     return std::make_shared<JsiSkImageFilter>(
         getContext(),
-        SkImageFilters::Blend(static_cast<SkBlendMode>(mode),
-                              std::move(background),
+        SkImageFilters::Blend(toBlendMode(mode), std::move(background),
                               orNull(std::move(foreground)), toCropRect(crop)));
   }
 
