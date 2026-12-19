@@ -333,27 +333,20 @@ public:
     const auto *values = ctx->values;
     const auto &source = props.source.get(values);
     if (source) {
-      // Get the input filter (if any)
-      sk_sp<SkImageFilter> input[1];
-      if (!ctx->imageFilters.empty()) {
-        input[0] = ctx->imageFilters.back();
-        ctx->imageFilters.pop_back();
-      }
+      // No input here, as for the other filters: a filter declared before
+      // this one may be a sibling, and a child is composed with it next
+      // (ComposeImageFilter).
+      ctx->imageFilters.push_back(derive<sk_sp<SkImageFilter>>(ctx, [&]() {
+        // Create the runtime shader builder
+        SkRuntimeShaderBuilder builder(source);
 
-      // Create and push the runtime shader image filter
-      ctx->imageFilters.push_back(
-          derive<sk_sp<SkImageFilter>, sk_sp<SkImageFilter>>(
-              ctx, SkSpan<const sk_sp<SkImageFilter>>(input), [&]() {
-                // Create the runtime shader builder
-                SkRuntimeShaderBuilder builder(source);
-
-                // Process uniforms if present
-                const auto &uniforms = props.uniforms.get(values);
-                if (uniforms.has_value()) {
-                  processUniforms(builder, source, uniforms.value());
-                }
-                return SkImageFilters::RuntimeShader(builder, "", input[0]);
-              }));
+        // Process uniforms if present
+        const auto &uniforms = props.uniforms.get(values);
+        if (uniforms.has_value()) {
+          processUniforms(builder, source, uniforms.value());
+        }
+        return SkImageFilters::RuntimeShader(builder, "", nullptr);
+      }));
     }
   }
 };

@@ -260,6 +260,53 @@ void testObjectSlot() {
   expect(raster.at(5, 5) == SK_ColorRED, "the bound path is drawn");
 }
 
+// A red square with a <RuntimeShader> that moves what it filters by 20 to the
+// right, next to an <Offset y={20} />.
+void testRuntimeShaderImageFilter() {
+  const auto shift = SkRuntimeEffect::MakeForShader(
+      SkString("uniform shader image; half4 main(float2 p) {"
+               "  return image.eval(p - float2(20, 0)); }"));
+  expect(shift.effect != nullptr, "the shader compiles");
+
+  const auto draw = [&](auto &&declareFilters) {
+    TestRecording recording;
+    auto paint = color(recording, SK_ColorRED);
+    auto shape = rect(recording, 0, 0, 10);
+    auto offset = recording.props();
+    offset.set("x", 0.0f).set("y", 20.0f);
+    auto runtimeShader = recording.props();
+    runtimeShader.set("source", shift.effect);
+    recording.add<SavePaintCmd>(paint, false);
+    recording.add<OffsetImageFilterCmd>(offset);
+    recording.add<RuntimeShaderImageFilterCmd>(runtimeShader);
+    declareFilters(recording);
+    recording.add(CommandType::MaterializePaint);
+    recording.add<RectCmd>(shape);
+    recording.add(CommandType::RestorePaint);
+    Raster raster;
+    raster.draw(recording);
+    return raster;
+  };
+
+  // The offset is the child of the runtime shader.
+  auto child = draw([](TestRecording &recording) {
+    recording.add(CommandType::ComposeImageFilter);
+  });
+  expect(child.at(25, 25) == SK_ColorRED,
+         "a runtime shader filters the result of its child");
+
+  // Both are the children of a <Blend>.
+  auto blended = draw([](TestRecording &recording) {
+    auto blend = recording.props();
+    blend.set("mode", SkBlendMode::kSrcOver);
+    recording.add<BlendImageFilterCmd>(blend, 2);
+  });
+  expect(blended.at(5, 25) == SK_ColorRED && blended.at(25, 5) == SK_ColorRED,
+         "a blend draws the two filters");
+  expect(blended.at(25, 25) == SK_ColorWHITE,
+         "a runtime shader leaves the filter declared before it alone");
+}
+
 // Two rectangles on top of each other, each in a group: `first` is recorded
 // first and `second` last, so that `second` covers `first` unless a z-index
 // says otherwise.
@@ -451,6 +498,7 @@ int main() {
   testStaticScene();
   testAnimatedValues();
   testObjectSlot();
+  testRuntimeShaderImageFilter();
   testZIndex();
   testBlendAfterAnImageFilter();
   testDerivedObjects();
