@@ -13,7 +13,7 @@ Below are the properties common to all gradient components.
 | positions? | `number[]`     | The relative positions of colors. If supplied, it must be of the same length as colors. |
 | mode?      | `TileMode`     | Can be `clamp`, `repeat`, `mirror`, or `decal`. |
 | flags?     | `number`       | By default, gradients will interpolate their colors in unpremultiplied space and then premultiply each of the results. By setting this to 1, the gradients will premultiply their colors first and then interpolate between them. |
-| transform? | `Transforms2d` | see [transformations](/docs/group#transformations). |
+| transform? | `Transforms3d` | see [transformations](/docs/group#transformations). |
 
 ## Linear Gradient
 
@@ -99,7 +99,7 @@ Returns a shader that generates a conical gradient given two circles.
 |:-----------|:---------------|:--------------------------------|
 | start  | `Point`        | Center of the start circle. |
 | startR | `number`       | Radius of the start circle. |
-| end    | `number`       | Center of the end circle.   |
+| end    | `Point`        | Center of the end circle.   |
 | endR          | `number`       | Radius of the end circle.   |
 
 ### Example
