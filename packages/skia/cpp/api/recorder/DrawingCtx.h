@@ -109,6 +109,9 @@ public:
     canvas->saveLayer(
         SkCanvas::SaveLayerRec(nullptr, nullptr, imageFilter.get(), 0));
     canvas->restore();
+    // A backdrop takes one filter: what else was declared on it must not end
+    // up in the next paint.
+    clearDeclarations();
   }
 
   SkPaint &getPaint() { return paints.back(); }
@@ -170,7 +173,11 @@ public:
           composeEffects<SkPathEffect>(pathEffects, Composers::pathEffect));
     }
 
-    // Clear all vectors
+    clearDeclarations();
+  }
+
+  /** Drops the effects declared and not used by a paint. */
+  void clearDeclarations() {
     colorFilters.clear();
     shaders.clear();
     imageFilters.clear();

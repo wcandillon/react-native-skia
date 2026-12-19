@@ -237,6 +237,31 @@ void testAnimatedValues() {
   expect(raster.at(25, 5) == SK_ColorBLUE, "the second read is drawn");
 }
 
+// A <BackdropFilter> with a color matrix (to black) and an image filter, then
+// a red rectangle beside it.
+void testBackdropFilterLeftovers() {
+  TestRecording recording;
+  auto backdrop = recording.props();
+  auto matrix = recording.props();
+  std::vector<float> toBlack(20, 0.0f);
+  toBlack[18] = 1.0f;
+  matrix.set("matrix", toBlack);
+  auto offset = recording.props();
+  recording.add<SavePaintCmd>(backdrop, false);
+  recording.add<MatrixColorFilterCmd>(matrix);
+  recording.add<OffsetImageFilterCmd>(offset);
+  recording.add(CommandType::SaveBackdropFilter);
+  recording.add(CommandType::RestorePaint);
+  auto paint = color(recording, SK_ColorRED);
+  auto shape = rect(recording, 0, 0, 10);
+  recording.addRect(paint, shape);
+
+  Raster raster;
+  raster.draw(recording);
+  expect(raster.at(5, 5) == SK_ColorRED,
+         "a filter declared on a backdrop does not apply to the next paint");
+}
+
 void testObjectSlot() {
   TestRecording recording;
   auto paint = color(recording, SK_ColorRED);
@@ -421,6 +446,7 @@ void testConcurrentReplays() {
 int main() {
   testStaticScene();
   testAnimatedValues();
+  testBackdropFilterLeftovers();
   testObjectSlot();
   testZIndex();
   testDerivedObjects();

@@ -160,4 +160,37 @@ describe("Backdrop Filters", () => {
     );
     await checkImage(img, docPath("backdrop-circle-opaque.png"));
   });
+
+  it("should not apply a filter of the backdrop to the next node", async () => {
+    const { width } = surface;
+    const c = { x: width / 2, y: width / 2 };
+    // prettier-ignore
+    const toBlack = [
+      0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0,
+      0, 0, 0, 1, 0,
+    ];
+    let img = await surface.draw(
+      <>
+        <Fill color="white" />
+        <Circle c={c} r={width / 4} color="red" />
+      </>
+    );
+    await checkImage(img, "snapshots/backdrop-filters/next-node.png");
+    // The blur of the white background is white.
+    img = await surface.draw(
+      <>
+        <Fill color="white" />
+        <BackdropFilter
+          filter={[
+            <Blur key="blur" blur={4} mode="clamp" />,
+            <ColorMatrix key="matrix" matrix={toBlack} />,
+          ]}
+        />
+        <Circle c={c} r={width / 4} color="red" />
+      </>
+    );
+    await checkImage(img, "snapshots/backdrop-filters/next-node.png");
+  });
 });

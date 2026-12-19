@@ -228,6 +228,13 @@ export const createDrawingContext = (
     level.alpha = alpha;
   };
 
+  const clearDeclarations = () => {
+    colorFilters.length = 0;
+    shaders.length = 0;
+    imageFilters.length = 0;
+    pathEffects.length = 0;
+  };
+
   const saveBackdropFilter = () => {
     let imageFilter: SkImageFilter | null = null;
     const imgf = imageFilters.pop();
@@ -241,6 +248,9 @@ export const createDrawingContext = (
     }
     canvas.saveLayer(undefined, null, imageFilter);
     canvas.restore();
+    // A backdrop takes one filter: what else was declared on it must not end
+    // up in the next paint.
+    clearDeclarations();
   };
 
   const materializePaint = () => {
@@ -282,11 +292,7 @@ export const createDrawingContext = (
         )
       );
     }
-    // Clear arrays
-    colorFilters.length = 0;
-    shaders.length = 0;
-    imageFilters.length = 0;
-    pathEffects.length = 0;
+    clearDeclarations();
   };
 
   return {
