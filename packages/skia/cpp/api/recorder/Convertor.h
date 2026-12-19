@@ -1144,28 +1144,46 @@ inline SkPathFillType getPropertyValue(jsi::Runtime &runtime,
   throw std::runtime_error("Invalid prop value for SkPathFillType received");
 }
 
+/** An enum option: the value of the enum, or its name as in a prop. */
+template <typename T>
+inline T getEnumOption(jsi::Runtime &runtime, const jsi::Value &value,
+                       T last) {
+  if (!value.isNumber()) {
+    return getPropertyValue<T>(runtime, value);
+  }
+  const auto number = value.getNumber();
+  if (number >= 0 && number <= static_cast<int>(last)) {
+    return static_cast<T>(static_cast<int>(number));
+  }
+  throw std::runtime_error("Invalid enum value for StrokeOpts received");
+}
+
+// The same options as Skia.Path.Stroke (JsiSkPathFactory.h)
 template <>
 inline StrokeOpts getPropertyValue(jsi::Runtime &runtime,
                                    const jsi::Value &value) {
   if (value.isObject()) {
     StrokeOpts opts;
     auto object = value.asObject(runtime);
-    if (object.hasProperty(runtime, "width")) {
-      opts.width = object.getProperty(runtime, "width").asNumber();
+    auto width = object.getProperty(runtime, "width");
+    if (!width.isUndefined()) {
+      opts.width = width.asNumber();
     }
-    if (object.hasProperty(runtime, "miterLimit")) {
-      opts.miter_limit = object.getProperty(runtime, "miterLimit").asNumber();
+    auto miterLimit = object.getProperty(runtime, "miter_limit");
+    if (!miterLimit.isUndefined()) {
+      opts.miter_limit = miterLimit.asNumber();
     }
-    if (object.hasProperty(runtime, "precision")) {
-      opts.precision = object.getProperty(runtime, "precision").asNumber();
+    auto precision = object.getProperty(runtime, "precision");
+    if (!precision.isUndefined()) {
+      opts.precision = precision.asNumber();
     }
-    if (object.hasProperty(runtime, "join")) {
-      opts.join = getPropertyValue<SkPaint::Join>(
-          runtime, object.getProperty(runtime, "join"));
+    auto join = object.getProperty(runtime, "join");
+    if (!join.isUndefined()) {
+      opts.join = getEnumOption(runtime, join, SkPaint::kLast_Join);
     }
-    if (object.hasProperty(runtime, "cap")) {
-      opts.cap = getPropertyValue<SkPaint::Cap>(
-          runtime, object.getProperty(runtime, "cap"));
+    auto cap = object.getProperty(runtime, "cap");
+    if (!cap.isUndefined()) {
+      opts.cap = getEnumOption(runtime, cap, SkPaint::kLast_Cap);
     }
     return opts;
   }
