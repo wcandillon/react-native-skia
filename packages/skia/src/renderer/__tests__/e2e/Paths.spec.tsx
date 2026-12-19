@@ -519,4 +519,30 @@ describe("Paths", () => {
     expect(result.unchanged).toBe(true);
     expect(result.original).toEqual(result.afterTrim);
   });
+
+  it("should return null once every contour was measured", async () => {
+    const result = await surface.eval((Skia) => {
+      const path = Skia.PathBuilder.Make()
+        .moveTo(0, 0)
+        .lineTo(10, 0)
+        .moveTo(0, 20)
+        .lineTo(20, 20)
+        .build();
+      const it = Skia.ContourMeasureIter(path, false, 1);
+      const lengths: number[] = [];
+      // At most 5 times: a value that is not null has no length().
+      for (let i = 0; i < 5; i++) {
+        const contour = it.next();
+        if (contour === null) {
+          return { lengths, isNull: true };
+        }
+        if (contour === undefined) {
+          return { lengths, isNull: false };
+        }
+        lengths.push(contour.length());
+      }
+      return { lengths, isNull: false };
+    });
+    expect(result).toEqual({ lengths: [10, 20], isNull: true });
+  });
 });
