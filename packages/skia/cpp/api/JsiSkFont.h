@@ -108,9 +108,9 @@ public:
     return std::vector<int>(glyphIDs.begin(), glyphIDs.end());
   }
 
-  std::vector<int> getGlyphIntercepts(std::vector<int> glyphs,
-                                      std::vector<SkPoint> positions,
-                                      double top, double bottom) {
+  std::vector<double> getGlyphIntercepts(std::vector<int> glyphs,
+                                         std::vector<SkPoint> positions,
+                                         double top, double bottom) {
     std::vector<SkGlyphID> glyphIds;
     glyphIds.reserve(glyphs.size());
     for (auto glyph : glyphs) {
@@ -122,7 +122,7 @@ public:
     auto g = SkSpan(glyphIds.data(), glyphIds.size());
     auto p = SkSpan(positions.data(), positions.size());
     auto sects = getObject()->getIntercepts(g, p, top, bottom);
-    return std::vector<int>(sects.begin(), sects.end());
+    return std::vector<double>(sects.begin(), sects.end());
   }
 
   double getScaleX() { return SkScalarToDouble(getObject()->getScaleX()); }
