@@ -207,7 +207,7 @@ const fontMgr = Skia.FontMgr.System();
 const customFontMgr = Skia.TypefaceFontProvider.Make();
 // typeface needs to be loaded via Skia.Data and instantiated via
 // Skia.Typeface.MakeFromData()
-// customFontMgr.registerTypeface(customTypeFace, "Roboto");
+// customFontMgr.registerFont(customTypeFace, "Roboto");
 
 // Matching a font
 const typeface =  fontMgr.matchFamilyStyle(familyName, FontStyle.Bold);
