@@ -124,12 +124,6 @@ public:
     return paint;
   }
 
-  std::vector<sk_sp<SkShader>> popAllShaders() {
-    auto result = std::move(shaders);
-    shaders.clear();
-    return result;
-  }
-
   std::vector<sk_sp<SkShader>> popShaders(int count) {
     std::vector<sk_sp<SkShader>> result;
     int actualCount = std::min(count, static_cast<int>(shaders.size()));

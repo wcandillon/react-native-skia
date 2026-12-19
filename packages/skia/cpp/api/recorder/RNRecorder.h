@@ -104,7 +104,7 @@ public:
     } else if (nodeType == "skTwoPointConicalGradient") {
       record<TwoPointConicalGradientCmd>(runtime, props);
     } else if (nodeType == "skBlend") {
-      record<BlendShaderCmd>(runtime, props);
+      record<BlendShaderCmd>(runtime, props, children);
     } else {
       throw std::runtime_error("Invalid shader type: " + nodeType);
     }

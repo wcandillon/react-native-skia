@@ -420,17 +420,20 @@ struct BlendShaderProps {
 class BlendShaderCmd : public Command {
 private:
   BlendShaderProps props;
+  int children;
 
 public:
   template <typename Reader>
-  explicit BlendShaderCmd(Reader &reader) : Command(CommandType::PushShader) {
+  BlendShaderCmd(Reader &reader, int children)
+      : Command(CommandType::PushShader), children(children) {
     props.read(reader);
   }
 
   void play(DrawingCtx *ctx) const override {
     const auto mode = props.mode.get(ctx->values);
-    // Get all existing shaders from the context
-    std::vector<sk_sp<SkShader>> shaders = ctx->popAllShaders();
+    // Its own children only: what was declared before them belongs to the
+    // siblings of the blend.
+    std::vector<sk_sp<SkShader>> shaders = ctx->popShaders(children);
 
     // We need at least 2 shaders to blend
     if (shaders.size() >= 2) {

@@ -361,6 +361,33 @@ void testDerivedObjects() {
          "the gradient is drawn");
 }
 
+// <Blend mode="multiply"><ColorShader color="cyan" /><Blend mode="screen">
+// <ColorShader color="red" /><ColorShader color="blue" /></Blend></Blend>
+void testNestedBlend() {
+  TestRecording recording;
+  auto paint = recording.props();
+  recording.add<SavePaintCmd>(paint, false);
+  for (const auto value : {SK_ColorCYAN, SK_ColorRED, SK_ColorBLUE}) {
+    auto shader = recording.props();
+    shader.set("color", value);
+    recording.add<ColorShaderCmd>(shader);
+  }
+  auto screen = recording.props();
+  screen.set("mode", SkBlendMode::kScreen);
+  recording.add<BlendShaderCmd>(screen, 2);
+  auto multiply = recording.props();
+  multiply.set("mode", SkBlendMode::kMultiply);
+  recording.add<BlendShaderCmd>(multiply, 2);
+  recording.add(CommandType::MaterializePaint);
+  recording.add(CommandType::DrawPaint);
+  recording.add(CommandType::RestorePaint);
+
+  Raster raster;
+  raster.draw(recording);
+  // The screen of red and blue is magenta, multiplied by cyan.
+  expect(raster.at(5, 5) == SK_ColorBLUE, "a blend takes its children only");
+}
+
 // Reads published from one thread while two others replay: a replay draws
 // with one read, whole (the rectangle is as wide as it is far from the
 // origin in every read), and nothing races (run.sh runs this under the
@@ -424,6 +451,7 @@ int main() {
   testObjectSlot();
   testZIndex();
   testDerivedObjects();
+  testNestedBlend();
   testConcurrentReplays();
   if (failures > 0) {
     return 1;

@@ -233,10 +233,19 @@ const declareImageShader = (ctx: DrawingContext, props: ImageShaderProps) => {
   ctx.shaders.push(shader);
 };
 
-const declareBlend = (ctx: DrawingContext, props: BlendProps) => {
+const declareBlend = (
+  ctx: DrawingContext,
+  props: BlendProps,
+  children: number
+) => {
   "worklet";
   const blend = BlendMode[enumKey(props.mode as BlendProps["mode"])];
-  const shaders = ctx.shaders.splice(0, ctx.shaders.length);
+  // Its own children only: what was declared before them belongs to the
+  // siblings of the blend.
+  const shaders = ctx.shaders.splice(
+    Math.max(0, ctx.shaders.length - children),
+    children
+  );
   if (shaders.length > 0) {
     const composer = ctx.Skia.Shader.MakeBlend.bind(ctx.Skia.Shader, blend);
     ctx.shaders.push(composeDeclarations(shaders, composer));
@@ -303,7 +312,7 @@ export const pushShader = (
   } else if (isShader(command, NodeType.TwoPointConicalGradient)) {
     declareTwoPointConicalGradientShader(ctx, command.props);
   } else if (isShader(command, NodeType.Blend)) {
-    declareBlend(ctx, command.props);
+    declareBlend(ctx, command.props, command.children);
   } else {
     throw new Error(`Unknown shader type: ${command.shaderType}`);
   }
