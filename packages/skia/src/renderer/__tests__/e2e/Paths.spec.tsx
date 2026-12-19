@@ -414,6 +414,16 @@ describe("Paths", () => {
     expect(result.defined).toBe(true);
     expect(result.result).toEqual("M20 20L40 30L30 30L30 40L20 20Z");
   });
+  it("should compare a path with another one", async () => {
+    const result = await surface.eval((Skia) => {
+      const line = (x: number) =>
+        Skia.PathBuilder.Make().moveTo(0, 0).lineTo(x, 0).build();
+      const path = line(10);
+      return [path.equals(line(10)), path.equals(line(20))];
+    });
+    expect(result).toEqual([true, false]);
+  });
+
   it("Should return null for non-interpolatable paths", async () => {
     // https://fiddle.skia.org/c/@Path_isInterpolatable
     const { Skia } = importSkia();
