@@ -95,9 +95,8 @@ public:
     return std::string(s.c_str());
   }
 
-  bool equals(std::shared_ptr<SkPathBuilder> p1,
-              std::shared_ptr<SkPathBuilder> p2) {
-    return p1->snapshot() == p2->snapshot();
+  bool equals(std::shared_ptr<SkPathBuilder> other) {
+    return asPath() == other->snapshot();
   }
 
   std::shared_ptr<JsiSkPath> copy() {
