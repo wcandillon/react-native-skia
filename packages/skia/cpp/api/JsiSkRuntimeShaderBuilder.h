@@ -37,9 +37,16 @@ public:
             std::move(context), std::make_shared<SkRuntimeShaderBuilder>(rt)) {}
 
   void setUniform(std::string name, std::vector<float> value) {
-    getObject()
-        ->uniform(name.c_str())
-        .set(value.data(), static_cast<int>(value.size()));
+    auto uniform = getObject()->uniform(name.c_str());
+    // Skia copies the bits as they are: an int uniform takes those of an int,
+    // as the other ways to set uniforms do (see processUniforms).
+    if (uniform.fVar != nullptr &&
+        RuntimeEffectUniform::Make(*uniform.fVar).isInteger) {
+      for (auto &number : value) {
+        number = SkBits2Float(static_cast<int>(number));
+      }
+    }
+    uniform.set(value.data(), static_cast<int>(value.size()));
   }
 
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
