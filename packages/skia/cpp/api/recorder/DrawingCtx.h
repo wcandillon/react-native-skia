@@ -131,18 +131,11 @@ public:
   }
 
   std::vector<sk_sp<SkShader>> popShaders(int count) {
-    std::vector<sk_sp<SkShader>> result;
-    int actualCount = std::min(count, static_cast<int>(shaders.size()));
+    return popLast(shaders, count);
+  }
 
-    if (actualCount > 0) {
-      // Get the last 'actualCount' shaders
-      auto start = shaders.end() - actualCount;
-      result.assign(start, shaders.end());
-      // Remove them from the original vector
-      shaders.erase(start, shaders.end());
-    }
-
-    return result;
+  std::vector<sk_sp<SkImageFilter>> popImageFilters(int count) {
+    return popLast(imageFilters, count);
   }
 
   void materializePaint() {
@@ -206,6 +199,22 @@ public:
   std::vector<SkPaint> paintDeclarations;
 
 private:
+  /** Takes the last `count` effects, or all of them when there are fewer. */
+  template <typename T>
+  static std::vector<sk_sp<T>> popLast(std::vector<sk_sp<T>> &effects,
+                                       int count) {
+    std::vector<sk_sp<T>> result;
+    int actualCount = std::min(count, static_cast<int>(effects.size()));
+
+    if (actualCount > 0) {
+      auto start = effects.end() - actualCount;
+      result.assign(start, effects.end());
+      effects.erase(start, effects.end());
+    }
+
+    return result;
+  }
+
   std::vector<float> opacities;
 };
 

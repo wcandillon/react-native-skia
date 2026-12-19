@@ -174,7 +174,7 @@ const char *kScene = R"JS(
     recorder.saveGroup();
     recorder.savePaint(paint, false);
     if (hasBlur) {
-      recorder.pushImageFilter("skBlurImageFilter", blur);
+      recorder.pushImageFilter("skBlurImageFilter", blur, 0);
     }
     if (hasGradient) {
       recorder.pushShader("skLinearGradient", gradient, 0);

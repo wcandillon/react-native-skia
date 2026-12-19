@@ -276,19 +276,20 @@ struct BlendImageFilterProps {
 class BlendImageFilterCmd : public Command {
 private:
   BlendImageFilterProps props;
+  int children;
 
 public:
   template <typename Reader>
-  explicit BlendImageFilterCmd(Reader &reader)
-      : Command(CommandType::PushImageFilter) {
+  BlendImageFilterCmd(Reader &reader, int children)
+      : Command(CommandType::PushImageFilter), children(children) {
     props.read(reader);
   }
 
   void play(DrawingCtx *ctx) const override {
     const auto mode = props.mode.get(ctx->values);
-    // Get all filters
-    auto filters = std::move(ctx->imageFilters);
-    ctx->imageFilters.clear();
+    // Its own children only: what was declared before them belongs to the
+    // siblings of the blend.
+    auto filters = ctx->popImageFilters(children);
 
     // Create composer function
     auto composer = [mode](sk_sp<SkImageFilter> outer,

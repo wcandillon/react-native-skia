@@ -16,11 +16,14 @@ import {
   height as wHeight,
 } from "../setup";
 import {
+  Blend,
   Fill,
+  Group,
   Image,
   Morphology,
   Offset,
   Path,
+  Rect,
   RoundedRect,
   Shadow,
   Text,
@@ -318,5 +321,69 @@ describe("Test Image Filters", () => {
         maxPixelDiff: 8000,
       });
     }
+  });
+
+  it("should apply a filter declared before a <Blend> to its result", async () => {
+    const { width } = surface;
+    const size = width / 4;
+    const square = { x: 0, y: 0, width: size, height: size };
+    const blend = (
+      <Blend mode="srcOver">
+        <Offset x={0} y={0} />
+        <Offset x={0} y={2 * size} />
+      </Blend>
+    );
+    // The offset moves the two squares of the blend, as a transform does.
+    let image = await surface.draw(
+      <>
+        <Fill color="white" />
+        <Group transform={[{ translateX: 2 * size }]}>
+          <Rect {...square} color="red">
+            {blend}
+          </Rect>
+        </Group>
+      </>
+    );
+    await checkImage(image, "snapshots/image-filters/blend-sibling.png");
+    image = await surface.draw(
+      <>
+        <Fill color="white" />
+        <Rect {...square} color="red">
+          <Offset x={2 * size} y={0} />
+          {blend}
+        </Rect>
+      </>
+    );
+    await checkImage(image, "snapshots/image-filters/blend-sibling.png");
+  });
+
+  it("should blend the children of a nested <Blend> with their own mode", async () => {
+    const { width } = surface;
+    const size = width / 4;
+    const square = { x: 0, y: 0, width: size, height: size };
+    const moved = { ...square, y: 2 * size };
+    // xor erases the square both operands draw and leaves the moved one.
+    let image = await surface.draw(
+      <>
+        <Fill color="white" />
+        <Rect {...moved} color="red" />
+      </>
+    );
+    await checkImage(image, "snapshots/image-filters/blend-nested.png");
+    image = await surface.draw(
+      <>
+        <Fill color="white" />
+        <Rect {...square} color="red">
+          <Blend mode="xor">
+            <Offset x={0} y={0} />
+            <Blend mode="srcOver">
+              <Offset x={0} y={0} />
+              <Offset x={0} y={2 * size} />
+            </Blend>
+          </Blend>
+        </Rect>
+      </>
+    );
+    await checkImage(image, "snapshots/image-filters/blend-nested.png");
   });
 });

@@ -170,7 +170,11 @@ export class Recorder implements BaseRecorder {
     });
   }
 
-  pushImageFilter(imageFilterType: NodeType, props: AnimatedProps<unknown>) {
+  pushImageFilter(
+    imageFilterType: NodeType,
+    props: AnimatedProps<unknown>,
+    children: number
+  ) {
     if (!isImageFilter(imageFilterType)) {
       throw new Error("Invalid image filter type: " + imageFilterType);
     }
@@ -178,6 +182,7 @@ export class Recorder implements BaseRecorder {
       type: CommandType.PushImageFilter,
       imageFilterType,
       props,
+      children,
     });
   }
 

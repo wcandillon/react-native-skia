@@ -374,7 +374,7 @@ void testMissingChildren(jsi::Runtime &runtime) {
     recorder.saveGroup();
     recorder.savePaint({ color: "red" }, false);
     recorder.pushImageFilter("skDisplacementMapImageFilter",
-                             { channelX: "r", channelY: "g", scale: 10 });
+                             { channelX: "r", channelY: "g", scale: 10 }, 0);
     recorder.materializePaint();
     recorder.drawRect({ x: 0, y: 0, width: 10, height: 10 });
     recorder.restorePaint();

@@ -317,6 +317,35 @@ void testZIndex() {
   }
 }
 
+// A red square with the filters <Offset x={20} /> and <Blend mode="srcOver">
+// <Offset /><Offset y={20} /></Blend>: the blend draws the square twice, one
+// above the other, and the offset moves the two.
+void testBlendAfterAnImageFilter() {
+  TestRecording recording;
+  auto paint = color(recording, SK_ColorRED);
+  auto shape = rect(recording, 0, 0, 10);
+  recording.add<SavePaintCmd>(paint, false);
+  for (const auto &by :
+       {SkPoint::Make(20, 0), SkPoint::Make(0, 0), SkPoint::Make(0, 20)}) {
+    auto offset = recording.props();
+    offset.set("x", by.x()).set("y", by.y());
+    recording.add<OffsetImageFilterCmd>(offset);
+  }
+  auto blend = recording.props();
+  blend.set("mode", SkBlendMode::kSrcOver);
+  recording.add<BlendImageFilterCmd>(blend, 2);
+  recording.add(CommandType::MaterializePaint);
+  recording.add<RectCmd>(shape);
+  recording.add(CommandType::RestorePaint);
+
+  Raster raster;
+  raster.draw(recording);
+  expect(raster.at(5, 5) == SK_ColorWHITE && raster.at(5, 25) == SK_ColorWHITE,
+         "a filter declared before a blend is not one of its inputs");
+  expect(raster.at(25, 5) == SK_ColorRED && raster.at(25, 25) == SK_ColorRED,
+         "it applies to the result of the blend");
+}
+
 void testDerivedObjects() {
   TestRecording recording;
   auto paint = recording.props();
@@ -423,6 +452,7 @@ int main() {
   testAnimatedValues();
   testObjectSlot();
   testZIndex();
+  testBlendAfterAnImageFilter();
   testDerivedObjects();
   testConcurrentReplays();
   if (failures > 0) {

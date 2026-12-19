@@ -57,12 +57,41 @@ describe("visit", () => {
         command.shaderType === NodeType.Blend
     );
     expect(blend?.children).toBe(2);
-    // A shader does not compose with its children: only the image filter
-    // composes with its input.
+    // Nothing to compose: the displacement map takes the shader itself, and
+    // has no image filter as input.
     expect(
       commands.filter(
         (command) => command.type === CommandType.ComposeImageFilter
       )
-    ).toHaveLength(1);
+    ).toHaveLength(0);
+  });
+
+  it("counts the image filters a <Blend> takes", () => {
+    const { Skia } = importSkia();
+    const recorder = new Recorder(Skia);
+    const offset = (children: Node[] = []) =>
+      node(NodeType.OffsetImageFilter, { x: 0, y: 0 }, children);
+    visit(recorder, [
+      node(NodeType.Rect, { x: 0, y: 0, width: 10, height: 10 }, [
+        offset(),
+        node(NodeType.Blend, { mode: "multiply" }, [
+          // One filter once composed with its input.
+          offset([offset()]),
+          // One filter, and the shader it takes.
+          node(
+            NodeType.DisplacementMapImageFilter,
+            { channelX: "r", channelY: "g", scale: 1 },
+            [node(NodeType.Turbulence, { freqX: 1, freqY: 1, octaves: 1 })]
+          ),
+          node(NodeType.Blend, { mode: "screen" }, [offset(), offset()]),
+        ]),
+      ]),
+    ]);
+    const blends = flatten(recorder.commands)
+      .filter(
+        (command) => command.imageFilterType === NodeType.BlendImageFilter
+      )
+      .map((command) => command.children);
+    expect(blends).toEqual([2, 3]);
   });
 });

@@ -158,32 +158,35 @@ const pushPathEffects = (recorder: BaseRecorder, pathEffects: Node<any>[]) => {
   });
 };
 
+// Returns how many image filters it leaves declared: one per image filter,
+// the shaders among them aside.
 const pushImageFilters = (
   recorder: BaseRecorder,
   imageFilters: Node<any>[]
-) => {
+): number => {
+  let count = 0;
   imageFilters.forEach((imageFilter) => {
-    if (imageFilter.children.length > 0) {
-      pushImageFilters(recorder, imageFilter.children);
-    }
+    const inputs = pushImageFilters(recorder, imageFilter.children);
     const type = resolveType(imageFilter);
-    if (isImageFilter(type)) {
-      recorder.pushImageFilter(type, imageFilter.props);
+    if (type === NodeType.BlendImageFilter) {
+      // Takes its inputs and leaves their blend.
+      recorder.pushImageFilter(type, imageFilter.props, inputs);
+      count += 1;
+    } else if (isImageFilter(type)) {
+      recorder.pushImageFilter(type, imageFilter.props, inputs);
+      // It composes with the last of its inputs, when it has any: the shader
+      // of a displacement map is not one, the filter takes it itself.
+      if (inputs > 0) {
+        recorder.composeImageFilter();
+      }
+      count += Math.max(1, inputs);
     } else if (isShader(type) || type === NodeType.Blend) {
       // A shader among the image filters (the input of a displacement map,
       // say): it takes its children, pushed above, like a <Blend> of shaders.
       recorder.pushShader(type, imageFilter.props, imageFilter.children.length);
     }
-    // Only an image filter composes with its children: a shader's children
-    // are shaders, consumed by the shader itself.
-    const needsComposition =
-      isImageFilter(type) &&
-      type !== NodeType.BlendImageFilter &&
-      imageFilter.children.length > 0;
-    if (needsComposition) {
-      recorder.composeImageFilter();
-    }
   });
+  return count;
 };
 
 const pushShaders = (recorder: BaseRecorder, shaders: Node<any>[]) => {

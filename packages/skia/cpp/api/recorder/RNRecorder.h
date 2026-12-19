@@ -151,7 +151,7 @@ public:
   }
 
   void pushImageFilter(jsi::Runtime &runtime, const std::string &nodeType,
-                       const jsi::Object &props) {
+                       const jsi::Object &props, int children) {
     if (nodeType == "skOffsetImageFilter") {
       record<OffsetImageFilterCmd>(runtime, props);
     } else if (nodeType == "skDisplacementMapImageFilter") {
@@ -163,7 +163,7 @@ public:
     } else if (nodeType == "skMorphologyImageFilter") {
       record<MorphologyImageFilterCmd>(runtime, props);
     } else if (nodeType == "skBlendImageFilter") {
-      record<BlendImageFilterCmd>(runtime, props);
+      record<BlendImageFilterCmd>(runtime, props, children);
     } else if (nodeType == "skRuntimeShaderImageFilter") {
       record<RuntimeShaderImageFilterCmd>(runtime, props);
     } else if (nodeType == "skImageFilter") {

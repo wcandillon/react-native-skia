@@ -124,9 +124,9 @@ public:
   }
 
   JSI_HOST_FUNCTION(pushImageFilter) {
-    getObject()->pushImageFilter(runtime,
-                                 arguments[0].asString(runtime).utf8(runtime),
-                                 arguments[1].asObject(runtime));
+    getObject()->pushImageFilter(
+        runtime, arguments[0].asString(runtime).utf8(runtime),
+        arguments[1].asObject(runtime), arguments[2].asNumber());
     return jsi::Value::undefined();
   }
 

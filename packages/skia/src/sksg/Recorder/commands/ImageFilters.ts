@@ -148,12 +148,17 @@ const declareDropShadowImageFilter = (
 
 const declareBlendImageFilter = (
   ctx: DrawingContext,
-  props: BlendImageFilterProps
+  props: BlendImageFilterProps,
+  children: number
 ) => {
   "worklet";
   const blend = BlendMode[enumKey(props.mode)];
-  // Blend ImageFilters
-  const imageFilters = ctx.imageFilters.splice(0, ctx.imageFilters.length);
+  // Its own children only: what was declared before them belongs to the
+  // siblings of the blend.
+  const imageFilters = ctx.imageFilters.splice(
+    Math.max(0, ctx.imageFilters.length - children),
+    children
+  );
   const composer = ctx.Skia.ImageFilter.MakeBlend.bind(
     ctx.Skia.ImageFilter,
     blend
@@ -253,6 +258,7 @@ interface PushImageFilter<
 > extends Command<CommandType.PushImageFilter> {
   imageFilterType: T;
   props: Props[T];
+  children: number;
 }
 
 const isImageFilter = <T extends keyof Props>(
@@ -275,7 +281,7 @@ export const pushImageFilter = (
   } else if (isImageFilter(command, NodeType.MorphologyImageFilter)) {
     declareMorphologyImageFilter(ctx, command.props);
   } else if (isImageFilter(command, NodeType.BlendImageFilter)) {
-    declareBlendImageFilter(ctx, command.props);
+    declareBlendImageFilter(ctx, command.props, command.children);
   } else if (isImageFilter(command, NodeType.DisplacementMapImageFilter)) {
     declareDisplacementMapImageFilter(ctx, command.props);
   } else if (isImageFilter(command, NodeType.DropShadowImageFilter)) {

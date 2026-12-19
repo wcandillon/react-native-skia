@@ -41,9 +41,14 @@ export interface BaseRecorder {
   restorePaintDeclaration(): void;
   materializePaint(): void;
   pushPathEffect(pathEffectType: NodeType, props: AnimatedProps<unknown>): void;
+  /**
+   * `children` is the number of image filters the children of the node left
+   * declared: the ones a <Blend> takes.
+   */
   pushImageFilter(
     imageFilterType: NodeType,
-    props: AnimatedProps<unknown>
+    props: AnimatedProps<unknown>,
+    children: number
   ): void;
   pushColorFilter(
     colorFilterType: NodeType,
