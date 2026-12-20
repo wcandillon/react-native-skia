@@ -122,9 +122,19 @@ public:
     auto symbolCtor = runtime.global().getPropertyAsObject(runtime, "Symbol");
     auto toStringTag = symbolCtor.getProperty(runtime, "toStringTag");
     if (!toStringTag.isUndefined()) {
-      defineSymbolProperty(
-          runtime, prototype, toStringTag,
+      // Use Object.defineProperty to set symbol property since setProperty
+      // doesn't support symbols directly
+      auto objectCtor = runtime.global().getPropertyAsObject(runtime, "Object");
+      auto defineProperty =
+          objectCtor.getPropertyAsFunction(runtime, "defineProperty");
+      jsi::Object descriptor(runtime);
+      descriptor.setProperty(
+          runtime, "value",
           jsi::String::createFromUtf8(runtime, Derived::CLASS_NAME));
+      descriptor.setProperty(runtime, "writable", false);
+      descriptor.setProperty(runtime, "enumerable", false);
+      descriptor.setProperty(runtime, "configurable", true);
+      defineProperty.call(runtime, prototype, toStringTag, descriptor);
     }
 
     // `__typename__` (CLASS_NAME) is what the JS type guards read. Worklet
@@ -333,26 +343,6 @@ public:
   jsi::Runtime *getCreationRuntime() const { return _creationRuntime; }
 
 protected:
-  /**
-   * Defines a property of the prototype under a symbol. Goes through
-   * Object.defineProperty, as setProperty does not take symbols.
-   */
-  static void defineSymbolProperty(jsi::Runtime &runtime,
-                                   jsi::Object &prototype,
-                                   const jsi::Value &symbol,
-                                   const jsi::Value &value) {
-    auto defineProperty =
-        runtime.global()
-            .getPropertyAsObject(runtime, "Object")
-            .getPropertyAsFunction(runtime, "defineProperty");
-    jsi::Object descriptor(runtime);
-    descriptor.setProperty(runtime, "value", value);
-    descriptor.setProperty(runtime, "writable", false);
-    descriptor.setProperty(runtime, "enumerable", false);
-    descriptor.setProperty(runtime, "configurable", true);
-    defineProperty.call(runtime, prototype, symbol, descriptor);
-  }
-
   explicit NativeObject(const char *name) : NativeObjectBase(name) {}
 
   virtual ~NativeObject() {}
