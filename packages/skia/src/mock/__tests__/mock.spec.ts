@@ -12,6 +12,7 @@ jest.mock("react-native", () => ({
   View: jest.fn(),
 }));
 jest.mock("../../specs/SkiaViewNativeComponent", () => {});
+jest.mock("../../external/reanimated/index", () => {});
 
 describe("Mocks", () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
