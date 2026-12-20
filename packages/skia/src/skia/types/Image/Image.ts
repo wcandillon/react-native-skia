@@ -63,7 +63,7 @@ export interface SkImage extends SkJSIInstance<"Image"> {
   getImageInfo(): ImageInfo;
 
   /**
-   * Returns this image as a shader with the specified tiling. It will use cubic sampling.
+   * Returns this image as a shader with the specified tiling.
    * @param tx - tile mode in the x direction.
    * @param ty - tile mode in the y direction.
    * @param fm - The filter mode. (default nearest)
