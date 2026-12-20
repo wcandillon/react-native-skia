@@ -11,6 +11,7 @@ import {
   Rect,
   Image,
   BlurMask,
+  Paint,
 } from "../../components";
 import { images, importSkia, surface } from "../setup";
 
@@ -322,6 +323,28 @@ describe("Drawings", () => {
       </Group>
     );
     await checkImage(image, "snapshots/drawings/zIndex-mixed.png");
+  });
+  it("Should use the zIndex of a group with a layer", async () => {
+    const r = surface.width / 4;
+    const circle = <Circle cx={2.5 * r} cy={2 * r} r={r} color="magenta" />;
+    const layer = <Paint opacity={0.5} />;
+    const content = <Circle cx={1.5 * r} cy={2 * r} r={r} color="cyan" />;
+    let image = await surface.draw(
+      <Group>
+        {circle}
+        <Group layer={layer}>{content}</Group>
+      </Group>
+    );
+    await checkImage(image, "snapshots/drawings/zIndex-layer.png");
+    image = await surface.draw(
+      <Group>
+        <Group layer={layer} zIndex={1}>
+          {content}
+        </Group>
+        {circle}
+      </Group>
+    );
+    await checkImage(image, "snapshots/drawings/zIndex-layer.png");
   });
   it("Should preserve Paint context when zIndex is applied", async () => {
     const { width, height } = surface;

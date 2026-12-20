@@ -873,7 +873,6 @@ Sharing a texture means sharing its lifetime. A few rules apply:
 - **Dispose Skia objects before destroying the texture.** An `SkImage` or `SkSurface` wrapping a texture holds its own reference to it, so the texture stays valid even if the JavaScript `GPUTexture` is garbage collected. Calling `texture.destroy()` releases the GPU resource regardless of references: dispose the image or surface first.
 - **Flush before sampling.** After drawing into a texture with Skia, call `surface.flush()` before the WebGPU commands that sample it.
 - **Adopt exported textures exactly once.** The pointer returned by `MakeGPUTextureFromImage()` carries one reference, which `adoptTexture()` takes over.
-- **Keep native buffers alive.** An `SkImage` created with `MakeFromNativeBuffer()` samples the buffer in place: release the buffer only after the image is disposed.
 
 ## Examples
 

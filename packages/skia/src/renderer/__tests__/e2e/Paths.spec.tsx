@@ -71,6 +71,34 @@ describe("Paths", () => {
     });
     expect(result[result.length - 1]).toEqual([5]);
   });
+  it("should not add a command to a closed path", async () => {
+    const result = await surface.eval((Skia) => {
+      const path = Skia.PathBuilder.Make()
+        .moveTo(0, 0)
+        .lineTo(1, 0)
+        .lineTo(1, 1)
+        .close()
+        .moveTo(5, 5)
+        .lineTo(6, 5)
+        .lineTo(5, 5)
+        .close()
+        .build();
+      const cmds = path.toCmds();
+      const copy = Skia.Path.MakeFromCmds(cmds);
+      return { cmds, points: [path.countPoints(), copy?.countPoints()] };
+    });
+    expect(result.cmds).toEqual([
+      [0, 0, 0],
+      [1, 1, 0],
+      [1, 1, 1],
+      [5],
+      [0, 5, 5],
+      [1, 6, 5],
+      [1, 5, 5],
+      [5],
+    ]);
+    expect(result.points[1]).toBe(result.points[0]);
+  });
   it("toCmd should work properly", async () => {
     const result = await surface.eval((Skia) => {
       const path = Skia.Path.MakeFromSVGString(
@@ -386,6 +414,16 @@ describe("Paths", () => {
     expect(result.defined).toBe(true);
     expect(result.result).toEqual("M20 20L40 30L30 30L30 40L20 20Z");
   });
+  it("should compare a path with another one", async () => {
+    const result = await surface.eval((Skia) => {
+      const line = (x: number) =>
+        Skia.PathBuilder.Make().moveTo(0, 0).lineTo(x, 0).build();
+      const path = line(10);
+      return [path.equals(line(10)), path.equals(line(20))];
+    });
+    expect(result).toEqual([true, false]);
+  });
+
   it("Should return null for non-interpolatable paths", async () => {
     // https://fiddle.skia.org/c/@Path_isInterpolatable
     const { Skia } = importSkia();
@@ -518,5 +556,31 @@ describe("Paths", () => {
     });
     expect(result.unchanged).toBe(true);
     expect(result.original).toEqual(result.afterTrim);
+  });
+
+  it("should return null once every contour was measured", async () => {
+    const result = await surface.eval((Skia) => {
+      const path = Skia.PathBuilder.Make()
+        .moveTo(0, 0)
+        .lineTo(10, 0)
+        .moveTo(0, 20)
+        .lineTo(20, 20)
+        .build();
+      const it = Skia.ContourMeasureIter(path, false, 1);
+      const lengths: number[] = [];
+      // At most 5 times: a value that is not null has no length().
+      for (let i = 0; i < 5; i++) {
+        const contour = it.next();
+        if (contour === null) {
+          return { lengths, isNull: true };
+        }
+        if (contour === undefined) {
+          return { lengths, isNull: false };
+        }
+        lengths.push(contour.length());
+      }
+      return { lengths, isNull: false };
+    });
+    expect(result).toEqual({ lengths: [10, 20], isNull: true });
   });
 });

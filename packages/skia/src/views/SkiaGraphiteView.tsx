@@ -95,11 +95,12 @@ export const SkiaGraphiteView = ({
     <SkiaViewNativeComponent
       ref={viewRef}
       collapsable={false}
-      nativeID={`${nativeId}`}
       highBitDepth={highBitDepth}
       colorSpace={colorSpace ?? ""}
       {...androidNativeProps({ highBitDepth, android })}
       {...viewProps}
+      // Last: the view is registered with it, and draws nothing with another.
+      nativeID={`${nativeId}`}
     />
   );
 };

@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import React, { act } from "react";
+import React, { act, createRef } from "react";
 import type { ReactElement, Ref } from "react";
 import { createRoot } from "react-dom/client";
 import type { LayoutChangeEvent, ViewProps } from "react-native";
@@ -103,6 +103,14 @@ describe("Canvas onLayout", () => {
     expect(errors).not.toHaveBeenCalled();
     unmount();
     errors.mockRestore();
+  });
+
+  it("keeps the id the view is registered with", () => {
+    const ref = createRef<CanvasRef>();
+    const unmount = mount(<Canvas ref={ref} nativeID="hero" testID="hero" />);
+    expect(mockNativeView.props.testID).toBe("hero");
+    expect(mockNativeView.props.nativeID).toBe(`${ref.current?.getNativeId()}`);
+    unmount();
   });
 
   it("useCanvasSize follows the layout and ignores a repeated one", () => {

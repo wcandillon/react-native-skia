@@ -108,9 +108,9 @@ public:
     return std::vector<int>(glyphIDs.begin(), glyphIDs.end());
   }
 
-  std::vector<int> getGlyphIntercepts(std::vector<int> glyphs,
-                                      std::vector<SkPoint> positions,
-                                      double top, double bottom) {
+  std::vector<double> getGlyphIntercepts(std::vector<int> glyphs,
+                                         std::vector<SkPoint> positions,
+                                         double top, double bottom) {
     std::vector<SkGlyphID> glyphIds;
     glyphIds.reserve(glyphs.size());
     for (auto glyph : glyphs) {
@@ -122,7 +122,7 @@ public:
     auto g = SkSpan(glyphIds.data(), glyphIds.size());
     auto p = SkSpan(positions.data(), positions.size());
     auto sects = getObject()->getIntercepts(g, p, top, bottom);
-    return std::vector<int>(sects.begin(), sects.end());
+    return std::vector<double>(sects.begin(), sects.end());
   }
 
   double getScaleX() { return SkScalarToDouble(getObject()->getScaleX()); }
@@ -227,21 +227,19 @@ public:
   static const jsi::HostFunctionType
   createCtor(std::shared_ptr<RNSkPlatformContext> context) {
     return JSI_HOST_FUNCTION_LAMBDA {
-      // Handle arguments
-      if (count == 2) {
-        auto typeface = JsiSkTypeface::fromValue(runtime, arguments[0]);
-        auto size = arguments[1].asNumber();
-        return makeJsiObject(runtime, std::make_shared<JsiSkFont>(
-                                          context, SkFont(typeface, size)));
-      } else if (count == 1) {
-        auto typeface = JsiSkTypeface::fromValue(runtime, arguments[0]);
-        return makeJsiObject(
-            runtime, std::make_shared<JsiSkFont>(context, SkFont(typeface)));
-      } else {
-        // Return the newly constructed object
-        return makeJsiObject(runtime,
-                             std::make_shared<JsiSkFont>(context, SkFont()));
+      // Both arguments are optional
+      const auto has = [&](size_t i) {
+        return count > i && !arguments[i].isUndefined() &&
+               !arguments[i].isNull();
+      };
+      SkFont font;
+      if (has(0)) {
+        font.setTypeface(JsiSkTypeface::fromValue(runtime, arguments[0]));
       }
+      if (has(1)) {
+        font.setSize(arguments[1].asNumber());
+      }
+      return makeJsiObject(runtime, std::make_shared<JsiSkFont>(context, font));
     };
   }
 };
