@@ -195,18 +195,10 @@ jobs:
           distribution: 'zulu'
           java-version: '17'
 
-      - name: Install NDK
-        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
-        id: setup-ndk
-        with:
-          ndk-version: r27d
-
-      # The SDK is installed once on the machine (the same lookup as the
-      # react-native-webgpu workflow). Gradle downloads missing platforms and
-      # build tools into it on first use.
+      # The runner has the SDK. Gradle installs the NDK version selected by
+      # react-native-test-app and any missing platforms and build tools.
       - name: Set up Android SDK
         run: |
-          echo "ANDROID_NDK=${{ steps.setup-ndk.outputs.ndk-path }}" >> "$GITHUB_ENV"
           if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
             for candidate in "$HOME/Library/Android/sdk" "$HOME/android-sdk" \
               /opt/homebrew/share/android-commandlinetools; do

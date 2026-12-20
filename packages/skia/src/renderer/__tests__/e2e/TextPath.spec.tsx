@@ -1,7 +1,7 @@
 import React from "react";
 
-import { checkImage } from "../../../__tests__/setup";
-import { Fill, Group, TextPath, fitbox } from "../../components";
+import { checkImage, itRunsNodeOnly } from "../../../__tests__/setup";
+import { Fill, Glyphs, Group, TextPath, fitbox } from "../../components";
 import { fonts, importSkia, resolveFile, surface } from "../setup";
 
 const Amiri = Array.from(
@@ -136,5 +136,40 @@ describe("Text Paths", () => {
       image,
       `snapshots/text/text-path-arabic-component-${surface.OS}.png`
     );
+  });
+
+  // The NotoColorEmoji font is not supported on iOS
+  itRunsNodeOnly("Should draw every emoji that fits on the path", async () => {
+    const { Skia } = importSkia();
+    const font = fonts.NotoColorEmoji;
+    const text = "\u{1F600}\u{1F601}\u{1F602}";
+    const ids = font.getGlyphIDs(text);
+    const [advance] = font.getGlyphWidths(ids);
+    const y = surface.height / 2;
+    // Long enough for two of the three emojis.
+    const path = Skia.PathBuilder.Make()
+      .moveTo(0, y)
+      .lineTo(2.25 * advance, y)
+      .build();
+    let image = await surface.draw(
+      <>
+        <Fill color="white" />
+        <Glyphs
+          font={font}
+          y={y}
+          glyphs={ids
+            .slice(0, 2)
+            .map((id, i) => ({ id, pos: { x: i * advance, y: 0 } }))}
+        />
+      </>
+    );
+    await checkImage(image, "snapshots/text/text-path-emojis.png");
+    image = await surface.draw(
+      <>
+        <Fill color="white" />
+        <TextPath font={font} path={path} text={text} />
+      </>
+    );
+    await checkImage(image, "snapshots/text/text-path-emojis.png");
   });
 });

@@ -7,10 +7,18 @@ import { isRNModule, unwrapModule } from "../skia/types";
 
 import type { IPlatform } from "./IPlatform";
 
+// A style can be an array, nested or with falsy entries: the later ones win, as
+// with StyleSheet.flatten. This file does not import react-native, which a web
+// project may not have.
+const flattenStyle = (style: ViewProps["style"]): CSSProperties =>
+  Array.isArray(style)
+    ? Object.assign({}, ...style.map(flattenStyle))
+    : ((style || {}) as CSSProperties);
+
 // Layout is observed by the views themselves (see SkiaView.web.tsx):
 // this shim only reproduces react-native-web's default View styling.
 const View = (({ children, style: rawStyle }: ViewProps) => {
-  const style = useMemo(() => (rawStyle ?? {}) as CSSProperties, [rawStyle]);
+  const style = useMemo(() => flattenStyle(rawStyle), [rawStyle]);
   const cssStyles = useMemo(() => {
     return {
       alignItems: "stretch" as const,

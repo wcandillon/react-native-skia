@@ -1,19 +1,11 @@
 import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared";
-import Image from "next/image";
-
-import logo from "../../public/img/logo.png";
 
 export const githubUrl = "https://github.com/wcandillon/react-native-skia";
 
 export function baseOptions(): BaseLayoutProps {
   return {
     nav: {
-      title: (
-        <>
-          <Image src={logo} alt="" width={24} height={24} />
-          React Native Skia
-        </>
-      ),
+      title: "React Native Skia",
       url: "/",
     },
     githubUrl,

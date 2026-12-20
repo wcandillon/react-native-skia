@@ -43,6 +43,7 @@
     "dist/**"
   ],
   "scripts": {
+    "prepack": "cp ../../README.md README.md",
     "lint": "eslint . --ext .ts,.tsx  --max-warnings 0 --cache --fix",
     "lint:ci": "eslint . --ext .ts,.tsx  --max-warnings 0 --cache",
     "tsc": "tsc --noEmit",
