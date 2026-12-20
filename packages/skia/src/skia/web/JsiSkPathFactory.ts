@@ -169,6 +169,11 @@ export class JsiSkPathFactory extends Host implements PathFactory {
   // Static path operations
 
   Stroke(srcPath: SkPath, opts?: StrokeOpts) {
+    // As on native: a width that is not positive has no outline. CanvasKit
+    // would stroke 0 and NaN with its default width of 1.
+    if (opts?.width !== undefined && !(opts.width > 0)) {
+      return null;
+    }
     const path =
       JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(
         srcPath

@@ -23,6 +23,18 @@ describe("Path stroke options", () => {
     ]);
   });
 
+  // The paint ignores such a width and keeps a hairline, which has no
+  // outline: <Path stroke> then draws the path as it is.
+  it("should not stroke with an invalid width", async () => {
+    const result = await surface.eval((Skia) => {
+      const line = Skia.PathBuilder.Make().moveTo(0, 10).lineTo(20, 10).build();
+      return [0, -5, NaN].map(
+        (width) => Skia.Path.Stroke(line, { width }) === null
+      );
+    });
+    expect(result).toEqual([true, true, true]);
+  });
+
   it.each([
     ["miter-limit", { width: 40, miter_limit: 1 }],
     [

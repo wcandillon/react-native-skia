@@ -7,7 +7,11 @@ import type { SkJSIInstance } from "../JsiInstance";
  * Options used for Path.stroke(). If an option is omitted, a sensible default will be used.
  */
 export interface StrokeOpts {
-  /** The width of the stroked lines. */
+  /**
+   * The width of the stroked lines, 1 by default. A width that is not
+   * positive (0, negative, NaN) has no outline: Path.Stroke returns null and
+   * a Path component draws the path unstroked.
+   */
   width?: number;
   miter_limit?: number;
   /**

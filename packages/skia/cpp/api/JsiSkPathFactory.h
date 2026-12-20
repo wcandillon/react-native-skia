@@ -201,8 +201,10 @@ public:
     SkPaint p;
     p.setStyle(SkPaint::kStroke_Style);
     // The default width of CanvasKit: that of a paint is 0, a hairline, which
-    // Skia does not outline.
-    p.setStrokeWidth(1);
+    // Skia does not outline. An invalid width (negative, NaN) is ignored by
+    // the paint and leaves that hairline: the result is null, as on Web and
+    // as <Path stroke> (Drawings.h), which then draws the path unstroked.
+    double strokeWidth = 1;
 
     if (count > 1 && !arguments[1].isUndefined()) {
       auto opts = arguments[1].asObject(runtime);
@@ -221,9 +223,9 @@ public:
 
       auto jsiWidth = opts.getProperty(runtime, "width");
       if (!jsiWidth.isUndefined()) {
-        auto width = jsiWidth.asNumber();
-        p.setStrokeWidth(width);
+        strokeWidth = jsiWidth.asNumber();
       }
+      p.setStrokeWidth(strokeWidth);
 
       auto jsiMiterLimit = opts.getProperty(runtime, "miter_limit");
       if (!jsiMiterLimit.isUndefined()) {
@@ -243,6 +245,7 @@ public:
                                                  resultBuilder.snapshot()));
       }
     } else {
+      p.setStrokeWidth(strokeWidth);
       SkPathBuilder resultBuilder;
       auto success = skpathutils::FillPathWithPaint(path, p, &resultBuilder);
       if (success) {

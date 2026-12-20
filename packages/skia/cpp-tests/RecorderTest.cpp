@@ -316,6 +316,9 @@ void testStrokeOptions(jsi::Runtime &runtime) {
          "a join can be a value of StrokeJoin");
   expect(draw("{ width: 6, join: 'round', cap: undefined }") == round,
          "a join can be a name, and an option undefined");
+  // Like Skia.Path.Stroke, which returns null for it
+  expect(draw("{ width: -5 }") == bevel,
+         "an invalid width leaves the path unstroked");
 }
 
 void testPicture(jsi::Runtime &runtime) {
