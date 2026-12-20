@@ -8,7 +8,7 @@ Just like its [CSS counterpart](https://developer.mozilla.org/en-US/docs/Web/CSS
 * `alpha`: This mode indicates that the mask layer image's transparency (alpha channel) values should be used as the mask values. This is how masks work in Figma.
 * `luminance`: This mode indicates that the luminance values of the mask layer image should be used as the mask values. This is how masks work in SVG.
 
-The first child of `Mask` is the drawing used as a mask, and the remaining children are the drawings to mask.
+The `mask` property is the drawing used as a mask, and the children are the drawings to mask.
 
 By default, the mask is clipped to the content: only the masked content is drawn. With `clip={false}`, the mask drawing itself stays visible wherever the content doesn't cover it.
 
