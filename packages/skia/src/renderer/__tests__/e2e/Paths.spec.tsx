@@ -2,7 +2,12 @@ import React from "react";
 
 import { surface, importSkia } from "../setup";
 import { Fill, Group, Path, Rect } from "../../components";
-import { checkImage, docPath, itRunsNodeOnly } from "../../../__tests__/setup";
+import {
+  checkImage,
+  docPath,
+  itFailsNativeE2e,
+  itRunsNodeOnly,
+} from "../../../__tests__/setup";
 import type { Skia } from "../../../skia/types";
 import { PaintStyle } from "../../../skia/types";
 
@@ -332,6 +337,27 @@ describe("Paths", () => {
       return path;
     });
   });
+  // Expected to fail on native: the prototypes of the native objects have
+  // dispose() but nothing under Symbol.dispose, which is what `using` looks up.
+  itFailsNativeE2e(
+    "should dispose a path with the symbol that `using` looks up",
+    async () => {
+      // Called by hand: the e2e app replaces the helpers `using` compiles to.
+      const isDisposed = await surface.eval((Skia) => {
+        const path = Skia.PathBuilder.Make().lineTo(10, 10).build();
+        const symbol: typeof Symbol.dispose =
+          Symbol.dispose ?? Symbol.for("Symbol.dispose");
+        path[symbol]();
+        try {
+          path.getBounds();
+          return false;
+        } catch (e) {
+          return true;
+        }
+      });
+      expect(isDisposed).toBe(true);
+    }
+  );
   it("Path with default fillType", async () => {
     const { Skia } = importSkia();
     const path = star(Skia);
