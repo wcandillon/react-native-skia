@@ -306,7 +306,7 @@ export const drawImageSVG = (ctx: DrawingContext, props: ImageSVGProps) => {
   if (x !== undefined && y !== undefined) {
     canvas.translate(x, y);
   }
-  canvas.drawSvg(svg, width, height);
+  canvas.drawSVG(svg, width, height);
   canvas.restore();
 };
 
