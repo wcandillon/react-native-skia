@@ -58,17 +58,17 @@ declare const RNWebGPU: {
 // canvases, which this suite cannot exercise.
 describe("GPU info", () => {
   itRunsNodeOnly("has no Dawn capabilities on CanvasKit", async () => {
-    expect(await surface.eval((Skia) => Skia.getGpuCapabilities())).toBeNull();
+    expect(await surface.eval((Skia) => Skia.getGPUCapabilities())).toBeNull();
   });
 
   itRunsE2eOnly("reports the selected adapter and shared device", async () => {
     const result = await surface.eval((Skia) => {
-      const snapshot = Skia.getGpuCapabilities()!;
+      const snapshot = Skia.getGPUCapabilities()!;
       const json = JSON.stringify(snapshot);
       // A caller editing its copy must not change the next snapshot.
       snapshot.adapter.features.length = 0;
       snapshot.device.limits.maxTextureDimension2D = 0;
-      const fresh = Skia.getGpuCapabilities()!;
+      const fresh = Skia.getGPUCapabilities()!;
       const shared = RNWebGPU.importDevice(Skia.getNativeDevice());
       const { backend, vendor, architecture, description, featureLevel } =
         Skia.gpu;
@@ -169,7 +169,7 @@ describe("GPU info", () => {
         stale.flush();
         const { lost } = before;
         const sameLostPromise = Skia.gpu.lost === lost;
-        ctx.forceGpuDeviceLoss();
+        ctx.forceGPUDeviceLoss();
         // Like a WebGPU device's factories, the GPU factories do not throw
         // around a loss: what they make while the device is lost draws
         // nothing, and its readbacks reject with an AbortError.
@@ -190,7 +190,7 @@ describe("GPU info", () => {
           );
         return lost.then((info) => {
           const after = Skia.gpu;
-          const capabilities = Skia.getGpuCapabilities();
+          const capabilities = Skia.getGPUCapabilities();
           // Using what the lost device made: no crash, nothing drawn.
           stale.getCanvas().drawColor(Skia.Color("cyan"));
           stale.flush();
@@ -243,7 +243,7 @@ describe("GPU info", () => {
       } as {
         colorType: ColorType;
         alphaType: AlphaType;
-        forceGpuDeviceLoss: () => void;
+        forceGPUDeviceLoss: () => void;
       }
     );
     expect(result.sameLostPromise).toBe(true);
@@ -293,10 +293,10 @@ describe("GPU info", () => {
       (Skia, ctx) => {
         // No async/await: the code runs through Hermes' eval on the device.
         const { lost } = Skia.gpu;
-        ctx.forceGpuDeviceLoss();
+        ctx.forceGPUDeviceLoss();
         return lost.then(() => Skia.gpu.isAvailable);
       },
-      {} as { forceGpuDeviceLoss: () => void }
+      {} as { forceGPUDeviceLoss: () => void }
     );
     expect(replaced).toBe(true);
     const after = await readAllPixels(await drawLogo());
@@ -306,7 +306,7 @@ describe("GPU info", () => {
   });
 });
 
-// Skia.getGpuErrors() lists what the GPU device reports outside of an error
+// Skia.getGPUErrors() lists what the GPU device reports outside of an error
 // scope. The error is made through react-native-webgpu, on the device Skia
 // shares with it: a sampler that is not valid, twice. The device tells Skia
 // alone, which is the point: the imported GPUDevice hears nothing of it. The
@@ -319,7 +319,7 @@ describe("GPU errors", () => {
       offscreen.getCanvas().drawColor(Skia.Color("cyan"));
       offscreen.flush();
       offscreen.dispose();
-      const before = Skia.getGpuErrors();
+      const before = Skia.getGPUErrors();
       const last = before[before.length - 1];
       const start = Date.now();
       const device = RNWebGPU.importDevice(Skia.getNativeDevice());
@@ -329,7 +329,7 @@ describe("GPU errors", () => {
       // little later.
       return new Promise<void>((resolve) => setTimeout(resolve, 200)).then(
         () => {
-          const errors = Skia.getGpuErrors();
+          const errors = Skia.getGPUErrors();
           // Running this test again in the same app can increment the last
           // entry without creating a new one.
           const added = errors
@@ -351,7 +351,7 @@ describe("GPU errors", () => {
               (error, i) => i === 0 || error.id === errors[i - 1].id + 1
             ),
             bounded: errors.length <= 32,
-            newArrayOnEachRead: Skia.getGpuErrors() !== errors,
+            newArrayOnEachRead: Skia.getGPUErrors() !== errors,
             // An error is not a loss: the device still renders.
             isAvailable: Skia.gpu.isAvailable,
           };

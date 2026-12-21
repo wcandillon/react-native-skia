@@ -20,7 +20,7 @@ export const getSharedDevice = () => {
 
 // Loses the GPU device on purpose: the device is shared with
 // react-native-webgpu, whose test hook asks Dawn to lose it.
-export const forceGpuDeviceLoss = () => {
+export const forceGPUDeviceLoss = () => {
   (
     getSharedDevice() as GPUDevice & { forceLossForTesting: () => void }
   ).forceLossForTesting();

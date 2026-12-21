@@ -4,28 +4,28 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 
-import type { SkGpuInfo, SkGpuLostInfo } from "../../types";
-import type * as Gpu from "../Gpu";
+import type { SkGPUInfo, SkGPULostInfo } from "../../types";
+import type * as GPU from "../GPU";
 
 // Skia.gpu as the native module serves it: a fresh object per read, with the
 // promise of the loss of the device in use, one per device. Losing the
 // device settles that promise, and the next read describes the device made
 // in its place (or that none could be made).
-type MockDeviceInfo = Omit<SkGpuInfo, "lost">;
+type MockDeviceInfo = Omit<SkGPUInfo, "lost">;
 // What a test says about a device, the rest being the same for all.
 type MockDeviceOverrides = Partial<
   Pick<MockDeviceInfo, "isAvailable" | "device" | "error">
 >;
 interface MockDevice {
   info: MockDeviceInfo;
-  lost: Promise<SkGpuLostInfo>;
-  lose: (info: SkGpuLostInfo) => void;
+  lost: Promise<SkGPULostInfo>;
+  lose: (info: SkGPULostInfo) => void;
 }
 const mockDevices: MockDevice[] = [];
 const mockReads = { count: 0 };
 const mockAddDevice = (info: MockDeviceOverrides = {}) => {
   let lose: MockDevice["lose"] = () => {};
-  const lost = new Promise<SkGpuLostInfo>((resolve) => {
+  const lost = new Promise<SkGPULostInfo>((resolve) => {
     lose = resolve;
   });
   mockDevices.push({
@@ -50,7 +50,7 @@ const mockCurrentDevice = () => mockDevices[mockDevices.length - 1];
 
 jest.mock("../../Skia", () => ({
   Skia: {
-    get gpu(): SkGpuInfo {
+    get gpu(): SkGPUInfo {
       mockReads.count += 1;
       const current = mockCurrentDevice();
       return { ...current.info, lost: current.lost };
@@ -58,7 +58,7 @@ jest.mock("../../Skia", () => ({
   },
 }));
 
-const { useGpu } = require("../Gpu") as typeof Gpu;
+const { useGPU } = require("../GPU") as typeof GPU;
 
 // Loses the device in use and replaces it with a new one, described by
 // `next`, the way React Native Skia does; then lets the hook react to it.
@@ -71,9 +71,9 @@ const loseDevice = async (next: MockDeviceOverrides = {}) => {
 };
 
 // What the hook returned, one entry per render.
-const renders: SkGpuInfo[] = [];
+const renders: SkGPUInfo[] = [];
 const Probe = () => {
-  renders.push(useGpu());
+  renders.push(useGPU());
   return null;
 };
 
@@ -105,7 +105,7 @@ beforeEach(() => {
   renders.length = 0;
 });
 
-describe("useGpu", () => {
+describe("useGPU", () => {
   it("describes the device Skia renders with", () => {
     const { unmount } = mount();
     expect(devices()).toEqual(["device 0"]);

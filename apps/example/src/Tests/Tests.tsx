@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { PixelRatio, Text, View } from "react-native";
 
 import { parseNode, parseProps } from "./deserialize";
-import { forceGpuDeviceLoss, getSharedDevice } from "./GpuDevice";
+import { forceGPUDeviceLoss, getSharedDevice } from "./GpuDevice";
 import { ScreenDoneContext } from "./ScreenDone";
 import type { Screen } from "./Screens";
 import { Screens } from "./Screens";
@@ -37,12 +37,12 @@ const evaluate = (
   ).call({
     Skia,
     // The worklet serializer spec needs app-side worklets (see
-    // workletSerialization.ts), and the Gpu spec a way to lose the device;
+    // workletSerialization.ts), and the GPU spec a way to lose the device;
     // hand them over through the context.
     ctx: {
       ...parseProps(ctx, assets),
       workletSerialization,
-      forceGpuDeviceLoss,
+      forceGPUDeviceLoss,
     },
     size: size * PixelRatio.get(),
     scale: s,

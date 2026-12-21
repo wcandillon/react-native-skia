@@ -122,7 +122,7 @@ public:
   static DawnContext &getInstance() {
     auto *instance = tryGetInstance();
     if (instance == nullptr) {
-      throw std::runtime_error(getGpuInfo().error);
+      throw std::runtime_error(getGPUInfo().error);
     }
     return *instance;
   }
@@ -144,7 +144,7 @@ public:
    is lost (see isDeviceLost), unavailable, with the loss as the error.
    Never throws.
    */
-  static GpuInfo getGpuInfo() noexcept {
+  static GpuInfo getGPUInfo() noexcept {
     GpuInfo info = probe().info;
     if (!info.available) {
       return info;
@@ -478,7 +478,7 @@ public:
    Purges the recorders of the calling thread: frees all they can let go of,
    the pages of their atlases included. For a thread that records nothing
    for now (a render thread once idle, see RNSkGraphiteProducer) and for
-   Skia.purgeGpuResources() (see RNSkGpuPurge). The atlases lose no content
+   Skia.purgeGPUResources() (see RNSkGpuPurge). The atlases lose no content
    by it, as Graphite empties them at every snap when recordings may be
    inserted in any order. Otherwise as trimThreadRecorders().
    */
@@ -830,7 +830,7 @@ public:
 
   // Read only when asked, once per device. Keep the snapshot alive outside
   // the lock while the caller copies it into its own JS runtime.
-  std::shared_ptr<const GpuCapabilities> getGpuCapabilities() {
+  std::shared_ptr<const GpuCapabilities> getGPUCapabilities() {
     std::lock_guard<std::mutex> lock(_mutex);
     auto *current = _current.load(std::memory_order_acquire);
     if (current->lost.load(std::memory_order_acquire)) {
@@ -1388,7 +1388,7 @@ private:
     skgpu::graphite::ContextOptionsPriv contextOptionsPriv;
     ctxOptions.fOptionsPriv = &contextOptionsPriv;
     ctxOptions.fOptionsPriv->fStoreContextRefInRecorder = true;
-    // The budget JS set (Skia.setGpuBudgets), on a replacement device too.
+    // The budget JS set (Skia.setGPUBudgets), on a replacement device too.
     ctxOptions.fGpuBudgetInBytes = RNSkGpuBudgets::context();
     // Records the pipelines the frames compile, for the next launch (see
     // RNSkPipelineWarmup).

@@ -91,7 +91,7 @@ public:
 
   /**
    Bytes of textures the cache keeps before releasing the oldest, unless JS
-   set another budget (Skia.setGpuBudgets, see setBudget).
+   set another budget (Skia.setGPUBudgets, see setBudget).
    */
   static constexpr size_t kDefaultBudgetInBytes = 128 * 1024 * 1024;
   /** An entry not drawn for that long is released. */
@@ -154,14 +154,14 @@ public:
     return shared.endUpload(lookup.key, std::move(upload));
   }
 
-  /** Bytes of textures held (Skia.getGpuMemory). */
+  /** Bytes of textures held (Skia.getGPUMemory). */
   static size_t bytesUsed() { return cache().bytesUsed(); }
 
   /** The budget of the cache, in bytes (see kDefaultBudgetInBytes). */
   static size_t budget() { return cache().budget(); }
 
   /**
-   Skia.setGpuBudgets(): sets the budget of the cache. Lowered, the textures
+   Skia.setGPUBudgets(): sets the budget of the cache. Lowered, the textures
    used least recently are released until the cache is within it, all of
    them for a budget of 0; what draws them uploads them again, keeping the
    newest one (see endUpload). Any thread.

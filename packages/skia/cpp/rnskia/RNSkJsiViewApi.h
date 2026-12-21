@@ -293,7 +293,7 @@ public:
           "makeImageSnapshot: the canvas is not mounted");
     }
     if (DawnContext::tryGetInstance() == nullptr) {
-      throw SkiaErrors::gpuUnavailable(DawnContext::getGpuInfo().error);
+      throw SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error);
     }
     std::shared_ptr<SkRect> rect;
     if (count > 1 && !arguments[1].isUndefined() && !arguments[1].isNull()) {
