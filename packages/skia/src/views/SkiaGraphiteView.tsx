@@ -19,7 +19,7 @@ export interface SkiaGraphiteViewRef {
    * returned context can be captured into worklets and used from any runtime.
    */
   getContext(): SkGraphiteContext;
-  getNativeId(): number;
+  getNativeID(): number;
 }
 
 export interface SkiaGraphiteViewProps extends SkiaGraphiteViewNativeProps {
@@ -38,7 +38,7 @@ export const SkiaGraphiteView = ({
   ref,
   ...viewProps
 }: SkiaGraphiteViewProps) => {
-  const nativeId = useMemo(() => SkiaViewApi.allocateNativeId(), []);
+  const nativeId = useMemo(() => SkiaViewApi.allocateNativeID(), []);
   const viewRef =
     useRef<React.ComponentRef<typeof SkiaViewNativeComponent>>(null);
   useBackingViewWarning({ highBitDepth, android });
@@ -60,7 +60,7 @@ export const SkiaGraphiteView = ({
   );
   // A context made already keeps the target: the option is set on it.
   useEffect(() => {
-    SkiaViewApi.setJsiProperty(
+    SkiaViewApi.setJSIProperty(
       nativeId,
       "deviceIndependentFonts",
       deviceIndependentFonts
@@ -69,7 +69,7 @@ export const SkiaGraphiteView = ({
   useImperativeHandle(
     ref,
     () => ({
-      getNativeId: () => nativeId,
+      getNativeID: () => nativeId,
       getContext: () => {
         assertSkiaViewApi();
         const view = viewRef.current;

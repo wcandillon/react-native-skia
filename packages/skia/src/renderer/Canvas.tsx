@@ -28,7 +28,7 @@ import { Skia } from "../skia";
 export interface CanvasRef {
   makeImageSnapshot(rect?: SkRect): SkImage;
   redraw(): void;
-  getNativeId(): number;
+  getNativeID(): number;
   measure(callback: MeasureOnSuccessCallback): void;
   measureInWindow(callback: MeasureInWindowOnSuccessCallback): void;
   /**
@@ -115,14 +115,14 @@ const useCanvasRoot = ({
 }: Pick<CanvasProps, "children" | "deviceIndependentFonts" | "ref">) => {
   const viewRef = useRef<NativeView>(null);
   // Native ID
-  const nativeId = useMemo(() => SkiaViewApi.allocateNativeId(), []);
+  const nativeId = useMemo(() => SkiaViewApi.allocateNativeID(), []);
 
   // Root
   const root = useMemo(() => new SkiaSGRoot(Skia, nativeId), [nativeId]);
 
   // Before the content, so that the first frame is recorded with it.
   useLayoutEffect(() => {
-    SkiaViewApi.setJsiProperty(
+    SkiaViewApi.setJSIProperty(
       nativeId,
       "deviceIndependentFonts",
       deviceIndependentFonts
@@ -155,7 +155,7 @@ const useCanvasRoot = ({
       redraw: () => {
         SkiaViewApi.requestRedraw(nativeId);
       },
-      getNativeId: () => {
+      getNativeID: () => {
         return nativeId;
       },
       measure: (callback) => {

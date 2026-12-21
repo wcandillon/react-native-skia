@@ -92,7 +92,7 @@ const flushUIQueue = () => {
 };
 
 const setup = () => {
-  const SkiaViewApi = { setJsiProperty: jest.fn() };
+  const SkiaViewApi = { setJSIProperty: jest.fn() };
   (globalThis as unknown as { SkiaViewApi: unknown }).SkiaViewApi = SkiaViewApi;
   // The module reads SkiaViewApi from globalThis when it loads.
   jest.isolateModules(() => {
@@ -127,7 +127,7 @@ describe("ReanimatedContainer on the web", () => {
     expect(mockEvents).toEqual([]);
     flushUIQueue();
     expect(mockEvents).toEqual(["draw recording 1"]);
-    expect(SkiaViewApi.setJsiProperty).toHaveBeenCalledWith(
+    expect(SkiaViewApi.setJSIProperty).toHaveBeenCalledWith(
       7,
       "picture",
       expect.anything()

@@ -18,16 +18,16 @@ namespace jsi = facebook::jsi;
 /**
  * The JS handle on a recording. The scene graph visitor records through it
  * on the JS thread; the handle is then either passed to the view, which takes
- * ownership of the recording (SkiaViewApi.setJsiProperty), or played into a
+ * ownership of the recording (SkiaViewApi.setJSIProperty), or played into a
  * picture (makePicture) for offscreen rendering.
  */
-class JsiRecorder
-    : public JsiSkWrappingSharedPtrNativeObject<JsiRecorder, Recorder> {
+class JSIRecorder
+    : public JsiSkWrappingSharedPtrNativeObject<JSIRecorder, Recorder> {
 public:
   static constexpr const char *CLASS_NAME = "Recorder";
 
-  explicit JsiRecorder(std::shared_ptr<RNSkPlatformContext> context)
-      : JsiSkWrappingSharedPtrNativeObject<JsiRecorder, Recorder>(
+  explicit JSIRecorder(std::shared_ptr<RNSkPlatformContext> context)
+      : JsiSkWrappingSharedPtrNativeObject<JSIRecorder, Recorder>(
             std::move(context), std::make_shared<Recorder>()) {
     getObject()->_context = getContext();
   }
@@ -37,7 +37,7 @@ public:
    * still own the recording and destroy it on another thread: the shared
    * values, which are objects of this runtime, must go first.
    */
-  ~JsiRecorder() override { releaseSharedValues(); }
+  ~JSIRecorder() override { releaseSharedValues(); }
 
   JSI_HOST_FUNCTION(savePaint) {
     getObject()->savePaint(runtime, arguments[0].asObject(runtime),
@@ -98,7 +98,7 @@ public:
     return getObject()->variables.takeSharedValues(runtime);
   }
 
-  JSI_HOST_FUNCTION(getId) { return jsi::Value(getObject()->id); }
+  JSI_HOST_FUNCTION(getID) { return jsi::Value(getObject()->id); }
 
   JSI_HOST_FUNCTION(saveGroup) {
     const jsi::Value *value = count > 0 ? &arguments[0] : nullptr;
@@ -288,76 +288,76 @@ public:
 
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
     installCommon(runtime, prototype);
-    installHostMethod(runtime, prototype, "saveGroup", &JsiRecorder::saveGroup);
+    installHostMethod(runtime, prototype, "saveGroup", &JSIRecorder::saveGroup);
     installHostMethod(runtime, prototype, "restoreGroup",
-                      &JsiRecorder::restoreGroup);
-    installHostMethod(runtime, prototype, "savePaint", &JsiRecorder::savePaint);
+                      &JSIRecorder::restoreGroup);
+    installHostMethod(runtime, prototype, "savePaint", &JSIRecorder::savePaint);
     installHostMethod(runtime, prototype, "restorePaint",
-                      &JsiRecorder::restorePaint);
+                      &JSIRecorder::restorePaint);
     installHostMethod(runtime, prototype, "restorePaintDeclaration",
-                      &JsiRecorder::restorePaintDeclaration);
+                      &JSIRecorder::restorePaintDeclaration);
     installHostMethod(runtime, prototype, "materializePaint",
-                      &JsiRecorder::materializePaint);
+                      &JSIRecorder::materializePaint);
     installHostMethod(runtime, prototype, "pushPathEffect",
-                      &JsiRecorder::pushPathEffect);
+                      &JSIRecorder::pushPathEffect);
     installHostMethod(runtime, prototype, "pushImageFilter",
-                      &JsiRecorder::pushImageFilter);
+                      &JSIRecorder::pushImageFilter);
     installHostMethod(runtime, prototype, "pushColorFilter",
-                      &JsiRecorder::pushColorFilter);
+                      &JSIRecorder::pushColorFilter);
     installHostMethod(runtime, prototype, "pushShader",
-                      &JsiRecorder::pushShader);
+                      &JSIRecorder::pushShader);
     installHostMethod(runtime, prototype, "pushBlurMaskFilter",
-                      &JsiRecorder::pushBlurMaskFilter);
+                      &JSIRecorder::pushBlurMaskFilter);
     installHostMethod(runtime, prototype, "composePathEffect",
-                      &JsiRecorder::composePathEffect);
+                      &JSIRecorder::composePathEffect);
     installHostMethod(runtime, prototype, "composeColorFilter",
-                      &JsiRecorder::composeColorFilter);
+                      &JSIRecorder::composeColorFilter);
     installHostMethod(runtime, prototype, "composeImageFilter",
-                      &JsiRecorder::composeImageFilter);
-    installHostMethod(runtime, prototype, "saveCTM", &JsiRecorder::saveCTM);
+                      &JSIRecorder::composeImageFilter);
+    installHostMethod(runtime, prototype, "saveCTM", &JSIRecorder::saveCTM);
     installHostMethod(runtime, prototype, "restoreCTM",
-                      &JsiRecorder::restoreCTM);
-    installHostMethod(runtime, prototype, "drawPaint", &JsiRecorder::drawPaint);
-    installHostMethod(runtime, prototype, "saveLayer", &JsiRecorder::saveLayer);
+                      &JSIRecorder::restoreCTM);
+    installHostMethod(runtime, prototype, "drawPaint", &JSIRecorder::drawPaint);
+    installHostMethod(runtime, prototype, "saveLayer", &JSIRecorder::saveLayer);
     installHostMethod(runtime, prototype, "saveBackdropFilter",
-                      &JsiRecorder::saveBackdropFilter);
-    installHostMethod(runtime, prototype, "drawBox", &JsiRecorder::drawBox);
-    installHostMethod(runtime, prototype, "drawImage", &JsiRecorder::drawImage);
+                      &JSIRecorder::saveBackdropFilter);
+    installHostMethod(runtime, prototype, "drawBox", &JSIRecorder::drawBox);
+    installHostMethod(runtime, prototype, "drawImage", &JSIRecorder::drawImage);
     installHostMethod(runtime, prototype, "drawCircle",
-                      &JsiRecorder::drawCircle);
+                      &JSIRecorder::drawCircle);
     installHostMethod(runtime, prototype, "drawPoints",
-                      &JsiRecorder::drawPoints);
-    installHostMethod(runtime, prototype, "drawPath", &JsiRecorder::drawPath);
-    installHostMethod(runtime, prototype, "drawRect", &JsiRecorder::drawRect);
-    installHostMethod(runtime, prototype, "drawRRect", &JsiRecorder::drawRRect);
-    installHostMethod(runtime, prototype, "drawOval", &JsiRecorder::drawOval);
-    installHostMethod(runtime, prototype, "drawLine", &JsiRecorder::drawLine);
-    installHostMethod(runtime, prototype, "drawPatch", &JsiRecorder::drawPatch);
+                      &JSIRecorder::drawPoints);
+    installHostMethod(runtime, prototype, "drawPath", &JSIRecorder::drawPath);
+    installHostMethod(runtime, prototype, "drawRect", &JSIRecorder::drawRect);
+    installHostMethod(runtime, prototype, "drawRRect", &JSIRecorder::drawRRect);
+    installHostMethod(runtime, prototype, "drawOval", &JSIRecorder::drawOval);
+    installHostMethod(runtime, prototype, "drawLine", &JSIRecorder::drawLine);
+    installHostMethod(runtime, prototype, "drawPatch", &JSIRecorder::drawPatch);
     installHostMethod(runtime, prototype, "drawVertices",
-                      &JsiRecorder::drawVertices);
+                      &JSIRecorder::drawVertices);
     installHostMethod(runtime, prototype, "drawDiffRect",
-                      &JsiRecorder::drawDiffRect);
-    installHostMethod(runtime, prototype, "drawText", &JsiRecorder::drawText);
+                      &JSIRecorder::drawDiffRect);
+    installHostMethod(runtime, prototype, "drawText", &JSIRecorder::drawText);
     installHostMethod(runtime, prototype, "drawTextPath",
-                      &JsiRecorder::drawTextPath);
+                      &JSIRecorder::drawTextPath);
     installHostMethod(runtime, prototype, "drawTextBlob",
-                      &JsiRecorder::drawTextBlob);
+                      &JSIRecorder::drawTextBlob);
     installHostMethod(runtime, prototype, "drawGlyphs",
-                      &JsiRecorder::drawGlyphs);
+                      &JSIRecorder::drawGlyphs);
     installHostMethod(runtime, prototype, "drawPicture",
-                      &JsiRecorder::drawPicture);
+                      &JSIRecorder::drawPicture);
     installHostMethod(runtime, prototype, "drawImageSVG",
-                      &JsiRecorder::drawImageSVG);
+                      &JSIRecorder::drawImageSVG);
     installHostMethod(runtime, prototype, "drawParagraph",
-                      &JsiRecorder::drawParagraph);
-    installHostMethod(runtime, prototype, "drawAtlas", &JsiRecorder::drawAtlas);
+                      &JSIRecorder::drawParagraph);
+    installHostMethod(runtime, prototype, "drawAtlas", &JSIRecorder::drawAtlas);
     installHostMethod(runtime, prototype, "drawSkottie",
-                      &JsiRecorder::drawSkottie);
+                      &JSIRecorder::drawSkottie);
     installHostMethod(runtime, prototype, "makePicture",
-                      &JsiRecorder::makePicture);
+                      &JSIRecorder::makePicture);
     installHostMethod(runtime, prototype, "getSharedValues",
-                      &JsiRecorder::getSharedValues);
-    installHostMethod(runtime, prototype, "getId", &JsiRecorder::getId);
+                      &JSIRecorder::getSharedValues);
+    installHostMethod(runtime, prototype, "getID", &JSIRecorder::getID);
   }
 
   // The recorder itself is a small command list. The resources it references
@@ -373,7 +373,7 @@ public:
   createCtor(std::shared_ptr<RNSkPlatformContext> context) {
     return JSI_HOST_FUNCTION_LAMBDA {
       // Return the newly constructed object
-      auto recorder = std::make_shared<JsiRecorder>(std::move(context));
+      auto recorder = std::make_shared<JSIRecorder>(std::move(context));
       return makeJsiObject(runtime, std::move(recorder));
     };
   }
@@ -386,7 +386,7 @@ protected:
    */
   void releaseResources() override {
     releaseSharedValues();
-    JsiSkWrappingSharedPtrNativeObject<JsiRecorder,
+    JsiSkWrappingSharedPtrNativeObject<JSIRecorder,
                                        Recorder>::releaseResources();
   }
 

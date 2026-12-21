@@ -42,7 +42,7 @@ export type ISkiaViewApiWeb = ISkiaViewApi & {
 
 global.SkiaViewApi = {
   nextNativeId: 1000,
-  allocateNativeId() {
+  allocateNativeID() {
     return this.nextNativeId++;
   },
   views: {},
@@ -66,7 +66,7 @@ global.SkiaViewApi = {
     delete this.deferedPictures[nativeId];
   },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  setJsiProperty(nativeId: number, name: string, value: any) {
+  setJSIProperty(nativeId: number, name: string, value: any) {
     if (name === "picture") {
       const id = `${nativeId}`;
       const view = this.views[id];

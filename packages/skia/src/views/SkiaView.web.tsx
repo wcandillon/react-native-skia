@@ -162,7 +162,7 @@ export const SkiaView = (props: SkiaViewProps) => {
     () =>
       props.nativeID !== undefined
         ? Number(props.nativeID)
-        : (global.SkiaViewApi as ISkiaViewApiWeb).allocateNativeId(),
+        : (global.SkiaViewApi as ISkiaViewApiWeb).allocateNativeID(),
     [props.nativeID]
   );
 

@@ -150,7 +150,7 @@ struct Binding {
 /**
  * The shared values a recording reads. Each one gets a slot, in the order
  * they are first seen while recording, and the bindings that write its value
- * into the cells of the animated properties. JsiRecorder.getSharedValues()
+ * into the cells of the animated properties. JSIRecorder.getSharedValues()
  * hands the slot order to JS, and the Reanimated mapper passes the values
  * back in that order (see Recorder::readUpdates).
  *

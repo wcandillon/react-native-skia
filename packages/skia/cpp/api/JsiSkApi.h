@@ -70,7 +70,7 @@
 #include "JsiSkTypefaceFontProviderFactory.h"
 #include "JsiSkVertices.h"
 #include "JsiSkottieFactory.h"
-#include "api/recorder/JsiRecorder.h"
+#include "api/recorder/JSIRecorder.h"
 
 namespace RNSkia {
 
@@ -277,7 +277,7 @@ public:
   }
 
   JSI_HOST_FUNCTION(Recorder) {
-    return JsiRecorder::createCtor(getContext())(runtime, thisValue, arguments,
+    return JSIRecorder::createCtor(getContext())(runtime, thisValue, arguments,
                                                  count);
   }
 

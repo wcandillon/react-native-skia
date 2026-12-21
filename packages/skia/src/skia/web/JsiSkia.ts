@@ -1,7 +1,7 @@
 import type { CanvasKit } from "canvaskit-wasm";
 
 import type {
-  JsiRecorder,
+  JSIRecorder,
   ShapeBlobOptions,
   SkContourMeasureIter,
   SkGPULostInfo,
@@ -138,7 +138,7 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
   ParagraphBuilder: new JsiSkParagraphBuilderFactory(CanvasKit),
   Skottie: new JsiSkottieFactory(CanvasKit),
   Recorder: () => {
-    return throwNotImplementedOnRNWeb<JsiRecorder>();
+    return throwNotImplementedOnRNWeb<JSIRecorder>();
   },
   // CanvasKit manages the memory of its WebGL contexts itself.
   purgeGPUResources: () => {},

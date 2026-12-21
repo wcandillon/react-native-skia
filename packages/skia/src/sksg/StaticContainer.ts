@@ -148,7 +148,7 @@ export class StaticContainer extends JsContainer {
       this.drawFrame(canvas);
       const picture = rec.finishRecordingAsPicture();
       rec.dispose();
-      SkiaViewApi.setJsiProperty(this.nativeId, "picture", picture);
+      SkiaViewApi.setJSIProperty(this.nativeId, "picture", picture);
       // The view keeps its own reference to the picture it displays; this
       // one is renderer-owned and disposed with the recording.
       this.recording.lastPicture = picture;
