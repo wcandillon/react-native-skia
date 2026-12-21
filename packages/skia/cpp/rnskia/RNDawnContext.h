@@ -1814,14 +1814,16 @@ private:
     wgpu::InstanceLimits limits{.timedWaitAnyMaxCount = 64};
     instanceDesc.requiredLimits = &limits;
 
-    // Same instance-stage toggles react-native-webgpu sets on its own
-    // instance: when webgpu adopts this instance (rnskia_getWGPUInstance),
-    // its external-texture path expects experimental adapter features to be
-    // visible. These only un-hide features in adapter.features; nothing
-    // becomes active unless a device requests it.
+    // When webgpu adopts this instance (rnskia_getWGPUInstance), its
+    // external-texture path expects experimental adapter features to be
+    // visible. These only un-hide features in adapter.features.
     static const char *const kInstanceToggles[] = {
         "allow_unsafe_apis",
         "expose_wgsl_experimental_features",
+#if defined(__ANDROID__)
+        // Dawn applies this only to ImgTec devices during adapter discovery.
+        "vulkan_relax_max_inter_stage_shader_variables",
+#endif
     };
     wgpu::DawnTogglesDescriptor instanceToggles;
     instanceToggles.enabledToggleCount = std::size(kInstanceToggles);
