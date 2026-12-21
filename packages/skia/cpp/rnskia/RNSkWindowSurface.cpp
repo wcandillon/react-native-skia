@@ -170,9 +170,11 @@ void RNSkWindowSurface::releaseWindow() {
   {
     std::lock_guard<std::mutex> infoLock(_targetInfoMutex);
     _hasPendingSize = false;
+    // The handle is still here for its releaser, but there is no longer a
+    // drawing target. Keep the layout and the last granted format.
+    _hasTargetInfo = false;
   }
   _generation = 0;
-  updateTargetInfo();
   if (_releaser && _nativeHandle != nullptr) {
     _releaser(_nativeHandle);
   }

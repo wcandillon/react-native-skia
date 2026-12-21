@@ -15,9 +15,11 @@
 #include "RNSkGraphiteTarget.h"
 #include "RNSkPlatformContext.h"
 #include "RNSkView.h"
+#include "api/JsiSkCanvasStats.h"
 #include "api/JsiSkGraphiteContext.h"
 #include "api/JsiSkNativeObjects.h"
 #include "api/SkiaErrors.h"
+#include "rnsurface/FrameClock.h"
 
 #include "jsi/ViewProperty.h"
 #include <jsi/jsi.h>
@@ -331,6 +333,18 @@ public:
                          std::make_shared<JsiSkImage>(_platformContext, image));
   }
 
+  JSI_HOST_FUNCTION(getStats) {
+    if (count != 1 || !arguments[0].isNumber()) {
+      throw jsi::JSError(runtime, "getStats expects a native view id");
+    }
+    auto nativeId = static_cast<size_t>(arguments[0].asNumber());
+    auto view = ViewRegistry::getInstance().getView(nativeId);
+    RNSkGraphiteTargetInfo target;
+    auto stats =
+        view ? view->getStats(target) : rnsurface::FrameScheduler::Stats{};
+    return canvasStatsToJS(runtime, rnsurface::frameClockNow(), stats, target);
+  }
+
   JSI_HOST_FUNCTION(size) {
     if (count != 1) {
       _platformContext->raiseError(std::string(
@@ -425,6 +439,8 @@ public:
     installHostMethod(runtime, prototype, "makeImageSnapshot",
                       &RNSkJsiViewApi::makeImageSnapshot);
     installHostMethod(runtime, prototype, "size", &RNSkJsiViewApi::size);
+    installHostMethod(runtime, prototype, "getStats",
+                      &RNSkJsiViewApi::getStats);
     installHostMethod(runtime, prototype, "makeGraphiteContext",
                       &RNSkJsiViewApi::makeGraphiteContext);
     installHostMethod(runtime, prototype, "destroyGraphiteContext",

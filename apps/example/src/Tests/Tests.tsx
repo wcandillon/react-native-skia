@@ -1,6 +1,7 @@
 import type { ComponentRef, ReactElement } from "react";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Canvas, Group, Skia, useCanvasRef } from "react-native-skia";
+import type { CanvasRef } from "react-native-skia";
 import React, { useEffect, useRef, useState } from "react";
 import { PixelRatio, Text, View } from "react-native";
 
@@ -26,7 +27,8 @@ const sleep = (ms: number) =>
 // Runs a snippet the host sent, with the app's Skia.
 const evaluate = (
   { code, ctx }: { code: string; ctx: any },
-  assets: TestsProps["assets"]
+  assets: TestsProps["assets"],
+  canvas: CanvasRef | null
 ) =>
   eval(
     `(function Main() {
@@ -43,6 +45,7 @@ const evaluate = (
       ...parseProps(ctx, assets),
       workletSerialization,
       forceGPUDeviceLoss,
+      getCanvasStats: () => canvas?.getStats(),
     },
     size: size * PixelRatio.get(),
     scale: s,
@@ -106,7 +109,7 @@ export const Tests = ({ assets }: TestsProps) => {
       return;
     }
     return serve(client, {
-      eval: (params) => evaluate(params, assets),
+      eval: (params) => evaluate(params, assets, ref.current),
       draw: async (tree) => {
         setDrawing(parseNode(tree, assets));
         await sleep(timeToDraw);

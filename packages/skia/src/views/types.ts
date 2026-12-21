@@ -64,6 +64,38 @@ export interface AndroidSurfaceViewProps {
 export type AndroidCanvasProps =
   AndroidTextureViewProps | AndroidSurfaceViewProps;
 
+/** A snapshot of one canvas. Times are in milliseconds. */
+export interface CanvasStats {
+  /** Monotonic time of this read. Subtract two timestamps to get an interval. */
+  readonly timestamp: number;
+  /** Cumulative since the view mounted. Reading the stats never resets them. */
+  readonly frames: {
+    /** From binding the view to its first present, or null until then. */
+    readonly timeToFirstFrame: number | null;
+    /** Frames handed to the window (on web, painted to the canvas element). */
+    readonly presented: number;
+    /** Recordings produced for the view, including any still waiting. */
+    readonly recordingsCompleted: number;
+    /** Frames ready too late for an open display slot. Always zero on web. */
+    readonly missedDeadlines: number;
+    /** Submissions whose presentation was postponed. Always zero on web. */
+    readonly deferredPresents: number;
+    /** Elapsed time recording completed frames. */
+    readonly totalRecordingTime: number;
+    /** Elapsed time submitting frames, including those presented later. */
+    readonly totalSubmissionTime: number;
+  };
+  /** Current drawing target, or null while the view has no sized surface. */
+  readonly surface: {
+    readonly pixelWidth: number;
+    readonly pixelHeight: number;
+    /** The format granted to the canvas, which can differ from the request. */
+    readonly format: GPUTextureFormat;
+    /** One tightly packed color buffer, excluding padding and other buffers. */
+    readonly bytesPerBuffer: number;
+  } | null;
+}
+
 export interface ISkiaViewApi {
   web?: boolean;
   /**
@@ -73,7 +105,13 @@ export interface ISkiaViewApi {
    * while the new bundle is already mounting.
    */
   allocateNativeID: () => number;
-  setJSIProperty: <T>(nativeId: number, name: string, value: T) => void;
+  setJSIProperty: <T>(
+    nativeId: number,
+    name: string,
+    value: T,
+    /** Web only, when handing the view a picture. */
+    recordingTime?: number
+  ) => void;
   requestRedraw: (nativeId: number) => void;
   /**
    * Reads the shared values into the recording held for the view and
@@ -93,6 +131,7 @@ export interface ISkiaViewApi {
    * with its latest values; otherwise the current frame is.
    */
   makeImageSnapshot: (nativeId: number, rect?: SkRect) => SkImage;
+  getStats: (nativeId: number) => CanvasStats;
   size: (nativeId: number) => SkSize;
   /**
    * The recording side of a view: its native id, the layout size in points,
