@@ -25,6 +25,7 @@
 #include <pthread.h>
 #endif
 
+#include "RNDawnCapabilities.h"
 #include "RNDawnUtils.h"
 #include "RNImageProvider.h"
 #include "RNSkGpuActivity.h"
@@ -827,6 +828,21 @@ public:
     return _current.load(std::memory_order_acquire)->backendContext.fDevice;
   }
 
+  // Read only when asked, once per device. Keep the snapshot alive outside
+  // the lock while the caller copies it into its own JS runtime.
+  std::shared_ptr<const GpuCapabilities> getGpuCapabilities() {
+    std::lock_guard<std::mutex> lock(_mutex);
+    auto *current = _current.load(std::memory_order_acquire);
+    if (current->lost.load(std::memory_order_acquire)) {
+      return nullptr;
+    }
+    if (!_capabilities) {
+      _capabilities = GpuCapabilities::read(current->backendContext.fDevice);
+    }
+    return current->lost.load(std::memory_order_acquire) ? nullptr
+                                                         : _capabilities;
+  }
+
   // Create a secondary Dawn device from the same adapter, with its own command
   // queue: GPU work of the app's own (ML inference, the camera) runs alongside
   // Skia rendering without waiting for it. It has a device lock of its own
@@ -1320,6 +1336,7 @@ private:
       try {
         next = createGeneration(/* validate= */ true);
         _retired.push_back(lost);
+        _capabilities.reset();
         _current.store(next, std::memory_order_release);
         RNSkLogger::logToConsole(
             "React Native Skia replaced its lost GPU device.");
@@ -1855,6 +1872,7 @@ private:
   // at them (see Generation). Written under _mutex; read on every frame of
   // every view (isDeviceLost, isCurrent), hence atomic.
   std::atomic<Generation *> _current{nullptr};
+  std::shared_ptr<const GpuCapabilities> _capabilities; // Guarded by _mutex.
   std::vector<Generation *> _retired;
   // Held while Dawn is asked to free memory of a device (see
   // reduceMemoryUsage) and while one is destroyed. Taken before _mutex.
