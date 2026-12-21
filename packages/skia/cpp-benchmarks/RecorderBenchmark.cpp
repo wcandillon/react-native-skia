@@ -35,7 +35,7 @@
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
 
-#include "api/recorder/JsiRecorder.h"
+#include "api/recorder/JSIRecorder.h"
 
 #include "include/core/SkPixmap.h"
 #include "include/core/SkSurface.h"
@@ -232,7 +232,7 @@ struct Scene {
 
 Scene record(jsi::Runtime &runtime, const jsi::Function &builder, int nodes,
              int animated, int effects) {
-  auto wrapper = std::make_shared<RNSkia::JsiRecorder>(nullptr);
+  auto wrapper = std::make_shared<RNSkia::JSIRecorder>(nullptr);
   auto recorder = wrapper->getObject();
   auto object = RNSkia::makeJsiObject(runtime, wrapper);
   const auto start = Clock::now();

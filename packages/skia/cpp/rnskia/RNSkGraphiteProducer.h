@@ -72,7 +72,7 @@ public:
 
   /**
    The target to record into. JS thread (the registry side, see
-   RNSkView::setNativeId).
+   RNSkView::setNativeID).
    */
   void setTarget(std::shared_ptr<RNSkGraphiteTarget> target);
 

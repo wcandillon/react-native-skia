@@ -29,7 +29,7 @@ import {
 } from "./web-setup";
 
 // The picture path of the web view, driven the way <Canvas> drives it:
-// through SkiaViewApi.setJsiProperty. The view
+// through SkiaViewApi.setJSIProperty. The view
 // must paint without ever receiving a layout event (#3829): these tests mount
 // it with a mocked CanvasKit and never fire the ResizeObserver unless the
 // test does so explicitly.
@@ -46,7 +46,7 @@ beforeEach(resetWebEnvironment);
 // a microtask, hence the async act.
 const setPicture = (nativeID: number) =>
   act(async () => {
-    (global.SkiaViewApi as ISkiaViewApiWeb).setJsiProperty(
+    (global.SkiaViewApi as ISkiaViewApiWeb).setJSIProperty(
       nativeID,
       "picture",
       fakePicture as unknown as SkPicture

@@ -36,7 +36,7 @@ const drawOnscreen = (Skia: Skia, nativeId: number, recording: Recording) => {
   }
   //const end = performance.now();
   //console.log("Recording time: ", end - start);
-  SkiaViewApi.setJsiProperty(nativeId, "picture", picture);
+  SkiaViewApi.setJSIProperty(nativeId, "picture", picture);
   // The view now references the new picture; the previous one is ours to
   // delete.
   recording.lastPicture?.dispose();

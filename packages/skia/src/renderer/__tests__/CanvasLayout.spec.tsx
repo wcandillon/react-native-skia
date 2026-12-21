@@ -35,8 +35,8 @@ jest.doMock("../../views/api", () => {
   let nextNativeId = 1000;
   return {
     SkiaViewApi: {
-      allocateNativeId: () => nextNativeId++,
-      setJsiProperty: () => {},
+      allocateNativeID: () => nextNativeId++,
+      setJSIProperty: () => {},
     },
   };
 });
@@ -109,7 +109,7 @@ describe("Canvas onLayout", () => {
     const ref = createRef<CanvasRef>();
     const unmount = mount(<Canvas ref={ref} nativeID="hero" testID="hero" />);
     expect(mockNativeView.props.testID).toBe("hero");
-    expect(mockNativeView.props.nativeID).toBe(`${ref.current?.getNativeId()}`);
+    expect(mockNativeView.props.nativeID).toBe(`${ref.current?.getNativeID()}`);
     unmount();
   });
 

@@ -27,8 +27,8 @@ jest.doMock("../../views/api", () => {
   let nextNativeId = 1000;
   return {
     SkiaViewApi: {
-      allocateNativeId: () => nextNativeId++,
-      setJsiProperty: () => {},
+      allocateNativeID: () => nextNativeId++,
+      setJSIProperty: () => {},
     },
   };
 });

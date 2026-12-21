@@ -111,7 +111,7 @@ public:
    the view's surface, and frames recorded before the view existed are
    presented now.
    */
-  void setNativeId(size_t nativeId) {
+  void setNativeID(size_t nativeId) {
     _nativeId = nativeId;
     // The registry's entry, not the view's: after a reload a recycled view
     // still holds the target of the previous bundle.
@@ -147,15 +147,15 @@ public:
     }
   }
 
-  size_t getNativeId() { return _nativeId; }
+  size_t getNativeID() { return _nativeId; }
 
   /**
    Declarative content: the recorder of <Canvas>, or a picture; and the
    deviceIndependentFonts option, set on the target (the view's recordings
    and those JS makes for it) before its content, so that a canvas mounting
-   with it records its first frame with it. Called after setNativeId.
+   with it records its first frame with it. Called after setNativeID.
    */
-  void setJsiProperties(
+  void setJSIProperties(
       std::unordered_map<std::string, RNJsi::ViewProperty> &props) {
     auto option = props.find("deviceIndependentFonts");
     if (option != props.end() && option->second.isBool()) {

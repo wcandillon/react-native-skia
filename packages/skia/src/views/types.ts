@@ -72,8 +72,8 @@ export interface ISkiaViewApi {
    * outlive a reload, and the views of the bundle being replaced leave them
    * while the new bundle is already mounting.
    */
-  allocateNativeId: () => number;
-  setJsiProperty: <T>(nativeId: number, name: string, value: T) => void;
+  allocateNativeID: () => number;
+  setJSIProperty: <T>(nativeId: number, name: string, value: T) => void;
   requestRedraw: (nativeId: number) => void;
   /**
    * Reads the shared values into the recording held for the view and
@@ -97,7 +97,7 @@ export interface ISkiaViewApi {
   /**
    * The recording side of a view: its native id, the layout size in points,
    * the props its surface format follows from, and whether its recordings
-   * use device independent fonts (set again with `setJsiProperty` when the
+   * use device independent fonts (set again with `setJSIProperty` when the
    * prop changes).
    */
   makeGraphiteContext: (
