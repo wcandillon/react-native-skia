@@ -89,7 +89,7 @@ export interface BaseRecorder {
   drawAtlas(props: AnimatedProps<AtlasProps>): void;
 }
 
-export interface JsiRecorder extends BaseRecorder {
+export interface JSIRecorder extends BaseRecorder {
   /**
    * Plays the recording into a picture, on the calling thread, with the
    * current values of the shared values it still holds, read here. On
@@ -111,7 +111,7 @@ export interface JsiRecorder extends BaseRecorder {
    * Unique id of the native recording, used to tag the updates sent to the
    * view that owns it.
    */
-  getId(): number;
+  getID(): number;
   /**
    * Releases the wrapper's reference to the native recorder. A recording
    * that a view owns stays alive until the view replaces it or is torn down.

@@ -188,7 +188,7 @@ describe("SkiaGraphiteView on the web", () => {
     canvasSize.height = 520;
 
     const view = mountView();
-    const id = view.ref.current!.getNativeId();
+    const id = view.ref.current!.getNativeID();
     const api = global.SkiaViewApi as ISkiaViewApiWeb;
     const ctx = api.makeGraphiteContext(id, 0, 0, false, false);
     expect(ctx.width).toBe(360);

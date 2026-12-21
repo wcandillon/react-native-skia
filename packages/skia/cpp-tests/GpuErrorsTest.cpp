@@ -1,5 +1,5 @@
 // Host-side check of RNSkia::RNSkGpuErrors, which keeps the GPU errors Dawn
-// reports for Skia.getGpuErrors(): the latest ones, a repeated error counted
+// reports for Skia.getGPUErrors(): the latest ones, a repeated error counted
 // rather than kept again, and long messages cut between two characters.
 
 #include <cstdio>

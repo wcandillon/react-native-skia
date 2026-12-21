@@ -12,7 +12,7 @@
 #include "RNSkView.h"
 #include "api/JsiSkApi.h"
 #include "api/JsiSkPicture.h"
-#include "api/recorder/JsiRecorder.h"
+#include "api/recorder/JSIRecorder.h"
 #include "jsi/BoxedNativeObject.h"
 #include "jsi/ViewProperty.h"
 
@@ -112,7 +112,7 @@ ViewProperty::ViewProperty(jsi::Runtime &runtime, const jsi::Value &value) {
           RNSkia::tryGetJsiObject<RNSkia::JsiSkPicture>(runtime, value)) {
     _value = picture->getObject();
   } else if (auto recorder =
-                 RNSkia::tryGetJsiObject<RNSkia::JsiRecorder>(runtime, value)) {
+                 RNSkia::tryGetJsiObject<RNSkia::JSIRecorder>(runtime, value)) {
     _value = recorder->getObject();
   } else if (value.isBool()) {
     _value.emplace<bool>(value.getBool());

@@ -11,7 +11,7 @@
 type MockPicture = { dispose: jest.Mock };
 type MockRecorder = {
   id: number;
-  getId: () => number;
+  getID: () => number;
   getSharedValues: jest.Mock;
   makePicture: jest.Mock;
   dispose: jest.Mock;
@@ -51,7 +51,7 @@ jest.mock("../../views/api", () => ({}));
 const mockRecorder = (): MockRecorder => {
   const recorder: MockRecorder = {
     id: mockRecorders.length,
-    getId() {
+    getID() {
       return this.id;
     },
     getSharedValues: jest.fn(() => mockSharedValues),
@@ -78,7 +78,7 @@ type TestContainer = {
 
 const setup = (nativeId = 7) => {
   const SkiaViewApi = {
-    setJsiProperty: jest.fn(),
+    setJSIProperty: jest.fn(),
     applyUpdates: jest.fn(),
   };
   (globalThis as unknown as { SkiaViewApi: unknown }).SkiaViewApi = SkiaViewApi;
@@ -116,7 +116,7 @@ describe("NativeContainer", () => {
   it("hands the recorder to the view and starts no mapper for a static scene", () => {
     const { SkiaViewApi, container } = setup();
     container.redraw();
-    expect(SkiaViewApi.setJsiProperty).toHaveBeenCalledWith(
+    expect(SkiaViewApi.setJSIProperty).toHaveBeenCalledWith(
       7,
       "recorder",
       mockRecorders[0]
@@ -131,7 +131,7 @@ describe("NativeContainer", () => {
     expect(dispose).toHaveBeenCalledTimes(1);
     // The view must hold the recording before the wrapper lets go of it.
     expect(dispose.mock.invocationCallOrder[0]).toBeGreaterThan(
-      SkiaViewApi.setJsiProperty.mock.invocationCallOrder[0]
+      SkiaViewApi.setJSIProperty.mock.invocationCallOrder[0]
     );
   });
 
@@ -156,7 +156,7 @@ describe("NativeContainer", () => {
     );
     // No recorder or picture reaches the worklet: the only view call it
     // makes is applyUpdates.
-    expect(SkiaViewApi.setJsiProperty).toHaveBeenCalledTimes(1);
+    expect(SkiaViewApi.setJSIProperty).toHaveBeenCalledTimes(1);
   });
 
   it("reads the shared values on the UI thread only, through the mapper", () => {
@@ -171,7 +171,7 @@ describe("NativeContainer", () => {
     // The recorder hands its shared values out before the view owns it.
     expect(
       mockRecorders[0].getSharedValues.mock.invocationCallOrder[0]
-    ).toBeLessThan(SkiaViewApi.setJsiProperty.mock.invocationCallOrder[0]);
+    ).toBeLessThan(SkiaViewApi.setJSIProperty.mock.invocationCallOrder[0]);
   });
 
   it("stops the previous mapper and replaces the recorder on redraw", () => {
@@ -180,7 +180,7 @@ describe("NativeContainer", () => {
     container.redraw();
     container.redraw();
     expect(mockStopMapper).toHaveBeenCalledWith(42);
-    expect(SkiaViewApi.setJsiProperty).toHaveBeenLastCalledWith(
+    expect(SkiaViewApi.setJSIProperty).toHaveBeenLastCalledWith(
       7,
       "recorder",
       mockRecorders[1]
@@ -196,7 +196,7 @@ describe("NativeContainer", () => {
     // The native view can outlive the React tree (exit animations, screen
     // transitions) and keeps drawing its last frame until it is torn down,
     // which is when it releases the recording: unmount must not clear it.
-    expect(SkiaViewApi.setJsiProperty).toHaveBeenCalledTimes(1);
+    expect(SkiaViewApi.setJSIProperty).toHaveBeenCalledTimes(1);
     // The unmount commit triggers a last redraw: it must not resurrect a
     // recording for the view.
     container.redraw();
@@ -288,10 +288,10 @@ describe("NativeContainer", () => {
         // The recording still reaches the view, with the current values, and
         // the commit completes.
         container.recordAfterCommit();
-        expect(SkiaViewApi.setJsiProperty).toHaveBeenCalledTimes(1);
+        expect(SkiaViewApi.setJSIProperty).toHaveBeenCalledTimes(1);
         // No mapper will read the shared values: they are read once, here,
         // into the recording the view already owns (the update would find
-        // no recording before setJsiProperty).
+        // no recording before setJSIProperty).
         expect(SkiaViewApi.applyUpdates).toHaveBeenCalledTimes(1);
         expect(SkiaViewApi.applyUpdates).toHaveBeenCalledWith(
           7,
@@ -301,7 +301,7 @@ describe("NativeContainer", () => {
         expect(
           SkiaViewApi.applyUpdates.mock.invocationCallOrder[0]
         ).toBeGreaterThan(
-          SkiaViewApi.setJsiProperty.mock.invocationCallOrder[0]
+          SkiaViewApi.setJSIProperty.mock.invocationCallOrder[0]
         );
         expect(mockStartMapper).not.toHaveBeenCalled();
         expect(error).toHaveBeenCalledTimes(1);
@@ -330,13 +330,13 @@ describe("NativeContainer", () => {
     }
     // The view keeps the recording it has; the failed one is let go of, and
     // its mapper was stopped with the recording it belonged to.
-    expect(SkiaViewApi.setJsiProperty).toHaveBeenCalledTimes(1);
+    expect(SkiaViewApi.setJSIProperty).toHaveBeenCalledTimes(1);
     expect(mockRecorders).toHaveLength(2);
     expect(mockRecorders[1].dispose).toHaveBeenCalledTimes(1);
     expect(mockStopMapper).toHaveBeenCalledWith(42);
     // The next commit records again.
     container.recordAfterCommit();
-    expect(SkiaViewApi.setJsiProperty).toHaveBeenLastCalledWith(
+    expect(SkiaViewApi.setJSIProperty).toHaveBeenLastCalledWith(
       7,
       "recorder",
       mockRecorders[2]
@@ -398,7 +398,7 @@ describe("NativeContainer", () => {
     mockSharedValues = [{ value: 0 }];
     const { SkiaViewApi, container } = setup(-1);
     container.redraw();
-    expect(SkiaViewApi.setJsiProperty).not.toHaveBeenCalled();
+    expect(SkiaViewApi.setJSIProperty).not.toHaveBeenCalled();
     expect(mockStartMapper).not.toHaveBeenCalled();
     // makePicture() reads the shared values itself, on this thread: the
     // recorder must still hold them, so they are not taken from it first.

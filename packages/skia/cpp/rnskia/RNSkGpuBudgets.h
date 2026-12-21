@@ -11,7 +11,7 @@
 namespace RNSkia {
 
 /**
- * Skia.setGpuBudgets() and Skia.getGpuMemory(): the GPU budgets JS sets, and
+ * Skia.setGPUBudgets() and Skia.getGPUMemory(): the GPU budgets JS sets, and
  * what the recorders hold against them.
  *
  * A budget is how much GPU memory Graphite keeps cached for reuse before it

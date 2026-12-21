@@ -15,9 +15,11 @@
 #include "RNSkGraphiteTarget.h"
 #include "RNSkPlatformContext.h"
 #include "RNSkView.h"
+#include "api/JsiSkCanvasStats.h"
 #include "api/JsiSkGraphiteContext.h"
 #include "api/JsiSkNativeObjects.h"
 #include "api/SkiaErrors.h"
+#include "rnsurface/FrameClock.h"
 
 #include "jsi/ViewProperty.h"
 #include <jsi/jsi.h>
@@ -142,7 +144,7 @@ public:
    Returns the id for a view about to mount, unique for the life of the
    process (see ViewRegistry::allocateId).
    */
-  JSI_HOST_FUNCTION(allocateNativeId) {
+  JSI_HOST_FUNCTION(allocateNativeID) {
     return jsi::Value(
         static_cast<double>(ViewRegistry::getInstance().allocateId()));
   }
@@ -152,22 +154,22 @@ public:
    will be stored in a map alongside the id of the view and propagated to the
    view when needed.
    */
-  JSI_HOST_FUNCTION(setJsiProperty) {
+  JSI_HOST_FUNCTION(setJSIProperty) {
     if (count != 3) {
       _platformContext->raiseError(
-          std::string("setJsiProperty: Expected 3 arguments, got " +
+          std::string("setJSIProperty: Expected 3 arguments, got " +
                       std::to_string(count) + "."));
       return jsi::Value::undefined();
     }
 
     if (!arguments[0].isNumber()) {
       _platformContext->raiseError(
-          "setJsiProperty: First argument must be a number");
+          "setJSIProperty: First argument must be a number");
       return jsi::Value::undefined();
     }
 
     if (!arguments[1].isString()) {
-      _platformContext->raiseError("setJsiProperty: Second argument must be "
+      _platformContext->raiseError("setJSIProperty: Second argument must be "
                                    "the name of the property to set.");
 
       return jsi::Value::undefined();
@@ -184,8 +186,8 @@ public:
           // Now let's see if we have a view that we can update
           if (info->view != nullptr) {
             // Update view!
-            info->view->setNativeId(nativeId);
-            info->view->setJsiProperties(info->props);
+            info->view->setNativeID(nativeId);
+            info->view->setJSIProperties(info->props);
             info->props.clear();
           }
           return nullptr; // Return type for template deduction
@@ -293,7 +295,7 @@ public:
           "makeImageSnapshot: the canvas is not mounted");
     }
     if (DawnContext::tryGetInstance() == nullptr) {
-      throw SkiaErrors::gpuUnavailable(DawnContext::getGpuInfo().error);
+      throw SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error);
     }
     std::shared_ptr<SkRect> rect;
     if (count > 1 && !arguments[1].isUndefined() && !arguments[1].isNull()) {
@@ -329,6 +331,18 @@ public:
     }
     return makeJsiObject(runtime,
                          std::make_shared<JsiSkImage>(_platformContext, image));
+  }
+
+  JSI_HOST_FUNCTION(getStats) {
+    if (count != 1 || !arguments[0].isNumber()) {
+      throw jsi::JSError(runtime, "getStats expects a native view id");
+    }
+    auto nativeId = static_cast<size_t>(arguments[0].asNumber());
+    auto view = ViewRegistry::getInstance().getView(nativeId);
+    RNSkGraphiteTargetInfo target;
+    auto stats =
+        view ? view->getStats(target) : rnsurface::FrameScheduler::Stats{};
+    return canvasStatsToJS(runtime, rnsurface::frameClockNow(), stats, target);
   }
 
   JSI_HOST_FUNCTION(size) {
@@ -368,7 +382,7 @@ public:
    Returns the recording side of a view: (nativeId, width, height, opaque,
    highBitDepth, deviceIndependentFonts), the size in points as laid out, the
    props the surface format follows from and the font option of the
-   recordings (set again through setJsiProperty when it changes). The view may
+   recordings (set again through setJSIProperty when it changes). The view may
    not exist yet; the context binds to it by id when it does, and the registry
    owns the target in between, so a frame submitted before then is kept whether
    or not JS keeps the context.
@@ -413,10 +427,10 @@ public:
   }
 
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
-    installHostMethod(runtime, prototype, "allocateNativeId",
-                      &RNSkJsiViewApi::allocateNativeId);
-    installHostMethod(runtime, prototype, "setJsiProperty",
-                      &RNSkJsiViewApi::setJsiProperty);
+    installHostMethod(runtime, prototype, "allocateNativeID",
+                      &RNSkJsiViewApi::allocateNativeID);
+    installHostMethod(runtime, prototype, "setJSIProperty",
+                      &RNSkJsiViewApi::setJSIProperty);
     installHostMethod(runtime, prototype, "requestRedraw",
                       &RNSkJsiViewApi::requestRedraw);
     installHostMethod(runtime, prototype, "applyUpdates",
@@ -425,6 +439,8 @@ public:
     installHostMethod(runtime, prototype, "makeImageSnapshot",
                       &RNSkJsiViewApi::makeImageSnapshot);
     installHostMethod(runtime, prototype, "size", &RNSkJsiViewApi::size);
+    installHostMethod(runtime, prototype, "getStats",
+                      &RNSkJsiViewApi::getStats);
     installHostMethod(runtime, prototype, "makeGraphiteContext",
                       &RNSkJsiViewApi::makeGraphiteContext);
     installHostMethod(runtime, prototype, "destroyGraphiteContext",
@@ -449,9 +465,9 @@ public:
         nativeId,
         [&](std::shared_ptr<RNSkViewInfo> info) {
           info->view = view;
-          info->view->setNativeId(nativeId);
+          info->view->setNativeID(nativeId);
 
-          info->view->setJsiProperties(info->props);
+          info->view->setJSIProperties(info->props);
           info->props.clear();
 
           return nullptr;

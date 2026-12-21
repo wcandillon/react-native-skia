@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
@@ -25,6 +26,7 @@ import type {
 
 import { useSkiaWebRenderer } from "./SkiaWebRenderer";
 import type { Renderer, WebFrame } from "./SkiaWebRenderer";
+import { WebCanvasStats } from "./WebCanvasStats";
 
 // The web has no Graphite: the view paints pictures through the WebGL
 // context the page shares (see SkiaWebRenderer). It shows one of two kinds
@@ -151,6 +153,8 @@ class WebGraphiteContext implements SkGraphiteContext {
 export const SkiaView = (props: SkiaViewProps) => {
   const { ref, onLayout } = props;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stats = useMemo(() => new WebCanvasStats(), []);
+  useLayoutEffect(() => stats.mount(), [stats]);
   // The picture of a <Canvas>: a whole frame.
   const pictureRef = useRef<SkPicture | null>(null);
   // Recordings submitted since the last frame, in order, and the frame on
@@ -162,7 +166,7 @@ export const SkiaView = (props: SkiaViewProps) => {
     () =>
       props.nativeID !== undefined
         ? Number(props.nativeID)
-        : (global.SkiaViewApi as ISkiaViewApiWeb).allocateNativeId(),
+        : (global.SkiaViewApi as ISkiaViewApiWeb).allocateNativeID(),
     [props.nativeID]
   );
 
@@ -191,12 +195,15 @@ export const SkiaView = (props: SkiaViewProps) => {
       if (queueRef.current.length > 0) {
         present(renderer);
       } else if (pictureRef.current) {
-        renderer.draw([pictureRef.current]);
+        const start = performance.now();
+        if (renderer.draw([pictureRef.current])) {
+          stats.present(start);
+        }
       } else if (shownRef.current.length > 0) {
         renderer.draw(shownRef.current.map((recording) => recording.picture));
       }
     },
-    [present]
+    [present, stats]
   );
   const rendererRef = useSkiaWebRenderer(canvasRef, {
     paint,
@@ -227,11 +234,12 @@ export const SkiaView = (props: SkiaViewProps) => {
   }, [flush]);
 
   const setPicture = useCallback(
-    (picture: SkPicture) => {
+    (picture: SkPicture, recordingTime = 0) => {
+      stats.record(recordingTime);
       pictureRef.current = picture;
       redraw();
     },
-    [redraw]
+    [redraw, stats]
   );
 
   const submit = useCallback(
@@ -244,6 +252,11 @@ export const SkiaView = (props: SkiaViewProps) => {
   );
 
   const pendingFrames = useCallback(() => queueRef.current.length, []);
+
+  const getStats = useCallback(
+    () => stats.snapshot(rendererRef.current?.getSurfaceInfo() ?? null),
+    [rendererRef, stats]
+  );
 
   const getSize = useCallback(
     () => ({
@@ -335,6 +348,7 @@ export const SkiaView = (props: SkiaViewProps) => {
     () => ({
       setPicture,
       getContext,
+      getStats,
       getSize,
       redraw,
       makeImageSnapshot,
@@ -344,6 +358,7 @@ export const SkiaView = (props: SkiaViewProps) => {
     [
       setPicture,
       getContext,
+      getStats,
       getSize,
       redraw,
       makeImageSnapshot,
@@ -357,6 +372,7 @@ export const SkiaView = (props: SkiaViewProps) => {
     api.registerView(`${nativeId}`, {
       setPicture,
       getContext,
+      getStats,
       getSize,
       redraw,
       makeImageSnapshot,
@@ -371,6 +387,7 @@ export const SkiaView = (props: SkiaViewProps) => {
   }, [
     setPicture,
     getContext,
+    getStats,
     getSize,
     redraw,
     makeImageSnapshot,

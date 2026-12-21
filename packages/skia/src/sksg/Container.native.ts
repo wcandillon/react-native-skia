@@ -1,5 +1,5 @@
 import Rea from "../external/reanimated/ReanimatedProxy";
-import type { JsiRecorder, SkCanvas, Skia, SkPicture } from "../skia/types";
+import type { JSIRecorder, SkCanvas, Skia, SkPicture } from "../skia/types";
 import {
   HAS_REANIMATED_3,
   HAS_REANIMATED_4,
@@ -85,7 +85,7 @@ class NativeContainer extends Container {
   /** The recording the view owns and its shared values, if any. */
   private installed: {
     recorderId: number;
-    sharedValues: ReturnType<JsiRecorder["getSharedValues"]>;
+    sharedValues: ReturnType<JSIRecorder["getSharedValues"]>;
   } | null = null;
 
   private stopMapper() {
@@ -143,16 +143,16 @@ class NativeContainer extends Container {
    * Hands the recording to the view, which owns it from here on, and drives
    * its shared values from the UI thread.
    */
-  private installRecording(recorder: JsiRecorder) {
+  private installRecording(recorder: JSIRecorder) {
     const { nativeId } = this;
     const sharedValues = recorder.getSharedValues();
     // stopMapper() only takes effect on the UI thread later, so the previous
     // mapper can still fire after the new recording is installed. Tagging the
     // updates with the recording id lets the view ignore them.
-    const recorderId = recorder.getId();
+    const recorderId = recorder.getID();
     // The view takes ownership of the recorder and draws it (right away for a
     // static scene, from the first update on otherwise).
-    SkiaViewApi.setJsiProperty(nativeId, "recorder", recorder);
+    SkiaViewApi.setJSIProperty(nativeId, "recorder", recorder);
     if (sharedValues.length === 0) {
       return;
     }

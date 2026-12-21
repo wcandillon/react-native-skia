@@ -317,7 +317,7 @@ public:
 
   /**
    * Reads the current value of each shared value, in slot order (the order
-   * of JsiRecorder.getSharedValues()), on the calling runtime, and publishes
+   * of JSIRecorder.getSharedValues()), on the calling runtime, and publishes
    * them in one step. The replays that start from there on (on whichever
    * thread replays) draw with them: the caller never waits for a replay.
    *

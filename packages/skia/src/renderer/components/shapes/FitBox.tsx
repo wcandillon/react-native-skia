@@ -3,7 +3,7 @@ import React, { useMemo } from "react";
 
 import type { Fit } from "../../../dom/nodes";
 import { fitRects, rect2rect } from "../../../dom/nodes";
-import type { SkRect, Transforms3d } from "../../../skia/types";
+import type { SkRect, Transforms3D } from "../../../skia/types";
 import { Group } from "../Group";
 
 interface FitProps {
@@ -28,26 +28,28 @@ export const fitbox = (
     dst
   );
   const result = rect2rect(rects.src, rects.dst);
+  // The rotation is around (0, 0): the translation brings src back where
+  // rects.src expects it, at (0, 0) or at its own origin for 180.
   if (rotation === 90) {
     return [
       ...result,
-      { translate: [src.height, 0] },
+      { translate: [src.y + src.height, -src.x] },
       { rotate: Math.PI / 2 },
-    ] as Transforms3d;
+    ] as Transforms3D;
   }
   if (rotation === 180) {
     return [
       ...result,
-      { translate: [src.width, src.height] },
+      { translate: [2 * src.x + src.width, 2 * src.y + src.height] },
       { rotate: Math.PI },
-    ] as Transforms3d;
+    ] as Transforms3D;
   }
   if (rotation === 270) {
     return [
       ...result,
-      { translate: [0, src.width] },
+      { translate: [-src.y, src.x + src.width] },
       { rotate: -Math.PI / 2 },
-    ] as Transforms3d;
+    ] as Transforms3D;
   }
   return result;
 };

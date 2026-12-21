@@ -34,6 +34,32 @@ half4 main(float2 p) {
 }`;
 
 describe("Runtime Shader", () => {
+  // Skia.RuntimeShaderBuilder is not available on the web
+  itRunsE2eOnly("should set an int uniform with a builder", async () => {
+    const result = await surface.eval((Skia) => {
+      const builder = Skia.RuntimeShaderBuilder(
+        Skia.RuntimeEffect.Make(`
+uniform shader image;
+uniform int count;
+
+half4 main(float2 xy) {
+  return count == 3 ? half4(0, 1, 0, 1) : half4(1, 0, 0, 1);
+}`)!
+      );
+      builder.setUniform("count", [3]);
+      const paint = Skia.Paint();
+      paint.setImageFilter(
+        Skia.ImageFilter.MakeRuntimeShader(builder, null, null)
+      );
+      const raster = Skia.Surface.MakeRaster(1, 1)!;
+      raster.getCanvas().drawRect(Skia.XYWHRect(0, 0, 1, 1), paint);
+      return raster
+        .makeImageSnapshot()
+        .readPixels()!
+        .then((pixels) => Array.from(pixels!));
+    });
+    expect(result).toEqual([0, 255, 0, 255]);
+  });
   itRunsE2eOnly("should use the sdf of a circle", async () => {
     const { Skia } = importSkia();
     const source = Skia.RuntimeEffect.Make(`
