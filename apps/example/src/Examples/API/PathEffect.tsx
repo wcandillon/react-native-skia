@@ -18,7 +18,7 @@ import {
   Path2DPathEffect,
   Line2DPathEffect,
   Group,
-  processTransform2d,
+  processTransform2D,
 } from "react-native-skia";
 
 import { translate } from "../../components/Animations";
@@ -174,7 +174,7 @@ export const PathEffectDemo = () => {
         <Group color="#61DAFB" style="stroke" strokeWidth={15}>
           <Path2DPathEffect
             path="M -10 0 L 0 -10, 10 0, 0 10 Z"
-            matrix={processTransform2d([{ scale: 40 }])}
+            matrix={processTransform2D([{ scale: 40 }])}
           />
           <Logo center={center} origin={origin} scale={scale} />
         </Group>
@@ -185,7 +185,7 @@ export const PathEffectDemo = () => {
         <Group color="#61DAFB" style="stroke" strokeWidth={15}>
           <Line2DPathEffect
             width={0}
-            matrix={processTransform2d([{ scale: 8 }])}
+            matrix={processTransform2D([{ scale: 8 }])}
           />
           <Logo center={center} origin={origin} scale={scale} />
         </Group>

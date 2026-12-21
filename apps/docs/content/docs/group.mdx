@@ -14,7 +14,7 @@ It can apply the following operations to its children:
 
 | Name        | Type                | Description                                                                                                                                                                                                           |
 | :---------- | :------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| transform?  | `Transform2d` | [Same API that's in React Native](https://reactnative.dev/docs/transforms) except for two differences: the default origin of the transformation is at the top-left corner (React Native views use the center), and all rotations are in radians. |
+| transform?  | `Transforms3D` | [Same API that's in React Native](https://reactnative.dev/docs/transforms) except for two differences: the default origin of the transformation is at the top-left corner (React Native views use the center), and all rotations are in radians. |
 | matrix?     | `InputMatrix`       | Matrix to apply to the group. When both `matrix` and `transform` are provided, `matrix` takes precedence.                                                                                                              |
 | origin?     | `Point`             | Sets the origin of the transformation. This property is not inherited by its children.                                                                                                                                |
 | clip?       | `RectOrRRectOrPath` | Rectangle, rounded rectangle, or Path to use to clip the children.                                                                                                                                                    |
@@ -151,7 +151,7 @@ to a `Group`. Avoid applying the same origin both in the matrix and through the
 prop, or it will be applied twice. The origin is local to that group and is not
 inherited by its children.
 
-`processTransform2d()` is a convenient alternative that creates a new matrix
+`processTransform2D()` is a convenient alternative that creates a new matrix
 from the same ordered transform-array syntax accepted by the `transform` prop:
 
 ```tsx twoslash
@@ -159,11 +159,11 @@ import {
   Canvas,
   Group,
   RoundedRect,
-  processTransform2d,
+  processTransform2D,
 } from "react-native-skia";
 
 const center = { x: 128, y: 128 };
-const matrix = processTransform2d([
+const matrix = processTransform2D([
   { translate: [center.x, center.y] },
   { rotate: Math.PI / 6 },
   { scale: 1.2 },
