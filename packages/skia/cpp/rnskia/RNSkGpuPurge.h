@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "RNDawnContext.h"
+#include "RNImageProvider.h"
 #include "RNSkThreadPool.h"
 #include "utils/RNSkLog.h"
 
@@ -145,6 +146,7 @@ private:
 
   // One run (see the class).
   static void run(DawnContext *context) noexcept {
+    ImageProvider::invalidateAll();
     RNSkThreadPool::getInstance().requestIdleTask();
     runPasses(context);
     std::this_thread::sleep_for(kRenderThreadsDelay);
