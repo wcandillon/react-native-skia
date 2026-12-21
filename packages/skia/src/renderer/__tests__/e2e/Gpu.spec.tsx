@@ -1,6 +1,6 @@
 import React from "react";
 
-import { itRunsE2eOnly } from "../../../__tests__/setup";
+import { itRunsE2eOnly, itRunsNodeOnly } from "../../../__tests__/setup";
 import { AlphaType, ColorType } from "../../../skia/types";
 import { Fill, Image as SkiaImage } from "../../components";
 import {
@@ -41,11 +41,14 @@ const differingShare = (
   return differing / (a.length / 4);
 };
 
-// The slice of react-native-webgpu the suite uses to make a GPU error: the
+// The slice of react-native-webgpu the suite uses. The
 // example app installs it, and its RNWebGPU global is available to code
 // evaluated on the device. The package does not depend on @webgpu/types.
 declare const RNWebGPU: {
   importDevice: (pointer: bigint) => {
+    adapterInfo: { device: string; isFallbackAdapter: boolean };
+    features: ReadonlySet<string>;
+    limits: { maxTextureDimension2D: number; maxColorAttachments: number };
     createSampler(descriptor: { maxAnisotropy: number }): unknown;
   };
 };
@@ -54,6 +57,78 @@ declare const RNWebGPU: {
 // test devices have one; a device without one keeps the app running with blank
 // canvases, which this suite cannot exercise.
 describe("GPU info", () => {
+  itRunsNodeOnly("has no Dawn capabilities on CanvasKit", async () => {
+    expect(await surface.eval((Skia) => Skia.getGpuCapabilities())).toBeNull();
+  });
+
+  itRunsE2eOnly("reports the selected adapter and shared device", async () => {
+    const result = await surface.eval((Skia) => {
+      const snapshot = Skia.getGpuCapabilities()!;
+      const json = JSON.stringify(snapshot);
+      // A caller editing its copy must not change the next snapshot.
+      snapshot.adapter.features.length = 0;
+      snapshot.device.limits.maxTextureDimension2D = 0;
+      const fresh = Skia.getGpuCapabilities()!;
+      const shared = RNWebGPU.importDevice(Skia.getNativeDevice());
+      const { backend, vendor, architecture, description, featureLevel } =
+        Skia.gpu;
+      return {
+        fresh,
+        unchanged: JSON.stringify(fresh) === json,
+        identity: {
+          backend,
+          vendor,
+          architecture,
+          description,
+          device: shared.adapterInfo.device,
+          isFallbackAdapter: shared.adapterInfo.isFallbackAdapter,
+        },
+        featureLevel,
+        enabled: Array.from(shared.features).sort(),
+        maxTextureDimension2D: shared.limits.maxTextureDimension2D,
+        maxColorAttachments: shared.limits.maxColorAttachments,
+      };
+    });
+    const { adapter, device } = result.fresh;
+    expect(result.unchanged).toBe(true);
+    expect(adapter).toMatchObject(result.identity);
+    expect(["discrete GPU", "integrated GPU", "CPU", "unknown"]).toContain(
+      adapter.type
+    );
+    for (const n of [
+      adapter.vendorID,
+      adapter.deviceID,
+      adapter.subgroupMinSize,
+      adapter.subgroupMaxSize,
+    ]) {
+      expect(Number.isInteger(n)).toBe(true);
+    }
+    if (surface.OS === "ios") {
+      expect(adapter.vkDriverVersion).toBeNull();
+    } else if (adapter.features.includes("adapter-properties-vk")) {
+      expect(Number.isInteger(adapter.vkDriverVersion)).toBe(true);
+    }
+    for (const heap of adapter.memoryHeaps) {
+      expect(heap.size).toBeGreaterThan(0);
+      expect(Number.isInteger(heap.properties)).toBe(true);
+    }
+    for (const { features, limits } of [adapter, device]) {
+      expect(features.length).toBeGreaterThan(0);
+      expect(features).toEqual([...new Set(features)].sort());
+      expect(limits.maxBufferSize).toBeGreaterThan(0);
+      expect(limits.maxStorageBuffersInVertexStage).toBeGreaterThanOrEqual(0);
+    }
+    expect(adapter.limits.maxTextureDimension2D).toBeGreaterThanOrEqual(
+      device.limits.maxTextureDimension2D
+    );
+    expect(device.featureLevel).toBe(result.featureLevel);
+    expect(device.features).toEqual(result.enabled);
+    expect(device.limits.maxTextureDimension2D).toBe(
+      result.maxTextureDimension2D
+    );
+    expect(device.limits.maxColorAttachments).toBe(result.maxColorAttachments);
+  });
+
   itRunsE2eOnly("reports the GPU Skia renders with", async () => {
     const gpu = await surface.eval((Skia) => {
       const { lost, ...rest } = Skia.gpu;
@@ -115,6 +190,7 @@ describe("GPU info", () => {
           );
         return lost.then((info) => {
           const after = Skia.gpu;
+          const capabilities = Skia.getGpuCapabilities();
           // Using what the lost device made: no crash, nothing drawn.
           stale.getCanvas().drawColor(Skia.Color("cyan"));
           stale.flush();
@@ -150,6 +226,8 @@ describe("GPU info", () => {
             message: info.message,
             wasAvailable: before.isAvailable,
             isAvailable: after.isAvailable,
+            capabilitiesAvailable:
+              capabilities?.device.featureLevel === after.featureLevel,
             error: after.error,
             newLostPromise: after.lost !== lost,
             staleRead,
@@ -173,6 +251,7 @@ describe("GPU info", () => {
     expect(result.reason).toBe("unknown");
     expect(result.message).toContain("forceLossForTesting");
     expect(result.isAvailable).toBe(true);
+    expect(result.capabilitiesAvailable).toBe(true);
     expect(result.error).toBeNull();
     expect(result.newLostPromise).toBe(true);
     // Awaiting the draws of the lost device says so: they are lost.

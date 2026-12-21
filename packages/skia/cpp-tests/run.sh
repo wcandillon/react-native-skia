@@ -4,11 +4,11 @@
 # the Dawn headers `yarn copy-skia-headers` puts in cpp/dawn
 # (DAWN_INCLUDE overrides it).
 #
-# Two of them also run code of Skia itself, and are linked on a Mac with the
-# binaries the package ships for macOS (SKIA_LIBS, DAWN_LIB): RecordingTest,
-# and RecorderTest, which takes a JS runtime too: the Hermes that CocoaPods
-# installs for the example app (HERMES overrides it: a hermes-engine destroot,
-# with include/ and Library/Frameworks/macosx).
+# RecordingTest and RecorderTest run Skia itself on a Mac with the binaries
+# the package ships for macOS (SKIA_LIBS, DAWN_LIB). RecorderTest and
+# GpuCapabilitiesTest use the Hermes that CocoaPods installs for the example
+# app (HERMES overrides it: a hermes-engine destroot, with include/ and
+# Library/Frameworks/macosx).
 set -e
 cd "$(dirname "$0")/.."
 SKIA_INCLUDE="${SKIA_INCLUDE:-cpp/skia}"
@@ -66,16 +66,18 @@ for test in cpp-tests/*.cpp; do
     "$CXX" -std=c++20 -g -fsanitize=thread $flags -I "$SKIA_INCLUDE" -I cpp "$test" $libs -o "$OUT/$name-tsan"
     "$OUT/$name-tsan"
   fi
-  if [ "$name" = RecorderTest ]; then
-    # The recorder as the app builds it, JSI included.
+  if [ "$name" = RecorderTest ] || [ "$name" = GpuCapabilitiesTest ]; then
     if [ -z "$HAS_SKIA" ] || [ -z "$HERMES" ]; then
       echo "$name: skipped, it needs the macOS Skia binaries and Hermes (pod install in apps/example)"
       continue
     fi
     REACT_NATIVE="${REACT_NATIVE:-$(node -p "require('path').dirname(require.resolve('react-native/package.json'))")}"
     flags="$SKIA_DEFINES -I cpp/api -I cpp/jsi -I cpp/rnskia -I cpp/utils -I $HERMES/include -I $REACT_NATIVE/ReactCommon -I $REACT_NATIVE/ReactCommon/callinvoker"
-    sources="cpp/jsi/JSICache.cpp cpp/api/third_party/CSSColorParser.cpp $SKIA_INCLUDE/modules/jsonreader/SkJSONReader.cpp"
-    libs="$(ls "$SKIA_LIBS"/*.xcframework/macos-arm64_x86_64/*.a) $DAWN_LIB -F $HERMES/Library/Frameworks/macosx -framework hermesvm -Wl,-rpath,$HERMES/Library/Frameworks/macosx $FRAMEWORKS -framework IOKit -framework IOSurface -framework Metal -framework QuartzCore -framework Cocoa -Wl,-w"
+    libs="$DAWN_LIB -F $HERMES/Library/Frameworks/macosx -framework hermesvm -Wl,-rpath,$HERMES/Library/Frameworks/macosx $FRAMEWORKS -framework IOKit -framework IOSurface -framework Metal -framework QuartzCore -framework Cocoa -Wl,-w"
+    if [ "$name" = RecorderTest ]; then
+      sources="cpp/jsi/JSICache.cpp cpp/api/third_party/CSSColorParser.cpp $SKIA_INCLUDE/modules/jsonreader/SkJSONReader.cpp"
+      libs="$(ls "$SKIA_LIBS"/*.xcframework/macos-arm64_x86_64/*.a) $libs"
+    fi
   fi
   # shellcheck disable=SC2086
   "$CXX" -std=c++20 $flags -I "$SKIA_INCLUDE" -I "$DAWN_INCLUDE" -I cpp -I android/cpp "$test" $sources $libs -o "$OUT/$name"

@@ -32,6 +32,7 @@
 #include "JsiSkFont.h"
 #include "JsiSkFontMgr.h"
 #include "JsiSkFontMgrFactory.h"
+#include "JsiSkGpuCapabilities.h"
 #include "JsiSkImage.h"
 #include "JsiSkImageFactory.h"
 #include "JsiSkImageFilter.h"
@@ -256,6 +257,14 @@ public:
     }
     return result;
   }
+  JSI_HOST_FUNCTION(getGpuCapabilities) {
+    auto *dawn = DawnContext::tryGetInstance();
+    auto capabilities = dawn ? dawn->getGpuCapabilities() : nullptr;
+    if (!capabilities) {
+      return jsi::Value::null();
+    }
+    return gpuCapabilitiesToJS(runtime, *capabilities);
+  }
   JSI_HOST_FUNCTION(getNativeDevice) {
     // Raw WGPUDevice pointer of the Graphite device, as a BigInt. Consumed by
     // react-native-webgpu's importDevice(), which AddRefs it; the pointer
@@ -366,6 +375,8 @@ public:
                       &JsiSkApi::getGpuMemory);
     installHostMethod(runtime, prototype, "getGpuErrors",
                       &JsiSkApi::getGpuErrors);
+    installHostMethod(runtime, prototype, "getGpuCapabilities",
+                      &JsiSkApi::getGpuCapabilities);
     installHostMethod(runtime, prototype, "getNativeDevice",
                       &JsiSkApi::getNativeDevice);
     installGetterWithRuntime(runtime, prototype, "gpu", &JsiSkApi::getGpu);

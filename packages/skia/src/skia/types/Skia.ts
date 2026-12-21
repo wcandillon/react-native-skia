@@ -123,6 +123,38 @@ export interface SkGpuInfo {
   readonly foreground: boolean;
 }
 
+/** A JSON-serializable snapshot of the adapter and device Skia renders with. */
+export interface SkGpuCapabilities {
+  /** What the selected adapter supports, including optional features. */
+  readonly adapter: {
+    readonly vendor: string;
+    readonly architecture: string;
+    readonly device: string;
+    readonly description: string;
+    readonly backend: string;
+    readonly type: "discrete GPU" | "integrated GPU" | "CPU" | "unknown";
+    readonly isFallbackAdapter: boolean;
+    readonly vendorID: number;
+    readonly deviceID: number;
+    /** Raw Vulkan driver version, in the vendor's encoding, when available. */
+    readonly vkDriverVersion: number | null;
+    readonly subgroupMinSize: number;
+    readonly subgroupMaxSize: number;
+    /** Size in bytes and Dawn's HeapProperty bit mask. Empty when unavailable. */
+    readonly memoryHeaps: { size: number; properties: number }[];
+    /** Sorted WebGPU and Dawn feature names. */
+    readonly features: string[];
+    /** WebGPU and Dawn limits by name. Undefined limits are omitted. */
+    readonly limits: Record<string, number>;
+  };
+  /** What Skia and WebGPU code sharing its device can actually use. */
+  readonly device: {
+    readonly featureLevel: "core" | "compatibility";
+    readonly features: string[];
+    readonly limits: Record<string, number>;
+  };
+}
+
 /**
  * The GPU memory budgets of `Skia.setGpuBudgets()`, in bytes: how much
  * memory each cache keeps for reuse before it frees what was used least
@@ -320,6 +352,14 @@ export interface Skia {
    * Reading never starts the GPU. An empty array on the Web.
    */
   getGpuErrors(): SkGpuError[];
+  /**
+   * The selected adapter's capabilities and the features and limits enabled
+   * on Skia's device. Probes the GPU on first use, like `Skia.gpu`. Returns
+   * a fresh snapshot on each call, or null on the web, while the GPU is
+   * unavailable, or if Dawn cannot read the capabilities. Read again after
+   * `Skia.gpu.lost` resolves to inspect the replacement.
+   */
+  getGpuCapabilities(): SkGpuCapabilities | null;
   /**
    * Raw WGPUDevice pointer of Skia's Graphite device, as a BigInt. Pass it to
    * react-native-webgpu's importDevice() to get a GPUDevice sharing Skia's
