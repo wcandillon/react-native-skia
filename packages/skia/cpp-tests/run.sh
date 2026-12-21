@@ -4,11 +4,10 @@
 # the Dawn headers `yarn copy-skia-headers` puts in cpp/dawn
 # (DAWN_INCLUDE overrides it).
 #
-# RecordingTest and RecorderTest run Skia itself on a Mac with the binaries
-# the package ships for macOS (SKIA_LIBS, DAWN_LIB). RecorderTest and
-# GpuCapabilitiesTest use the Hermes that CocoaPods installs for the example
-# app (HERMES overrides it: a hermes-engine destroot, with include/ and
-# Library/Frameworks/macosx).
+# The tests that need Skia itself run on a Mac with the binaries the package
+# ships for macOS (SKIA_LIBS, DAWN_LIB). The JSI tests use the Hermes that
+# CocoaPods installs for the example app (HERMES overrides it: a hermes-engine
+# destroot, with include/ and Library/Frameworks/macosx).
 set -e
 cd "$(dirname "$0")/.."
 SKIA_INCLUDE="${SKIA_INCLUDE:-cpp/skia}"
@@ -66,7 +65,7 @@ for test in cpp-tests/*.cpp; do
     "$CXX" -std=c++20 -g -fsanitize=thread $flags -I "$SKIA_INCLUDE" -I cpp "$test" $libs -o "$OUT/$name-tsan"
     "$OUT/$name-tsan"
   fi
-  if [ "$name" = RecorderTest ] || [ "$name" = GpuCapabilitiesTest ]; then
+  if [ "$name" = RecorderTest ] || [ "$name" = GpuCapabilitiesTest ] || [ "$name" = CanvasStatsTest ]; then
     if [ -z "$HAS_SKIA" ] || [ -z "$HERMES" ]; then
       echo "$name: skipped, it needs the macOS Skia binaries and Hermes (pod install in apps/example)"
       continue
@@ -76,6 +75,8 @@ for test in cpp-tests/*.cpp; do
     libs="$DAWN_LIB -F $HERMES/Library/Frameworks/macosx -framework hermesvm -Wl,-rpath,$HERMES/Library/Frameworks/macosx $FRAMEWORKS -framework IOKit -framework IOSurface -framework Metal -framework QuartzCore -framework Cocoa -Wl,-w"
     if [ "$name" = RecorderTest ]; then
       sources="cpp/jsi/JSICache.cpp cpp/api/third_party/CSSColorParser.cpp $SKIA_INCLUDE/modules/jsonreader/SkJSONReader.cpp"
+    fi
+    if [ "$name" = RecorderTest ] || [ "$name" = CanvasStatsTest ]; then
       libs="$(ls "$SKIA_LIBS"/*.xcframework/macos-arm64_x86_64/*.a) $libs"
     fi
   fi

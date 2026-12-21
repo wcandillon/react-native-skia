@@ -130,7 +130,8 @@ describe("ReanimatedContainer on the web", () => {
     expect(SkiaViewApi.setJSIProperty).toHaveBeenCalledWith(
       7,
       "picture",
-      expect.anything()
+      expect.anything(),
+      expect.any(Number)
     );
     expect(mockCalls).toEqual({ scheduleOnUI: 1, deprecatedRunOnUI: 0 });
   });

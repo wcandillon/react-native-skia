@@ -125,6 +125,12 @@ public:
 
   // Pacing -------------------------------------------------------------------
 
+  /** A copy for the calling thread, without waiting for a frame. */
+  Scheduler::Stats getStats() {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _scheduler.stats();
+  }
+
   /**
    Runs an entry of the scheduler's present side, `entry(scheduler)`, under
    the producer's lock, and returns the actions it asks for, which the view

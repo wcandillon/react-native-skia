@@ -28,6 +28,7 @@ jest.doMock("../../views/api", () => {
   return {
     SkiaViewApi: {
       allocateNativeID: () => nextNativeId++,
+      getStats: jest.fn(),
       setJSIProperty: () => {},
     },
   };
@@ -69,6 +70,22 @@ beforeAll(() => {
 });
 
 describe("Canvas ref", () => {
+  it("reads a fresh snapshot for this canvas only when asked", () => {
+    const { SkiaViewApi } = jest.requireMock("../../views/api");
+    const ref = createRef<CanvasRef>();
+    const canvas = mount(<Canvas ref={ref} />);
+    expect(SkiaViewApi.getStats).not.toHaveBeenCalled();
+    SkiaViewApi.getStats
+      .mockReturnValueOnce({ timestamp: 1 })
+      .mockReturnValueOnce({ timestamp: 2 });
+    expect(ref.current?.getStats().timestamp).toBe(1);
+    expect(ref.current?.getStats().timestamp).toBe(2);
+    expect(SkiaViewApi.getStats).toHaveBeenCalledWith(
+      ref.current?.getNativeID()
+    );
+    canvas.unmount();
+  });
+
   it("keeps one handle across re-renders", () => {
     const ref = createRef<CanvasRef>();
     const canvas = mount(<Canvas ref={ref} />);

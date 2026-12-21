@@ -149,6 +149,13 @@ public:
 
   size_t getNativeID() { return _nativeId; }
 
+  // Read the two snapshots under their own locks, before allocating any JS
+  // objects. The target is empty while the window is detached.
+  rnsurface::FrameScheduler::Stats getStats(RNSkGraphiteTargetInfo &target) {
+    _surface->getTargetInfo(&target);
+    return _producer->getStats();
+  }
+
   /**
    Declarative content: the recorder of <Canvas>, or a picture; and the
    deviceIndependentFonts option, set on the target (the view's recordings
@@ -595,6 +602,9 @@ private:
       submit = scheduler.submitEstimate();
       return Scheduler::Actions();
     });
+    if (stats.startedAt != _pacingLogged.startedAt) {
+      _pacingLogged = {};
+    }
     const auto &last = _pacingLogged;
     const auto since = [](std::uint64_t now, std::uint64_t before) {
       return static_cast<unsigned long long>(now - before);
