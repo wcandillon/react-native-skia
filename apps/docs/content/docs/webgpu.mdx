@@ -55,7 +55,7 @@ On a device without a GPU Skia can render with (on Android, one without Vulkan 1
 
 ### GPU capabilities
 
-`Skia.getGpuCapabilities()` returns a JSON-serializable snapshot of the adapter Skia chose and the device it created on that adapter.
+`Skia.getGPUCapabilities()` returns a JSON-serializable snapshot of the adapter Skia chose and the device it created on that adapter.
 It works without installing React Native WebGPU.
 
 Use `adapter` to measure how many of your users' GPUs support a feature. Use `device` to decide what your code can do on Skia's shared device.
@@ -64,7 +64,7 @@ For example, the adapter might support textures up to 16384 pixels wide while th
 ```tsx twoslash
 import { Skia } from "react-native-skia";
 
-const capabilities = Skia.getGpuCapabilities();
+const capabilities = Skia.getGPUCapabilities();
 if (capabilities) {
   const { adapter, device } = capabilities;
   console.log({
@@ -88,7 +88,7 @@ if (capabilities) {
 | `adapter.vendorID`, `adapter.deviceID` | Numeric identifiers reported by Dawn |
 | `adapter.vkDriverVersion` | Raw Vulkan driver version in the vendor's encoding, or `null` when unavailable, including on Metal |
 | `adapter.subgroupMinSize`, `adapter.subgroupMaxSize` | Smallest and largest subgroup sizes reported by the adapter |
-| `adapter.memoryHeaps` | An array of heaps with `size` in bytes and `properties` as a Dawn `HeapProperty` bit mask. Empty when unavailable. See `Skia.getGpuMemory()` for Skia's current cache usage |
+| `adapter.memoryHeaps` | An array of heaps with `size` in bytes and `properties` as a Dawn `HeapProperty` bit mask. Empty when unavailable. See `Skia.getGPUMemory()` for Skia's current cache usage |
 
 Like `Skia.gpu`, this call initializes the GPU on first use. It reads the existing adapter and device synchronously, caches their capabilities, and returns a fresh copy on each call.
 It returns `null` on the web, while the GPU is unavailable, or if Dawn cannot read the capabilities.
@@ -171,14 +171,14 @@ Skia.gpu.lost.then(({ reason, message }) => {
 
 `Skia.gpu.isAvailable` is false between the loss and the replacement, and stays false, with `Skia.gpu.error` saying why, if no replacement could be made.
 
-In React, `useGpu()` returns `Skia.gpu` as state and renders the component again once a lost device has been replaced: make your GPU objects with its value as a dependency and they are made again too.
+In React, `useGPU()` returns `Skia.gpu` as state and renders the component again once a lost device has been replaced: make your GPU objects with its value as a dependency and they are made again too.
 
 ```tsx twoslash
 import { useMemo } from "react";
-import { Canvas, Image, Skia, useGpu } from "react-native-skia";
+import { Canvas, Image, Skia, useGPU } from "react-native-skia";
 
 const Demo = () => {
-  const gpu = useGpu();
+  const gpu = useGPU();
   // Made again on the new device after a loss.
   const image = useMemo(() => {
     const surface = Skia.Surface.MakeOffscreen(256, 256);
@@ -198,14 +198,14 @@ Code sharing the device with React Native WebGPU imports it again the same way, 
 
 ### Errors
 
-`Skia.getGpuErrors()` returns the latest errors of the GPU device, oldest first: a call the device refused as invalid, the GPU out of memory, a failure of the driver.
+`Skia.getGPUErrors()` returns the latest errors of the GPU device, oldest first: a call the device refused as invalid, the GPU out of memory, a failure of the driver.
 These are the errors WebGPU calls uncaptured.
 The device reports them to React Native Skia alone, so a device imported with React Native WebGPU gets no `uncapturederror` event for them, and they are otherwise only written to the native log.
 
 ```tsx twoslash
 import { Skia } from "react-native-skia";
 
-for (const { type, message, count } of Skia.getGpuErrors()) {
+for (const { type, message, count } of Skia.getGPUErrors()) {
   console.log(`GPU error (${type}, ${count} times): ${message}`);
 }
 ```
@@ -279,18 +279,18 @@ Everything you create with this device (textures, buffers, pipelines) lives on t
 A few things to know about it:
 
 - The device is owned by Skia, which keeps it alive for as long as it renders with it.
-- The device can be lost: a driver reset, or the GPU out of memory. Skia then replaces it with a new device (see [device loss](#device-loss)). The imported `GPUDevice` does not learn of the loss (its `lost` promise never settles) and everything created on it is gone: import the new device and create your resources again, with `useGpu()` in React or `Skia.gpu.lost` elsewhere.
+- The device can be lost: a driver reset, or the GPU out of memory. Skia then replaces it with a new device (see [device loss](#device-loss)). The imported `GPUDevice` does not learn of the loss (its `lost` promise never settles) and everything created on it is gone: import the new device and create your resources again, with `useGPU()` in React or `Skia.gpu.lost` elsewhere.
 - `navigator.gpu.requestAdapter()` and `requestDevice()` still work as usual. Use a device of your own when you want your GPU work isolated from Skia's command queue, but keep in mind that a texture created on another device cannot be shared with Skia.
 
 ```tsx
 import { useMemo } from "react";
-import { Skia, useGpu } from "react-native-skia";
+import { Skia, useGPU } from "react-native-skia";
 import { importDevice } from "react-native-webgpu";
 
 // A texture on Skia's device. Once a lost device has been replaced, the new
 // one is imported and the texture created again on it.
 const useSharedTexture = () => {
-  const gpu = useGpu();
+  const gpu = useGPU();
   return useMemo(() => {
     const device = importDevice(Skia.getNativeDevice());
     return device.createTexture({

@@ -35,9 +35,9 @@ import type { JsiRecorder } from "./Recorder";
 import type { SkottieFactory } from "./Skottie";
 
 /**
- * Why the GPU device was lost (see `SkGpuInfo.lost`).
+ * Why the GPU device was lost (see `SkGPUInfo.lost`).
  */
-export interface SkGpuLostInfo {
+export interface SkGPULostInfo {
   /**
    * In the terms of WebGPU's GPUDeviceLostReason: "unknown" for a loss React
    * Native Skia did not cause (a driver reset, the GPU out of memory, GPU
@@ -72,11 +72,11 @@ export interface SkGpuLostInfo {
  * Like a lost WebGPU device's, the GPU factories do not throw while the
  * device is lost: what they make meanwhile is dead the same way. An app that
  * keeps such objects makes them again when `lost` resolves, or with the
- * `useGpu` hook in React. `isAvailable` is false
+ * `useGPU` hook in React. `isAvailable` is false
  * between the loss and the replacement, and stays false, with `error` saying
  * why, if no replacement could be made.
  */
-export interface SkGpuInfo {
+export interface SkGPUInfo {
   /** Whether Skia can render on this device, right now. */
   readonly isAvailable: boolean;
   /** "Vulkan", "Metal" or "WebGL"; empty when unavailable. */
@@ -111,7 +111,7 @@ export interface SkGpuInfo {
    * in use, like WebGPU's `GPUDevice.lost`; read `Skia.gpu` again to await
    * the next loss. Never resolves on the web.
    */
-  readonly lost: Promise<SkGpuLostInfo>;
+  readonly lost: Promise<SkGPULostInfo>;
   /**
    * Whether the app is in the foreground and active, where the GPU work it
    * submits runs: false from the moment the app starts to resign active (a
@@ -124,7 +124,7 @@ export interface SkGpuInfo {
 }
 
 /** A JSON-serializable snapshot of the adapter and device Skia renders with. */
-export interface SkGpuCapabilities {
+export interface SkGPUCapabilities {
   /** What the selected adapter supports, including optional features. */
   readonly adapter: {
     readonly vendor: string;
@@ -156,11 +156,11 @@ export interface SkGpuCapabilities {
 }
 
 /**
- * The GPU memory budgets of `Skia.setGpuBudgets()`, in bytes: how much
+ * The GPU memory budgets of `Skia.setGPUBudgets()`, in bytes: how much
  * memory each cache keeps for reuse before it frees what was used least
  * recently. A budget left out stays as it is. `Infinity` means no limit.
  */
-export interface SkGpuBudgets {
+export interface SkGPUBudgets {
   /**
    * The Graphite context's cache: what the GPU work of every canvas shares.
    * Graphite's default is 256 MB.
@@ -187,24 +187,24 @@ export interface SkGpuBudgets {
  * is still running), so it can exceed the budget: a lowered budget only frees
  * what nothing uses.
  */
-export interface SkGpuMemoryUsage {
+export interface SkGPUMemoryUsage {
   readonly bytes: number;
   readonly budget: number;
 }
 
-/** What `Skia.getGpuMemory()` returns. */
-export interface SkGpuMemory {
-  readonly context: SkGpuMemoryUsage;
+/** What `Skia.getGPUMemory()` returns. */
+export interface SkGPUMemory {
+  readonly context: SkGPUMemoryUsage;
   /** Summed over the live drawing recorders, budgets included. */
-  readonly recorders: SkGpuMemoryUsage;
-  readonly imageCache: SkGpuMemoryUsage;
+  readonly recorders: SkGPUMemoryUsage;
+  readonly imageCache: SkGPUMemoryUsage;
 }
 
 /**
- * A GPU error, as `Skia.getGpuErrors()` lists them: what the GPU device
+ * A GPU error, as `Skia.getGPUErrors()` lists them: what the GPU device
  * reports outside of an error scope, an uncaptured error in WebGPU's terms.
  */
-export interface SkGpuError {
+export interface SkGPUError {
   /**
    * The rank of the entry among those of the process, from 1. An app that
    * reads now and then tells the new entries by it, and how many it missed
@@ -316,9 +316,9 @@ export interface Skia {
    * Returns right away; the memory is freed in the background, or once the
    * app is active again on iOS. A no-op on the Web.
    */
-  purgeGpuResources(): void;
+  purgeGPUResources(): void;
   /**
-   * Sets the GPU memory budgets (see `SkGpuBudgets`). The defaults suit most
+   * Sets the GPU memory budgets (see `SkGPUBudgets`). The defaults suit most
    * apps. This is for an app that manages its own memory: it lowers Skia's
    * caches as it nears its memory limit and raises them when there is room
    * again. A lowered budget frees what is over it.
@@ -328,17 +328,17 @@ export interface Skia {
    * the next time it draws. Throws a TypeError for a budget that is not a
    * number, and a RangeError for a negative one. A no-op on the Web.
    */
-  setGpuBudgets(budgets: SkGpuBudgets): void;
+  setGPUBudgets(budgets: SkGPUBudgets): void;
   /**
    * What the GPU memory caches hold, and their budgets (see
-   * `setGpuBudgets`), to tell Skia's share of the app's memory apart from
+   * `setGPUBudgets`), to tell Skia's share of the app's memory apart from
    * the rest. The recorders of other threads are counted as of the last
    * time each one drew or was trimmed. Zeros on the Web.
    */
-  getGpuMemory(): SkGpuMemory;
+  getGPUMemory(): SkGPUMemory;
   /**
    * The latest errors of the GPU device, oldest first: the 32 latest entries
-   * (see `SkGpuError`), a new array on each read. They are the errors
+   * (see `SkGPUError`), a new array on each read. They are the errors
    * nothing else tells JS of: the device reports them to React Native Skia
    * alone, so that a `GPUDevice` imported from `getNativeDevice()` gets no
    * `uncapturederror` for them, and they were only written to the native
@@ -351,7 +351,7 @@ export interface Skia {
    * Shader compilation errors can still appear as validation errors.
    * Reading never starts the GPU. An empty array on the Web.
    */
-  getGpuErrors(): SkGpuError[];
+  getGPUErrors(): SkGPUError[];
   /**
    * The selected adapter's capabilities and the features and limits enabled
    * on Skia's device. Probes the GPU on first use, like `Skia.gpu`. Returns
@@ -359,7 +359,7 @@ export interface Skia {
    * unavailable, or if Dawn cannot read the capabilities. Read again after
    * `Skia.gpu.lost` resolves to inspect the replacement.
    */
-  getGpuCapabilities(): SkGpuCapabilities | null;
+  getGPUCapabilities(): SkGPUCapabilities | null;
   /**
    * Raw WGPUDevice pointer of Skia's Graphite device, as a BigInt. Pass it to
    * react-native-webgpu's importDevice() to get a GPUDevice sharing Skia's
@@ -367,7 +367,7 @@ export interface Skia {
    */
   getNativeDevice(): bigint;
   /**
-   * The GPU Skia renders with, or why there is none. See {@link SkGpuInfo}.
+   * The GPU Skia renders with, or why there is none. See {@link SkGPUInfo}.
    */
-  readonly gpu: SkGpuInfo;
+  readonly gpu: SkGPUInfo;
 }

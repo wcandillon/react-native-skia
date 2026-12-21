@@ -274,7 +274,7 @@ public:
     if (context == nullptr) {
       deliver({nullptr,
                std::make_shared<RNJsi::NamedError>(SkiaErrors::gpuUnavailable(
-                   DawnContext::getGpuInfo().error))});
+                   DawnContext::getGPUInfo().error))});
       return;
     }
     auto generation = DawnContext::generation();
@@ -528,7 +528,7 @@ public:
           auto *dawn = DawnContext::tryGetInstance();
           if (dawn == nullptr) {
             complete(settleError(
-                SkiaErrors::gpuUnavailable(DawnContext::getGpuInfo().error)));
+                SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error)));
             return;
           }
           auto generation = DawnContext::generation();
@@ -601,7 +601,7 @@ public:
     }
     auto *dawn = DawnContext::tryGetInstance();
     if (dawn == nullptr) {
-      throw SkiaErrors::gpuUnavailable(DawnContext::getGpuInfo().error);
+      throw SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error);
     }
     if (DawnContext::isDeviceLost()) {
       // Nothing can be uploaded until the device is replaced: the image as

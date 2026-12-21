@@ -13,7 +13,7 @@ describe("GPU budgets", () => {
       const offscreen = Skia.Surface.MakeOffscreen(16, 16)!;
       offscreen.getCanvas().drawColor(Skia.Color("cyan"));
       offscreen.flush();
-      const memory = Skia.getGpuMemory();
+      const memory = Skia.getGPUMemory();
       offscreen.dispose();
       return {
         context: memory.context.budget,
@@ -41,11 +41,11 @@ describe("GPU budgets", () => {
     const result = await surface.eval(
       (Skia, ctx) => {
         try {
-          Skia.setGpuBudgets({ context: 64 * ctx.MB, imageCache: 32 * ctx.MB });
-          const set = Skia.getGpuMemory();
+          Skia.setGPUBudgets({ context: 64 * ctx.MB, imageCache: 32 * ctx.MB });
+          const set = Skia.getGPUMemory();
           // A budget left out stays as it is.
-          Skia.setGpuBudgets({});
-          const kept = Skia.getGpuMemory();
+          Skia.setGPUBudgets({});
+          const kept = Skia.getGPUMemory();
           return [
             set.context.budget,
             set.imageCache.budget,
@@ -53,7 +53,7 @@ describe("GPU budgets", () => {
             kept.imageCache.budget,
           ];
         } finally {
-          Skia.setGpuBudgets({
+          Skia.setGPUBudgets({
             context: 256 * ctx.MB,
             imageCache: 128 * ctx.MB,
           });
@@ -86,13 +86,13 @@ describe("GPU budgets", () => {
             const offscreen = Skia.Surface.MakeOffscreen(size, size)!;
             offscreen.getCanvas().drawImage(image, 0, 0);
             offscreen.flush();
-            const before = Skia.getGpuMemory().imageCache.bytes;
-            Skia.setGpuBudgets({ imageCache: 0 });
-            const after = Skia.getGpuMemory().imageCache.bytes;
+            const before = Skia.getGPUMemory().imageCache.bytes;
+            Skia.setGPUBudgets({ imageCache: 0 });
+            const after = Skia.getGPUMemory().imageCache.bytes;
             offscreen.dispose();
             return { uploaded: before >= size * size * 4, after };
           } finally {
-            Skia.setGpuBudgets({ imageCache: 128 * ctx.MB });
+            Skia.setGPUBudgets({ imageCache: 128 * ctx.MB });
           }
         },
         {
@@ -115,7 +115,7 @@ describe("GPU budgets", () => {
           alphaType: ctx.alphaType,
         };
         try {
-          Skia.setGpuBudgets({ recorder: 0 });
+          Skia.setGPUBudgets({ recorder: 0 });
           const paint = Skia.Paint();
           paint.setColor(Skia.Color("red"));
           paint.setMaskFilter(Skia.MaskFilter.MakeBlur(0, 8, true));
@@ -129,7 +129,7 @@ describe("GPU budgets", () => {
           target.getCanvas().drawColor(Skia.Color("lime"));
           target.flush();
           // Made with a budget of 0, as the scratch surfaces were.
-          const memory = Skia.getGpuMemory().recorders;
+          const memory = Skia.getGPUMemory().recorders;
           return target
             .getCanvas()
             .readPixels(0, 0, info)
@@ -138,7 +138,7 @@ describe("GPU budgets", () => {
               valid: memory.bytes >= 0 && memory.budget >= 0,
             }));
         } finally {
-          Skia.setGpuBudgets({ recorder: 256 * ctx.MB });
+          Skia.setGPUBudgets({ recorder: 256 * ctx.MB });
         }
       },
       { MB, colorType: ColorType.RGBA_8888, alphaType: AlphaType.Unpremul }
@@ -150,7 +150,7 @@ describe("GPU budgets", () => {
     const result = await surface.eval((Skia) => {
       const attempt = (budgets: unknown) => {
         try {
-          Skia.setGpuBudgets(budgets as never);
+          Skia.setGPUBudgets(budgets as never);
           return "none";
         } catch (e) {
           return (e as Error).name;
@@ -164,7 +164,7 @@ describe("GPU budgets", () => {
         // Nothing is applied when one of them is wrong.
         attempt({ context: 1, imageCache: -1 }),
       ];
-      return { errors, context: Skia.getGpuMemory().context.budget };
+      return { errors, context: Skia.getGPUMemory().context.budget };
     });
     expect(result).toEqual({
       errors: [

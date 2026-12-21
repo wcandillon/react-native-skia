@@ -4,7 +4,7 @@ import type {
   JsiRecorder,
   ShapeBlobOptions,
   SkContourMeasureIter,
-  SkGpuLostInfo,
+  SkGPULostInfo,
   Skia,
   SkPath,
   SkRect,
@@ -141,16 +141,16 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
     return throwNotImplementedOnRNWeb<JsiRecorder>();
   },
   // CanvasKit manages the memory of its WebGL contexts itself.
-  purgeGpuResources: () => {},
-  setGpuBudgets: () => {},
-  getGpuMemory: () => ({
+  purgeGPUResources: () => {},
+  setGPUBudgets: () => {},
+  getGPUMemory: () => ({
     context: { bytes: 0, budget: 0 },
     recorders: { bytes: 0, budget: 0 },
     imageCache: { bytes: 0, budget: 0 },
   }),
   // CanvasKit reports no GPU error.
-  getGpuErrors: () => [],
-  getGpuCapabilities: () => null,
+  getGPUErrors: () => [],
+  getGPUCapabilities: () => null,
   getNativeDevice: () => {
     return throwNotImplementedOnRNWeb<bigint>();
   },
@@ -166,7 +166,7 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
     isFallbackAdapter: false,
     featureLevel: "",
     error: null,
-    lost: new Promise<SkGpuLostInfo>(() => {}),
+    lost: new Promise<SkGPULostInfo>(() => {}),
     get foreground() {
       return (
         typeof document === "undefined" || document.visibilityState !== "hidden"
