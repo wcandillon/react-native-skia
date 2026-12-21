@@ -150,6 +150,7 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
   }),
   // CanvasKit reports no GPU error.
   getGpuErrors: () => [],
+  getGpuCapabilities: () => null,
   getNativeDevice: () => {
     return throwNotImplementedOnRNWeb<bigint>();
   },
