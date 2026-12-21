@@ -159,7 +159,7 @@ Stamp the specified path to fill the shape, using the matrix to define the latti
 ### Example
 
 ```tsx twoslash
-import {Canvas, Path2DPathEffect, Path, processTransform2d} from "react-native-skia";
+import {Canvas, Path2DPathEffect, Path, processTransform2D} from "react-native-skia";
 
 const logo = "M256 128.015C256 111.057 234.762...";
 
@@ -169,7 +169,7 @@ const Path2D = () => {
       <Path path={logo} color="#61DAFB" style="stroke" strokeWidth={15}>
         <Path2DPathEffect
           path="M -10 0 L 0 -10, 10 0, 0 10 Z"
-          matrix={processTransform2d([{ scale: 40 }])}
+          matrix={processTransform2D([{ scale: 40 }])}
         />
       </Path>
     </Canvas> 
@@ -194,7 +194,7 @@ Stamp the specified path to fill the shape, using the matrix to define the latti
 ### Example
 
 ```tsx twoslash
-import {Canvas, Line2DPathEffect, Path, processTransform2d} from "react-native-skia";
+import {Canvas, Line2DPathEffect, Path, processTransform2D} from "react-native-skia";
 
 const logo = "M256 128.015C256 111.057 234.762...";
 
@@ -204,7 +204,7 @@ const Line2D = () => {
       <Path path={logo} color="#61DAFB"  style="stroke" strokeWidth={15}>
         <Line2DPathEffect
           width={0}
-          matrix={processTransform2d([{ scale: 8 }])}
+          matrix={processTransform2D([{ scale: 8 }])}
         />
       </Path>
     </Canvas> 
