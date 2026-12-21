@@ -260,7 +260,7 @@ describe("Displays SVGs", () => {
           const offscreen = Skia.Surface.MakeOffscreen(64, 32)!;
           const canvas = offscreen.getCanvas();
           canvas.drawColor(Skia.Color("white"));
-          canvas.drawSvg(fromString);
+          canvas.drawSVG(fromString);
           return canvas
             .readPixels(0, 0, {
               width: 64,
