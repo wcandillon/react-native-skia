@@ -39,6 +39,7 @@ import {
   GraphiteCanvasExample,
   BackgroundGpu,
   AndroidViews,
+  StarMap,
 } from "./Examples";
 import { CI, Tests } from "./Tests";
 import { HomeScreen } from "./Home";
@@ -101,6 +102,7 @@ const linking: LinkingOptions<StackParamList> = {
       GraphiteCanvas: "graphite-canvas",
       AndroidViews: "android-views",
       BackgroundGpu: "background-gpu",
+      StarMap: "star-map",
     },
   },
   // react-native-test-app registers its bundle id as the iOS URL scheme:
@@ -288,6 +290,13 @@ const App = () => {
               name="BackgroundGpu"
               component={BackgroundGpu}
               options={{ title: "🌙 Background GPU" }}
+            />
+            <Stack.Screen
+              name="StarMap"
+              component={StarMap}
+              options={{
+                header: () => null,
+              }}
             />
           </Stack.Navigator>
         </NavigationContainer>
