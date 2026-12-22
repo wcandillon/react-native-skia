@@ -415,6 +415,10 @@ template <typename T>
 concept TakesRect =
     IsOneOf<T, SkRect, SkRRect, std::variant<SkRect, SkRRect>, ClipDef>;
 
+/** The types of the properties of an atlas, one object per sprite. */
+template <typename T>
+concept TakesSprites = IsOneOf<T, std::vector<SkRSXform>, std::vector<SkRect>>;
+
 /**
  * Adds what the value of a property was copied from, when JS can change it
  * later: the node is then recorded again, although its props are the same
@@ -444,8 +448,7 @@ void addSources(jsi::Runtime &runtime, const jsi::Value &value,
                                recording);
       }
     }
-  } else if constexpr (IsOneOf<T, std::vector<SkRSXform>,
-                               std::vector<SkRect>>) {
+  } else if constexpr (TakesSprites<T>) {
     if (value.isObject() && value.asObject(runtime).isArray(runtime)) {
       const auto array = value.asObject(runtime).asArray(runtime);
       const auto size = array.size(runtime);
