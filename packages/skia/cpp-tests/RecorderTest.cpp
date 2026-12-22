@@ -1,5 +1,5 @@
 // Host-side test of the recorder with a JS runtime (cpp/api/recorder/
-// RNRecorder.h and JsiRecorder.h): scenes are recorded from JS, through the
+// RNRecorder.h and JSIRecorder.h): scenes are recorded from JS, through the
 // calls the scene graph visitor makes, with plain objects standing for the
 // Reanimated shared values, then read and replayed from here as a view does.
 // It checks what a recording guarantees about its shared values: no frame
@@ -18,7 +18,7 @@
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
 
-#include "api/recorder/JsiRecorder.h"
+#include "api/recorder/JSIRecorder.h"
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
@@ -60,7 +60,7 @@ class Scene {
 public:
   Scene(jsi::Runtime &runtime, const char *script)
       : _runtime(runtime),
-        _wrapper(std::make_shared<RNSkia::JsiRecorder>(nullptr)),
+        _wrapper(std::make_shared<RNSkia::JSIRecorder>(nullptr)),
         recorder(_wrapper->getObject()), _result(run(script)) {}
 
   /** What the script returned under `name`. */
@@ -108,7 +108,7 @@ private:
   }
 
   jsi::Runtime &_runtime;
-  std::shared_ptr<RNSkia::JsiRecorder> _wrapper;
+  std::shared_ptr<RNSkia::JSIRecorder> _wrapper;
 
 public:
   std::shared_ptr<RNSkia::Recorder> recorder;
@@ -125,6 +125,12 @@ const char *kMovingSquare = R"JS(
   rect({ x: x, y: 0, width: 10, height: 10, color: "red" });
   return { x: x, values: recorder.getSharedValues() };
 )JS";
+
+void testRecorderID(jsi::Runtime &runtime) {
+  Scene scene(runtime, "return { id: recorder.getID() };");
+  expect(scene.get("id").asNumber() == scene.recorder->id,
+         "getID returns the ID used to match updates to the recording");
+}
 
 void testReads(jsi::Runtime &runtime) {
   Scene scene(runtime, kMovingSquare);
@@ -392,6 +398,7 @@ void testMissingChildren(jsi::Runtime &runtime) {
 int main() {
   auto hermes = facebook::hermes::makeHermesRuntime();
   jsi::Runtime &runtime = *hermes;
+  testRecorderID(runtime);
   testReads(runtime);
   testStaticScene(runtime);
   testSharedByProps(runtime);

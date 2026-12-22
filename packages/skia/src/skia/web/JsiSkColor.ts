@@ -222,7 +222,7 @@ const parseCSSColor = (cssStr: string) => {
     return null;
   } // dup.
 
-  // #abc and #abc123 syntax.
+  // #abc, #abcd, #abc123 and #abc123de syntax.
   if (str[0] === "#") {
     if (str.length === 4) {
       var iv = parseInt(str.slice(1), 16); // TODO(deanm): Stricter parsing.
@@ -234,6 +234,17 @@ const parseCSSColor = (cssStr: string) => {
         (iv & 0xf0) | ((iv & 0xf0) >> 4),
         (iv & 0xf) | ((iv & 0xf) << 4),
         1,
+      ];
+    } else if (str.length === 5) {
+      var iv = parseInt(str.slice(1), 16); // TODO(deanm): Stricter parsing.
+      if (!(iv >= 0 && iv <= 0xffff)) {
+        return null;
+      } // Covers NaN.
+      return [
+        ((iv & 0xf000) >> 8) | ((iv & 0xf000) >> 12),
+        ((iv & 0xf00) >> 4) | ((iv & 0xf00) >> 8),
+        (iv & 0xf0) | ((iv & 0xf0) >> 4),
+        ((iv & 0xf) | ((iv & 0xf) << 4)) / 255,
       ];
     } else if (str.length === 7) {
       var iv = parseInt(str.slice(1), 16); // TODO(deanm): Stricter parsing.

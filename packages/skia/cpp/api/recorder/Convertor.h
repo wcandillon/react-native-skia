@@ -150,7 +150,7 @@ struct Binding {
 /**
  * The shared values a recording reads. Each one gets a slot, in the order
  * they are first seen while recording, and the bindings that write its value
- * into the cells of the animated properties. JsiRecorder.getSharedValues()
+ * into the cells of the animated properties. JSIRecorder.getSharedValues()
  * hands the slot order to JS, and the Reanimated mapper passes the values
  * back in that order (see Recorder::readUpdates).
  *
@@ -1089,17 +1089,9 @@ inline Uniforms getPropertyValue(jsi::Runtime &runtime,
                                                    .getProperty(runtime, "y")
                                                    .asNumber())};
       } else if (propValue.isObject() && isIndexable(runtime, propValue)) {
-        auto indexableObj = propValue.asObject(runtime);
         std::vector<float> values;
-        values.reserve(4);
-        for (int i = 0; i < 4; i++) {
-          if (indexableObj.hasProperty(runtime, std::to_string(i).c_str())) {
-            values.push_back(static_cast<float>(
-                indexableObj.getProperty(runtime, std::to_string(i).c_str())
-                    .asNumber()));
-          }
-        }
-        result[propName] = values;
+        readIndexable(runtime, propValue.asObject(runtime), values);
+        result[propName] = std::move(values);
       }
     }
     return result;

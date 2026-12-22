@@ -12,7 +12,7 @@ import type {
   SkRRect,
   StrokeCap,
   StrokeJoin,
-  Transforms3d,
+  Transforms3D,
   Vector,
 } from "../../skia/types";
 
@@ -65,7 +65,7 @@ export interface ScalarCircleDef {
 export type CircleDef = PointCircleDef | ScalarCircleDef;
 
 export interface TransformProps {
-  transform?: Transforms3d;
+  transform?: Transforms3D;
   origin?: Vector;
   matrix?: InputMatrix;
 }

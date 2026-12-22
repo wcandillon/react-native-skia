@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { Skia } from "../Skia";
-import type { SkGpuInfo } from "../types";
+import type { SkGPUInfo } from "../types";
 
 /**
  * The GPU Skia renders with (`Skia.gpu`), as state: the component renders
@@ -11,7 +11,7 @@ import type { SkGpuInfo } from "../types";
  * dependency and they are made again on the new device:
  *
  * ```tsx
- * const gpu = useGpu();
+ * const gpu = useGPU();
  * const surface = useMemo(() => Skia.Surface.MakeOffscreen(w, h), [gpu]);
  * ```
  *
@@ -19,17 +19,17 @@ import type { SkGpuInfo } from "../types";
  * `usePictureAsTexture`) do this on their own. The value never changes on
  * the web, where the device cannot be lost.
  */
-export const useGpu = () => {
-  const [gpu, setGpu] = useState(() => Skia.gpu);
+export const useGPU = () => {
+  const [gpu, setGPU] = useState(() => Skia.gpu);
   useEffect(() => {
     let mounted = true;
     // `lost` is the promise of the loss of one device: once it resolves,
     // Skia.gpu describes the new device, whose loss is awaited in turn.
-    const watch = ({ lost }: SkGpuInfo) =>
+    const watch = ({ lost }: SkGPUInfo) =>
       lost.then(() => {
         if (mounted) {
           const next = Skia.gpu;
-          setGpu(next);
+          setGPU(next);
           watch(next);
         }
       });

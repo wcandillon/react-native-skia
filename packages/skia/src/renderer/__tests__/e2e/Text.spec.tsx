@@ -52,6 +52,13 @@ describe("Text", () => {
       setEmbeddedBitmaps: "function",
     });
   });
+  it("Should make a font without a typeface", async () => {
+    const result = await surface.eval((Skia) =>
+      Skia.Font(undefined, 20).getSize()
+    );
+    expect(result).toBe(20);
+  });
+
   it("Should calculate chinese text width correctly", async () => {
     const font = fonts.NotoSansSCRegular;
     const result = await surface.eval(

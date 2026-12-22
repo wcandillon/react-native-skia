@@ -108,7 +108,7 @@ void RNSkWindowSurface::attach(void *nativeHandle, int width, int height,
   _releaser = std::move(releaser);
   // Called from the platform view (Java or Objective-C), where an exception
   // would take the process down: without a GPU (probed the first time the
-  // GPU is asked for, see DawnContext::getGpuInfo) the window is given back
+  // GPU is asked for, see DawnContext::getGPUInfo) the window is given back
   // and the view stays blank.
   auto *context = DawnContext::tryGetInstance();
   if (context == nullptr) {
@@ -338,9 +338,11 @@ void RNSkWindowSurface::releaseWindow() {
   {
     std::lock_guard<std::mutex> infoLock(_targetInfoMutex);
     _hasPendingSize = false;
+    // The handle is still here for its releaser, but there is no longer a
+    // drawing target. Keep the layout and the last granted format.
+    _hasTargetInfo = false;
   }
   _generation = 0;
-  updateTargetInfo();
   if (_releaser && _nativeHandle != nullptr) {
     _releaser(_nativeHandle);
   }

@@ -352,7 +352,7 @@ public:
     getCanvas()->drawGlyphs(g, p, origin, *font, *paint);
   }
 
-  void drawSvg(sk_sp<SkSVGDOM> svgdom, JsiOptional<double> w,
+  void drawSVG(sk_sp<SkSVGDOM> svgdom, JsiOptional<double> w,
                JsiOptional<double> h) {
     if (w.has_value() && h.has_value()) {
       svgdom->setContainerSize(SkSize::Make(*w, *h));
@@ -594,7 +594,7 @@ public:
                   &JsiSkCanvas::drawTextBlob);
     installMethod(runtime, prototype, "drawShapes", &JsiSkCanvas::drawShapes);
     installMethod(runtime, prototype, "drawGlyphs", &JsiSkCanvas::drawGlyphs);
-    installMethod(runtime, prototype, "drawSvg", &JsiSkCanvas::drawSvg);
+    installMethod(runtime, prototype, "drawSVG", &JsiSkCanvas::drawSVG);
     installMethod(runtime, prototype, "clipPath", &JsiSkCanvas::clipPath);
     installMethod(runtime, prototype, "clipRect", &JsiSkCanvas::clipRect);
     installMethod(runtime, prototype, "clipRRect", &JsiSkCanvas::clipRRect);

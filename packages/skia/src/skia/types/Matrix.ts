@@ -1,7 +1,7 @@
 import type { SkJSIInstance } from "./JsiInstance";
 import type { SkCanvas } from "./Canvas";
-import type { Matrix3, Matrix4, Transforms3d } from "./Matrix4";
-import { processTransform3d } from "./Matrix4";
+import type { Matrix3, Matrix4, Transforms3D } from "./Matrix4";
+import { processTransform3D } from "./Matrix4";
 
 export const isMatrix = (obj: unknown): obj is SkMatrix =>
   obj !== null && (obj as SkJSIInstance<string>).__typename__ === "Matrix";
@@ -23,15 +23,15 @@ export interface SkMatrix extends SkJSIInstance<"Matrix"> {
 export type InputMatrix = SkMatrix | Matrix3 | Matrix4 | number[];
 
 export interface TransformProp {
-  transform?: Transforms3d;
+  transform?: Transforms3D;
 }
 
 export const processTransform = <T extends SkMatrix | SkCanvas>(
   m: T,
-  transforms: Transforms3d
+  transforms: Transforms3D
 ) => {
   "worklet";
-  const m3 = processTransform3d(transforms);
+  const m3 = processTransform3D(transforms);
   m.concat(m3);
   return m;
 };

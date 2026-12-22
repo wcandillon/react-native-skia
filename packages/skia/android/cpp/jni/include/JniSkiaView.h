@@ -174,7 +174,7 @@ protected:
     if (manager == nullptr) {
       return;
     }
-    manager->unregisterSkiaView(_view->getNativeId());
+    manager->unregisterSkiaView(_view->getNativeID());
   }
 
   // Present thread: the TextureView drew the frame it was given (see

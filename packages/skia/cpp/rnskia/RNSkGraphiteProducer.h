@@ -72,7 +72,7 @@ public:
 
   /**
    The target to record into. JS thread (the registry side, see
-   RNSkView::setNativeId).
+   RNSkView::setNativeID).
    */
   void setTarget(std::shared_ptr<RNSkGraphiteTarget> target);
 
@@ -124,6 +124,12 @@ public:
   bool requestFrame();
 
   // Pacing -------------------------------------------------------------------
+
+  /** A copy for the calling thread, without waiting for a frame. */
+  Scheduler::Stats getStats() {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _scheduler.stats();
+  }
 
   /**
    Runs an entry of the scheduler's present side, `entry(scheduler)`, under
