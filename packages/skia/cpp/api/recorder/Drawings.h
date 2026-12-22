@@ -82,6 +82,14 @@ struct RectCmdProps {
     reader("height", height);
     reader("rect", rect);
   }
+
+  const char *validationError(const ValueBlock *values) const {
+    if (!rect.get(values).has_value() &&
+        (!width.get(values).has_value() || !height.get(values).has_value())) {
+      return "Invalid properties received for Rect";
+    }
+    return nullptr;
+  }
 };
 
 class RectCmd : public Command {
@@ -95,14 +103,14 @@ public:
 
   void play(DrawingCtx *ctx) const override {
     const auto *values = ctx->values;
+    if (auto error = props.validationError(values)) {
+      throw std::runtime_error(error);
+    }
     if (const auto rect = props.rect.get(values)) {
       ctx->canvas->drawRect(rect.value(), ctx->getPaint());
     } else {
       const auto width = props.width.get(values);
       const auto height = props.height.get(values);
-      if (!width.has_value() || !height.has_value()) {
-        throw std::runtime_error("Invalid properties received for Rect");
-      }
       auto rct = SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
                                   width.value(), height.value());
       ctx->canvas->drawRect(rct, ctx->getPaint());
@@ -574,6 +582,15 @@ struct ImageCmdProps {
     reader("width", width);
     reader("height", height);
   }
+
+  const char *validationError(const ValueBlock *values) const {
+    // Without an image nothing is drawn, whatever the dimensions.
+    if (image.get(values).has_value() && !rect.get(values).has_value() &&
+        (!width.get(values).has_value() || !height.get(values).has_value())) {
+      return "Image node could not resolve image dimension props.";
+    }
+    return nullptr;
+  }
 };
 
 class ImageCmd : public Command {
@@ -587,6 +604,9 @@ public:
 
   void play(DrawingCtx *ctx) const override {
     const auto *values = ctx->values;
+    if (auto error = props.validationError(values)) {
+      throw std::runtime_error(error);
+    }
     const auto &image = props.image.get(values);
     if (image.has_value()) {
       const auto &img = image.value();
@@ -594,24 +614,17 @@ public:
       const auto width = props.width.get(values);
       const auto height = props.height.get(values);
       const auto &sampling = props.sampling.get(values);
-      auto hasRect =
-          rect.has_value() || (width.has_value() && height.has_value());
-      if (hasRect) {
-        auto src = SkRect::MakeXYWH(0, 0, img->width(), img->height());
-        auto dst =
-            rect.has_value()
-                ? rect.value()
-                : SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
-                                   width.value(), height.value());
-        auto rects = RNSkiaImage::fitRects(props.fit.get(values), src, dst);
-        ctx->canvas->drawImageRect(
-            img, rects.src, rects.dst,
-            sampling.value_or(SkSamplingOptions(SkFilterMode::kLinear)),
-            &(ctx->getPaint()), SkCanvas::kStrict_SrcRectConstraint);
-      } else {
-        throw std::runtime_error(
-            "Image node could not resolve image dimension props.");
-      }
+      auto src = SkRect::MakeXYWH(0, 0, img->width(), img->height());
+      auto dst =
+          rect.has_value()
+              ? rect.value()
+              : SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
+                                 width.value(), height.value());
+      auto rects = RNSkiaImage::fitRects(props.fit.get(values), src, dst);
+      ctx->canvas->drawImageRect(
+          img, rects.src, rects.dst,
+          sampling.value_or(SkSamplingOptions(SkFilterMode::kLinear)),
+          &(ctx->getPaint()), SkCanvas::kStrict_SrcRectConstraint);
     }
   }
 };
@@ -659,6 +672,15 @@ struct RRectCmdProps {
     reader("height", height);
     reader("r", r);
   }
+
+  const char *validationError(const ValueBlock *values) const {
+    if (!rect.get(values).has_value() &&
+        (!width.get(values).has_value() || !height.get(values).has_value() ||
+         !r.get(values).has_value())) {
+      return "Invalid properties for rounded rect";
+    }
+    return nullptr;
+  }
 };
 
 class RRectCmd : public Command {
@@ -672,15 +694,15 @@ public:
 
   void play(DrawingCtx *ctx) const override {
     const auto *values = ctx->values;
+    if (auto error = props.validationError(values)) {
+      throw std::runtime_error(error);
+    }
     if (const auto rect = props.rect.get(values)) {
       ctx->canvas->drawRRect(rect.value(), ctx->getPaint());
     } else {
       const auto width = props.width.get(values);
       const auto height = props.height.get(values);
       const auto r = props.r.get(values);
-      if (!width.has_value() || !height.has_value() || !r.has_value()) {
-        throw std::runtime_error("Invalid properties for rounded rect");
-      }
       auto rct = SkRRect::MakeRectXY(
           SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
                            width.value(), height.value()),
@@ -704,6 +726,14 @@ struct OvalCmdProps {
     reader("height", height);
     reader("rect", rect);
   }
+
+  const char *validationError(const ValueBlock *values) const {
+    if (!rect.get(values).has_value() &&
+        (!width.get(values).has_value() || !height.get(values).has_value())) {
+      return "Invalid properties received for Oval";
+    }
+    return nullptr;
+  }
 };
 
 class OvalCmd : public Command {
@@ -717,14 +747,14 @@ public:
 
   void play(DrawingCtx *ctx) const override {
     const auto *values = ctx->values;
+    if (auto error = props.validationError(values)) {
+      throw std::runtime_error(error);
+    }
     if (const auto rect = props.rect.get(values)) {
       ctx->canvas->drawOval(rect.value(), ctx->getPaint());
     } else {
       const auto width = props.width.get(values);
       const auto height = props.height.get(values);
-      if (!width.has_value() || !height.has_value()) {
-        throw std::runtime_error("Invalid properties received for Oval");
-      }
       auto rct = SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
                                   width.value(), height.value());
       ctx->canvas->drawOval(rct, ctx->getPaint());
@@ -809,9 +839,15 @@ struct VerticesCmdProps {
     const auto count = vertices.get(values).size();
     const auto &tints = colors.get(values);
     const auto &coords = textures.get(values);
-    if ((tints && tints->size() < count) ||
-        (coords && coords->size() < count)) {
+    // An empty array counts as none.
+    if ((tints && !tints->empty() && tints->size() < count) ||
+        (coords && !coords->empty() && coords->size() < count)) {
       return "Colors and textures must have an entry for each vertex";
+    }
+    const auto &order = indices.get(values);
+    if (order && std::any_of(order->begin(), order->end(),
+                             [count](uint16_t i) { return i >= count; })) {
+      return "Indices must refer to existing vertices";
     }
     return nullptr;
   }
@@ -832,16 +868,18 @@ public:
     const auto &colors = props.colors.get(values);
     const auto &textures = props.textures.get(values);
     const auto &indices = props.indices.get(values);
+    const bool hasColors = colors.has_value() && !colors->empty();
+    const bool hasTextures = textures.has_value() && !textures->empty();
     auto vertices = derive<sk_sp<SkVertices>>(ctx, [&]() {
-      // MakeCopy reads one color and texture coordinate per position.
+      // MakeCopy reads one color and texture coordinate per position, and
+      // does not check the indices.
       if (auto error = props.validationError(values)) {
         throw std::invalid_argument(error);
       }
       return SkVertices::MakeCopy(
           props.mode.get(values), static_cast<int>(positions.size()),
-          positions.data(),
-          textures.has_value() ? textures.value().data() : nullptr,
-          colors.has_value() ? colors.value().data() : nullptr,
+          positions.data(), hasTextures ? textures->data() : nullptr,
+          hasColors ? colors->data() : nullptr,
           indices.has_value() ? static_cast<int>(indices.value().size()) : 0,
           indices.has_value() ? indices.value().data() : nullptr);
     });
@@ -849,7 +887,7 @@ public:
     // Determine blend mode - use DstOver if colors are provided, SrcOver
     // otherwise
     const auto defaultBlendMode =
-        colors.has_value() ? SkBlendMode::kDstOver : SkBlendMode::kSrcOver;
+        hasColors ? SkBlendMode::kDstOver : SkBlendMode::kSrcOver;
 
     // Draw the vertices with the determined blend mode
     ctx->canvas->drawVertices(

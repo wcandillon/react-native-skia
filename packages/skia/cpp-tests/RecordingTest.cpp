@@ -455,6 +455,30 @@ void testConcurrentInheritance() {
          "a concurrent publication cannot separate the block from its status");
 }
 
+// What keeps a replacement from pairing its image with an inherited null rect.
+void testImageDimensions() {
+  auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(10, 10));
+  surface->getCanvas()->clear(SK_ColorRED);
+  const std::optional<sk_sp<SkImage>> image = surface->makeImageSnapshot();
+  TestRecording recording;
+  auto none = recording.props();
+  expect(!ImageCmd(none).props.validationError(nullptr),
+         "a node without an image needs no dimensions");
+  auto bare = recording.props();
+  bare.set("image", image);
+  expect(ImageCmd(bare).props.validationError(nullptr) != nullptr,
+         "an image needs dimensions");
+  auto sized = recording.props();
+  sized.set("image", image).set("fit", std::string("fill"));
+  sized.set("rect", std::optional<SkRect>(SkRect::MakeWH(20, 20)));
+  expect(!ImageCmd(sized).props.validationError(nullptr),
+         "a rect gives an image its dimensions");
+  recording.add<ImageCmd>(sized);
+  Raster raster;
+  raster.draw(recording);
+  expect(raster.at(15, 15) == SK_ColorRED, "the image fills its rect");
+}
+
 } // namespace
 
 int main() {
@@ -465,6 +489,7 @@ int main() {
   testDerivedObjects();
   testConcurrentReplays();
   testConcurrentInheritance();
+  testImageDimensions();
   if (failures > 0) {
     return 1;
   }

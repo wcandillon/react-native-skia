@@ -652,6 +652,70 @@ void testInheritedArrays(jsi::Runtime &runtime) {
   larger.read();
   expect(larger.draw(5, 5) == SK_ColorRED,
          "the larger mesh draws after the update");
+
+  Scene small(runtime, R"JS(
+    var points = sv([{x:0,y:0}, {x:30,y:0}, {x:0,y:30}]);
+    globalThis.meshPoints = points;
+    recorder.drawVertices({mode:"triangles", vertices:points,
+      indices:[0, 1, 2]});
+    return { points:points, values:recorder.getSharedValues() };
+  )JS");
+  small.read();
+  small.set("points", "[{x:0,y:0}, {x:30,y:0}, {x:0,y:30}, {x:30,y:30}]");
+  Scene grown(runtime, R"JS(
+    recorder.drawVertices({mode:"triangles", vertices:globalThis.meshPoints,
+      indices:[0, 1, 2, 1, 2, 3]});
+    return { values:recorder.getSharedValues() };
+  )JS");
+  grown.recorder->setPredecessor(small.recorder->id, {0});
+  expect(!grown.recorder->inheritValues(*small.recorder) &&
+             !grown.recorder->isReady(),
+         "new indices cannot be paired with the old, shorter vertices");
+  grown.read();
+  expect(grown.draw(25, 25) == SK_ColorBLACK,
+         "the mapper supplies the vertices the indices refer to");
+
+  Scene empty(runtime, R"JS(
+    recorder.drawVertices({mode:"triangles", colors:[], textures:[],
+      vertices:[{x:0,y:0}, {x:30,y:0}, {x:0,y:30}]});
+    return {};
+  )JS");
+  expect(empty.draw(5, 5) == SK_ColorBLACK,
+         "a mesh with empty colors and textures draws with the paint");
+}
+
+// A node that has neither a rect nor dimensions fails its replay: it cannot
+// take a null rect or width from the recording it replaces.
+void testInheritedDimensions(jsi::Runtime &runtime) {
+  const char *shapes[][3] = {
+      {"drawRect", "{width: 10, height: 10, rect: v}", "{rect: v}"},
+      {"drawOval", "{width: 10, height: 10, rect: v}", "{rect: v}"},
+      {"drawRRect", "{width: 10, height: 10, r: 0, rect: v}", "{rect: v}"},
+  };
+  for (const auto &[draw, before, after] : shapes) {
+    const auto script = [&](const char *props) {
+      return std::string("var v = globalThis.box || sv(null);"
+                         "globalThis.box = v; recorder.") +
+             draw + "(" + props +
+             "); return { box: v, values: recorder.getSharedValues() };";
+    };
+    runtime.global().setProperty(runtime, "box", jsi::Value::undefined());
+    Scene first(runtime, script(before).c_str());
+    expect(!first.read(), draw);
+    first.set("box", std::string(draw) == "drawRRect"
+                         ? "{rect: {x:0,y:0,width:20,height:20}, rx:0, ry:0}"
+                         : "{x:0, y:0, width:20, height:20}");
+    Scene next(runtime, script(after).c_str());
+    next.recorder->setPredecessor(first.recorder->id, {0});
+    expect(!next.recorder->inheritValues(*first.recorder) &&
+               !next.recorder->isReady(),
+           draw);
+    next.read();
+    expect(next.draw(15, 10) != SK_ColorWHITE, draw);
+    Scene again(runtime, script(after).c_str());
+    again.recorder->setPredecessor(next.recorder->id, {0});
+    expect(again.recorder->inheritValues(*next.recorder), draw);
+  }
 }
 
 void testInheritedUniforms(jsi::Runtime &runtime) {
@@ -712,6 +776,7 @@ int main() {
   testInheritedValues(runtime);
   testInheritedSelectors(runtime);
   testInheritedArrays(runtime);
+  testInheritedDimensions(runtime);
   testInheritedUniforms(runtime);
   if (failures > 0) {
     return 1;
