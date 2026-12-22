@@ -195,13 +195,15 @@ protected:
    */
   std::optional<std::string> endRead(std::shared_ptr<ValueBlock> next,
                                      std::optional<std::string> error,
-                                     bool everyValue) {
+                                     bool everyValue,
+                                     bool everySelector = true) {
     const auto size = next->size();
     // Released after the lock: it may be the last reference to the objects
     // the previous values held.
     std::shared_ptr<const ValueBlock> retired = std::move(next);
     std::lock_guard<std::mutex> lock(_publishMutex);
     _published.swap(retired);
+    _canInherit = everyValue && everySelector && !error;
     if (error) {
       _readError = std::move(error);
       if (_readErrorReported) {
@@ -239,13 +241,23 @@ protected:
                   std::move(_published), std::move(_cache)});
   }
 
+  /**
+   * Take the block and check its read under the same lock. An update that
+   * failed or skipped a selector can leave old values in a ready recording.
+   * They belong to that recording's properties only.
+   */
+  std::shared_ptr<const ValueBlock> inheritableBlock() const {
+    std::lock_guard<std::mutex> lock(_publishMutex);
+    return _canInherit && _published->covers(layout) ? _published : nullptr;
+  }
+
+private:
   /** The block published last, or nullptr before the first read. */
   std::shared_ptr<const ValueBlock> publishedBlock() const {
     std::lock_guard<std::mutex> lock(_publishMutex);
     return _published;
   }
 
-private:
   /** The values to replay with, or nullptr when nothing is animated. */
   std::shared_ptr<const ValueBlock> publishedValues() const {
     if (!isAnimated()) {
@@ -394,6 +406,8 @@ private:
   mutable std::mutex _publishMutex;
   // The values of the last read. Immutable once published.
   std::shared_ptr<const ValueBlock> _published;
+  // Whether every binding was supplied by the read that published this block.
+  bool _canInherit = false;
   // The error of the last read, when a shared value could not be read (a
   // value invalid for its prop), until a read succeeds, and whether that
   // read returned it to its caller. Under _publishMutex.

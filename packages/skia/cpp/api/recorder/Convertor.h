@@ -1,10 +1,12 @@
 #pragma once
 
 #include <concepts>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -166,6 +168,25 @@ struct Binding {
    */
   bool hasKey;
   std::string key;
+
+  // The writer identifies the converted type. A selector for the empty
+  // string is distinct from a binding of the shared value itself.
+  struct Key {
+    ValueWriter type;
+    std::optional<std::string_view> selector;
+    bool operator==(const Key &) const = default;
+    struct Hash {
+      size_t operator()(const Key &k) const {
+        return std::hash<ValueWriter>{}(k.type) ^
+               std::hash<decltype(k.selector)>{}(k.selector);
+      }
+    };
+  };
+
+  Key bindingKey() const {
+    return {write,
+            hasKey ? std::optional<std::string_view>(key) : std::nullopt};
+  }
 };
 
 /**

@@ -744,6 +744,18 @@ struct PatchCmdProps {
     reader("texture", texture);
     reader("blendMode", blendMode);
   }
+
+  const char *validationError(const ValueBlock *values) const {
+    const auto &tints = colors.get(values);
+    const auto &coords = texture.get(values);
+    if (tints && tints->size() != 4) {
+      return "Colors array for patch must have exactly 4 colors";
+    }
+    if (coords && coords->size() != 4) {
+      return "Texture coordinates array for patch must have exactly 4 points";
+    }
+    return nullptr;
+  }
 };
 
 class PatchCmd : public Command {
@@ -760,16 +772,8 @@ public:
     const auto patch = props.patch.get(values);
     const auto &colors = props.colors.get(values);
     const auto &texture = props.texture.get(values);
-    // Validate colors array has exactly 4 colors if provided
-    if (colors.has_value() && colors.value().size() != 4) {
-      throw std::invalid_argument(
-          "Colors array for patch must have exactly 4 colors");
-    }
-
-    // Validate texture array has exactly 4 points if provided
-    if (texture.has_value() && texture.value().size() != 4) {
-      throw std::invalid_argument(
-          "Texture coordinates array for patch must have exactly 4 points");
+    if (auto error = props.validationError(values)) {
+      throw std::invalid_argument(error);
     }
 
     // Determine default blend mode based on presence of colors
@@ -800,6 +804,17 @@ struct VerticesCmdProps {
     reader("blendMode", blendMode);
     reader("indices", indices);
   }
+
+  const char *validationError(const ValueBlock *values) const {
+    const auto count = vertices.get(values).size();
+    const auto &tints = colors.get(values);
+    const auto &coords = textures.get(values);
+    if ((tints && tints->size() < count) ||
+        (coords && coords->size() < count)) {
+      return "Colors and textures must have an entry for each vertex";
+    }
+    return nullptr;
+  }
 };
 
 class VerticesCmd : public Command {
@@ -817,8 +832,11 @@ public:
     const auto &colors = props.colors.get(values);
     const auto &textures = props.textures.get(values);
     const auto &indices = props.indices.get(values);
-    // Create vertices using MakeCopy
     auto vertices = derive<sk_sp<SkVertices>>(ctx, [&]() {
+      // MakeCopy reads one color and texture coordinate per position.
+      if (auto error = props.validationError(values)) {
+        throw std::invalid_argument(error);
+      }
       return SkVertices::MakeCopy(
           props.mode.get(values), static_cast<int>(positions.size()),
           positions.data(),
@@ -1100,6 +1118,18 @@ struct AtlasCmdProps {
     reader("colorBlendMode", blendMode);
     reader("sampling", sampling);
   }
+
+  const char *validationError(const ValueBlock *values) const {
+    const auto count = sprites.get(values).size();
+    if (transforms.get(values).size() != count) {
+      return "transforms and sprites arrays must have the same length";
+    }
+    const auto &tints = colors.get(values);
+    if (tints && tints->size() != count) {
+      return "colors array must have the same length as transforms/sprites";
+    }
+    return nullptr;
+  }
 };
 
 class AtlasCmd : public Command {
@@ -1118,16 +1148,8 @@ public:
       const auto &xforms = props.transforms.get(values);
       const auto &rects = props.sprites.get(values);
       const auto &tints = props.colors.get(values);
-      // Validate transforms and sprites have the same size
-      if (xforms.size() != rects.size()) {
-        throw std::invalid_argument(
-            "transforms and sprites arrays must have the same length");
-      }
-
-      // Validate colors array matches if provided
-      if (tints.has_value() && tints.value().size() != xforms.size()) {
-        throw std::invalid_argument(
-            "colors array must have the same length as transforms/sprites");
+      if (auto error = props.validationError(values)) {
+        throw std::invalid_argument(error);
       }
 
       auto colors = SkSpan(tints.has_value() ? tints.value().data() : nullptr,

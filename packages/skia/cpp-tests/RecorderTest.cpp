@@ -431,6 +431,12 @@ void testInheritedValues(jsi::Runtime &runtime) {
   first.set("other", "10");
   first.set("position", "{ x: 20 }");
   first.read();
+  first.recorder->readUpdates(runtime, jsi::Array(runtime, 0));
+  Scene partial(runtime, kReplacement);
+  expect(first.recorder->isReady() &&
+             !partial.recorder->inheritValues(*first.recorder),
+         "a partial update can replay but cannot seed another recording");
+  first.read();
 
   Scene second(runtime, kReplacement);
   expect(!second.recorder->isReady(), "a recording arrives without values");
@@ -534,6 +540,158 @@ void testInheritedValues(jsi::Runtime &runtime) {
          "nothing is taken from a recording whose read failed");
 }
 
+void testInheritedSelectors(jsi::Runtime &runtime) {
+  Scene first(runtime, R"JS(
+    var data = sv({ x: 20, y: 10 });
+    globalThis.group = data;
+    rect({ x: {__sv: data, __key: "x"}, y: {__sv: data, __key: "y"},
+           width: 10, height: 10, color: "red" });
+    return { data: data, values: recorder.getSharedValues() };
+  )JS");
+  first.read();
+  const char *replacement = R"JS(
+    var data = globalThis.group;
+    rect({ x: {__sv: data, __key: "y"}, y: {__sv: data, __key: "x"},
+           width: 10, height: 10, color: "blue" });
+    rect({ x: {__sv: data, __key: "y"}, y: 30,
+           width: 10, height: 10, color: "red" });
+    return { values: recorder.getSharedValues() };
+  )JS";
+  Scene next(runtime, replacement);
+  next.recorder->setPredecessor(first.recorder->id, {0});
+  expect(next.recorder->inheritValues(*first.recorder) &&
+             next.draw(15, 25) == SK_ColorBLUE &&
+             next.draw(15, 35) == SK_ColorRED,
+         "reordered and repeated selectors match by key");
+
+  for (const char *data : {"{y: 10}", "{x: null, y: 10}", "null"}) {
+    first.set("data", data);
+    first.read();
+    expect(first.draw(25, 15) == SK_ColorRED,
+           "the old property keeps its value");
+    Scene missing(runtime, replacement);
+    missing.recorder->setPredecessor(first.recorder->id, {0});
+    expect(!missing.recorder->inheritValues(*first.recorder) &&
+               !missing.recorder->isReady(),
+           "a missing key cannot carry the old x into the new y");
+    missing.read();
+    expect(missing.draw(15, 25) == SK_ColorWHITE, "the new y starts unset");
+  }
+  first.set("data", "{ x: 10, y: 20 }");
+  first.read();
+  Scene recovered(runtime, replacement);
+  recovered.recorder->setPredecessor(first.recorder->id, {0});
+  expect(recovered.recorder->inheritValues(*first.recorder) &&
+             recovered.draw(25, 15) == SK_ColorBLUE,
+         "a complete read makes the grouped value inheritable again");
+}
+
+void testInheritedArrays(jsi::Runtime &runtime) {
+  Scene first(runtime, R"JS(
+    var colors = sv(["red", "blue"]);
+    globalThis.stops = colors;
+    recorder.pushShader("skLinearGradient", {
+      start: {x:0, y:0}, end: {x:10, y:0}, colors: colors, positions: [0, 1]
+    }, 0);
+    return { colors: colors, values: recorder.getSharedValues() };
+  )JS");
+  first.read();
+  first.set("colors", "['red', 'red', 'red']");
+  Scene gradient(runtime, R"JS(
+    recorder.savePaint({}, false);
+    recorder.pushShader("skLinearGradient", {
+      start: {x:0, y:0}, end: {x:10, y:0},
+      colors: globalThis.stops, positions: [0, 0.5, 1]
+    }, 0);
+    recorder.materializePaint();
+    recorder.drawRect({x:0, y:0, width:10, height:10});
+    recorder.restorePaint();
+    return { values: recorder.getSharedValues() };
+  )JS");
+  gradient.recorder->setPredecessor(first.recorder->id, {0});
+  expect(!gradient.recorder->inheritValues(*first.recorder) &&
+             !gradient.recorder->isReady() &&
+             !gradient.recorder->takesUpdatesOf(first.recorder->id),
+         "new positions cannot be paired with the old gradient colors");
+  gradient.read();
+  expect(gradient.draw(5, 5) == SK_ColorRED,
+         "the mapper supplies matching colors");
+
+  const char *mesh = R"JS(
+    var points = [{x:0,y:0}, {x:30,y:0}, {x:0,y:30}];
+    var colors = globalThis.meshColors || sv(["blue", "blue", "blue"]);
+    globalThis.meshColors = colors;
+    recorder.drawVertices({ mode:"triangles", vertices:points, colors:colors });
+    return { colors:colors, values:recorder.getSharedValues() };
+  )JS";
+  Scene triangle(runtime, mesh);
+  triangle.read();
+  Scene compatible(runtime, mesh);
+  compatible.recorder->setPredecessor(triangle.recorder->id, {0});
+  expect(compatible.recorder->inheritValues(*triangle.recorder) &&
+             compatible.draw(5, 5) == SK_ColorBLUE,
+         "a compatible mesh draws with inherited colors");
+  Scene larger(runtime, R"JS(
+    recorder.drawVertices({mode:"triangleStrip", colors:globalThis.meshColors,
+      vertices:[{x:0,y:0}, {x:30,y:0}, {x:0,y:30}, {x:30,y:30}]});
+    return { values:recorder.getSharedValues() };
+  )JS");
+  larger.recorder->setPredecessor(triangle.recorder->id, {0});
+  expect(!larger.recorder->inheritValues(*triangle.recorder) &&
+             !larger.recorder->isReady(),
+         "a larger mesh waits for its colors");
+  larger.read();
+  bool rejected = false;
+  try {
+    larger.draw(5, 5);
+  } catch (const std::invalid_argument &) {
+    rejected = true;
+  }
+  expect(rejected, "a short colors array is rejected before MakeCopy");
+  triangle.set("colors", "['red', 'red', 'red', 'red']");
+  larger.read();
+  expect(larger.draw(5, 5) == SK_ColorRED,
+         "the larger mesh draws after the update");
+}
+
+void testInheritedUniforms(jsi::Runtime &runtime) {
+  const auto setEffect = [&](const char *source) {
+    auto result = SkRuntimeEffect::MakeForShader(SkString(source));
+    runtime.global().setProperty(
+        runtime, "effect",
+        RNSkia::makeJsiObject(runtime,
+                              std::make_shared<RNSkia::JsiSkRuntimeEffect>(
+                                  nullptr, std::move(result.effect))));
+  };
+  setEffect("uniform float u; half4 main(float2 p) { return half4(u); }");
+  const char *shader = R"JS(
+    var uniforms = globalThis.inputs || sv({ u: 0 });
+    globalThis.inputs = uniforms;
+    recorder.savePaint({}, false);
+    recorder.pushShader("skShader", {source: globalThis.effect, uniforms: uniforms}, 0);
+    recorder.materializePaint();
+    recorder.drawPaint();
+    recorder.restorePaint();
+    return { uniforms: uniforms, values: recorder.getSharedValues() };
+  )JS";
+  Scene first(runtime, shader);
+  first.read();
+  setEffect(
+      "uniform float2 u; half4 main(float2 p) { return half4(u, 0, 1); }");
+  first.set("uniforms", "{ u: [1, 0] }");
+  Scene second(runtime, shader);
+  second.recorder->setPredecessor(first.recorder->id, {0});
+  expect(!second.recorder->inheritValues(*first.recorder),
+         "a shader waits for uniforms of the new size");
+  second.read();
+  expect(second.draw(5, 5) == SK_ColorRED, "the new shader and uniforms agree");
+  Scene third(runtime, shader);
+  third.recorder->setPredecessor(second.recorder->id, {0});
+  expect(third.recorder->inheritValues(*second.recorder) &&
+             third.draw(5, 5) == SK_ColorRED,
+         "a shader can still inherit matching uniforms");
+}
+
 } // namespace
 
 int main() {
@@ -552,6 +710,9 @@ int main() {
   testThrowingReplay(runtime);
   testMissingChildren(runtime);
   testInheritedValues(runtime);
+  testInheritedSelectors(runtime);
+  testInheritedArrays(runtime);
+  testInheritedUniforms(runtime);
   if (failures > 0) {
     return 1;
   }

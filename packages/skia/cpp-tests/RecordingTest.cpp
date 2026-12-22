@@ -91,6 +91,9 @@ private:
 /** A recording recorded from here: what Recorder does from JS props. */
 class TestRecording : public Recording {
 public:
+  using Recording::beginRead;
+  using Recording::endRead;
+  using Recording::inheritableBlock;
   using Recording::layout;
 
   Props props() { return Props(layout); }
@@ -416,6 +419,42 @@ void testConcurrentReplays() {
   expect(torn.load() == 0, "a replay never sees half of a read");
 }
 
+// The first property changes during a failed read of another property.
+// A replacement must never copy that partially updated block.
+void testConcurrentInheritance() {
+  TestRecording recording;
+  auto cell = recording.layout.allocate<int>(0);
+  const auto publish = [&](bool fail) {
+    auto next = recording.beginRead();
+    next->write(cell, fail ? 1 : 0);
+    recording.endRead(
+        std::move(next),
+        fail ? std::optional<std::string>("bad value") : std::nullopt, true);
+  };
+  publish(false);
+  auto first = recording.inheritableBlock();
+  publish(true);
+  expect(first && first->read<int>(cell) == 0 && !recording.inheritableBlock(),
+         "only the successful publication can be inherited");
+  std::atomic<bool> done{false};
+  int failedCopies = 0;
+  std::thread reader([&]() {
+    while (!done.load()) {
+      auto block = recording.inheritableBlock();
+      if (block && block->read<int>(cell) != 0) {
+        failedCopies++;
+      }
+    }
+  });
+  for (int i = 0; i < 10000; i++) {
+    publish(i % 2 == 0);
+  }
+  done = true;
+  reader.join();
+  expect(failedCopies == 0 && recording.inheritableBlock(),
+         "a concurrent publication cannot separate the block from its status");
+}
+
 } // namespace
 
 int main() {
@@ -425,6 +464,7 @@ int main() {
   testZIndex();
   testDerivedObjects();
   testConcurrentReplays();
+  testConcurrentInheritance();
   if (failures > 0) {
     return 1;
   }

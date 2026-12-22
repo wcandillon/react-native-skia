@@ -4,10 +4,13 @@
 #include <atomic>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include <jsi/jsi.h>
 
@@ -45,6 +48,16 @@ private:
     JsiPropsReader reader(runtime, props, variables);
     auto command = std::make_unique<Cmd>(reader, std::forward<Args>(args)...);
     command->versionCell = reader.version();
+    // Only commands with interdependent animated props need a check. The
+    // command and its props stay at the same address for the recording.
+    if constexpr (requires { command->props.validationError(&layout); }) {
+      if (command->versionCell >= 0) {
+        _inheritanceChecks.emplace_back(
+            [props = &command->props](const ValueBlock *values) {
+              return props->validationError(values) == nullptr;
+            });
+      }
+    }
     pushCommand(std::move(command));
   }
 
@@ -56,9 +69,8 @@ public:
   std::shared_ptr<RNSkPlatformContext> _context;
   Variables variables{layout};
 
-  // Unique per recording. The Reanimated mapper tags its updates with it so a
-  // mapper that outlives its recording (stopMapper() is asynchronous) cannot
-  // write into the recording that replaced it.
+  // The mapper tags updates with this id so a replacement can distinguish
+  // its own updates from those of a mapper that has yet to stop.
   const double id = nextId();
 
   /**
@@ -86,49 +98,60 @@ public:
    * same type and the same key in `previous`: both then hold the same value,
    * whichever property each is for. Returns false, and takes nothing,
    * otherwise: a shared value `previous` does not read, or reads for
-   * another type, or a read that failed there. The recording then waits for
-   * its mapper, as one that replaces nothing does.
+   * another type, a failed or incomplete read, or values incompatible with
+   * the new recording (e.g. fewer colors than vertices). The recording
+   * then waits for its mapper.
    */
   bool inheritValues(const Recorder &previous) {
     if (variables.empty() || _predecessorId != previous.id ||
-        _predecessorSlots.size() != variables.size() || !previous.isReady() ||
-        previous.readError().has_value()) {
+        _predecessorSlots.size() != variables.size()) {
       return false;
     }
-    const auto from = previous.publishedBlock();
-    if (from == nullptr || !from->covers(previous.layout)) {
+    const auto from = previous.inheritableBlock();
+    if (!from || std::any_of(_predecessorSlots.begin(), _predecessorSlots.end(),
+                             [&previous](int32_t slot) {
+                               return slot < 0 || static_cast<size_t>(slot) >=
+                                                      previous.variables.size();
+                             })) {
       return false;
     }
-    // The binding of `previous` each binding takes its value from, all of
-    // them before anything is written.
-    std::vector<const Binding *> sources;
+    // Nothing is published until the whole block has been matched and
+    // checked against the static properties of this recording.
+    auto next = beginRead();
     for (size_t slot = 0; slot < variables.size(); slot++) {
       const auto source = _predecessorSlots[slot];
-      if (source < 0 ||
-          static_cast<size_t>(source) >= previous.variables.size()) {
-        return false;
-      }
       const auto &candidates = previous.variables.bindings(source);
-      for (const auto &binding : variables.bindings(slot)) {
-        const auto match =
-            std::find_if(candidates.begin(), candidates.end(),
-                         [&binding](const Binding &candidate) {
-                           return candidate.write == binding.write &&
-                                  candidate.hasKey == binding.hasKey &&
-                                  candidate.key == binding.key;
-                         });
-        if (match == candidates.end()) {
-          return false;
+      const auto &bindings = variables.bindings(slot);
+      // Usually the bindings are still in order. On the first mismatch
+      // index the slot once: a grouped value can drive thousands of keys.
+      std::unordered_map<Binding::Key, const Binding *, Binding::Key::Hash>
+          index;
+      for (size_t i = 0; i < bindings.size(); i++) {
+        const auto &binding = bindings[i];
+        const auto key = binding.bindingKey();
+        const Binding *match;
+        if (i < candidates.size() && candidates[i].bindingKey() == key) {
+          match = &candidates[i];
+        } else {
+          if (index.empty()) {
+            index.reserve(candidates.size());
+            for (const auto &candidate : candidates) {
+              index.try_emplace(candidate.bindingKey(), &candidate);
+            }
+          }
+          const auto found = index.find(key);
+          if (found == index.end()) {
+            return false;
+          }
+          match = found->second;
         }
-        sources.push_back(&*match);
+        binding.copy(*from, match->cell, *next, binding.cell);
+        next->write(binding.version, nextVersion());
       }
     }
-    auto next = beginRead();
-    auto source = sources.begin();
-    for (size_t slot = 0; slot < variables.size(); slot++) {
-      for (const auto &binding : variables.bindings(slot)) {
-        binding.copy(*from, (*source++)->cell, *next, binding.cell);
-        next->write(binding.version, nextVersion());
+    for (const auto &check : _inheritanceChecks) {
+      if (!check(next.get())) {
+        return false;
       }
     }
     endRead(std::move(next), std::nullopt, true);
@@ -413,46 +436,13 @@ public:
    */
   std::optional<std::string> readUpdates(jsi::Runtime &runtime,
                                          const jsi::Array &values) {
-    if (variables.empty()) {
-      return std::nullopt;
-    }
-    auto next = beginRead();
-    std::optional<std::string> error;
-    const auto count = std::min(values.size(runtime), variables.size());
-    for (size_t slot = 0; slot < count; slot++) {
-      auto sharedValue =
-          values.getValueAtIndex(runtime, slot).asObject(runtime);
-      readSlot(runtime, slot, sharedValue, *next, error);
-    }
-    return endRead(std::move(next), std::move(error),
-                   count == variables.size());
+    return readUpdates(runtime, values, nullptr);
   }
 
-  /**
-   * Same as readUpdates(), for the update of the mapper of the recording
-   * this one took its values from (see takesUpdatesOf): `values` are in the
-   * slot order of that recording.
-   */
+  /** The previous mapper sends the same shared values in its slot order. */
   std::optional<std::string> readPredecessorUpdates(jsi::Runtime &runtime,
                                                     const jsi::Array &values) {
-    if (variables.empty()) {
-      return std::nullopt;
-    }
-    auto next = beginRead();
-    std::optional<std::string> error;
-    const auto size = values.size(runtime);
-    bool everyValue = true;
-    for (size_t slot = 0; slot < variables.size(); slot++) {
-      const auto source = static_cast<size_t>(_predecessorSlots[slot]);
-      if (source >= size) {
-        everyValue = false;
-        continue;
-      }
-      auto sharedValue =
-          values.getValueAtIndex(runtime, source).asObject(runtime);
-      readSlot(runtime, slot, sharedValue, *next, error);
-    }
-    return endRead(std::move(next), std::move(error), everyValue);
+    return readUpdates(runtime, values, &_predecessorSlots);
   }
 
   /**
@@ -471,11 +461,12 @@ public:
       return std::nullopt;
     }
     auto next = beginRead();
-    std::optional<std::string> error;
+    ReadStatus status;
     for (size_t slot = 0; slot < variables.size(); slot++) {
-      readSlot(runtime, slot, *variables.sharedValue(slot), *next, error);
+      readSlot(runtime, slot, *variables.sharedValue(slot), *next, status);
     }
-    return endRead(std::move(next), std::move(error), true);
+    return endRead(std::move(next), std::move(status.error), true,
+                   status.everySelector);
   }
 
 private:
@@ -484,19 +475,49 @@ private:
   double _predecessorId = 0;
   std::vector<int32_t> _predecessorSlots;
   bool _followsPredecessor = false;
+  std::vector<std::function<bool(const ValueBlock *)>> _inheritanceChecks;
+
+  struct ReadStatus {
+    std::optional<std::string> error;
+    bool everySelector = true;
+  };
+
+  std::optional<std::string> readUpdates(jsi::Runtime &runtime,
+                                         const jsi::Array &values,
+                                         const std::vector<int32_t> *slots) {
+    if (variables.empty() || (slots && slots->size() != variables.size())) {
+      return std::nullopt;
+    }
+    auto next = beginRead();
+    ReadStatus status;
+    const auto size = values.size(runtime);
+    bool everyValue = true;
+    for (size_t slot = 0; slot < variables.size(); slot++) {
+      const auto source = slots ? static_cast<size_t>((*slots)[slot]) : slot;
+      if (source >= size) {
+        everyValue = false;
+        continue;
+      }
+      auto sharedValue =
+          values.getValueAtIndex(runtime, source).asObject(runtime);
+      readSlot(runtime, slot, sharedValue, *next, status);
+    }
+    return endRead(std::move(next), std::move(status.error), everyValue,
+                   status.everySelector);
+  }
 
   /**
    * Reads one shared value, once, and writes it through the bindings of its
    * slot into `next`. A binding that throws (a value invalid for its prop)
-   * writes nothing; the others of the slot still run. `error` keeps the first
+   * writes nothing; the others of the slot still run. `status` keeps the first
    * failure.
    */
   void readSlot(jsi::Runtime &runtime, size_t slot,
                 const jsi::Object &sharedValue, ValueBlock &next,
-                std::optional<std::string> &error) {
-    const auto fail = [&error](const std::exception &failure) {
-      if (!error) {
-        error = failure.what();
+                ReadStatus &status) {
+    const auto fail = [&status](const std::exception &failure) {
+      if (!status.error) {
+        status.error = failure.what();
       }
     };
     jsi::Value value;
@@ -517,16 +538,19 @@ private:
         // A selector reads one key of the object the shared value holds, and
         // writes nothing while the object does not have a value for it.
         if (!value.isObject()) {
+          status.everySelector = false;
           continue;
         }
         auto object = value.asObject(runtime);
         if (!object.hasProperty(runtime, binding.key.c_str())) {
+          status.everySelector = false;
           continue;
         }
         auto selected = object.getProperty(runtime, binding.key.c_str());
         if (selected.isUndefined() || selected.isNull() ||
             (selected.isObject() &&
              selected.asObject(runtime).isFunction(runtime))) {
+          status.everySelector = false;
           continue;
         }
         if (binding.write(runtime, selected, next, binding.cell)) {
