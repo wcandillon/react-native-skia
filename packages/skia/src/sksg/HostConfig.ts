@@ -4,9 +4,9 @@ import type { Fiber, HostConfig, ReactContext } from "react-reconciler";
 import { DefaultEventPriority } from "react-reconciler/constants";
 
 import { NodeType } from "../dom/types";
-import { shallowEq } from "../renderer/typeddash";
 
 import type { Node } from "./Node";
+import { copyProps, sameProps } from "./NodeProps";
 import type { Container } from "./StaticContainer";
 
 type EventPriority = number;
@@ -115,17 +115,15 @@ export const sksgHostConfig: SkiaHostConfig = {
 
   createInstance(
     type,
-    propsWithChildren,
+    props,
     _container,
     _hostContext,
     _internalInstanceHandle
   ) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { children, ...props } = propsWithChildren as any;
     debug("createInstance", type);
     const instance = {
       type,
-      props,
+      props: copyProps(props),
       children: [],
     };
     return instance;
@@ -187,19 +185,21 @@ export const sksgHostConfig: SkiaHostConfig = {
   cloneInstance(
     instance,
     _type,
-    oldProps,
+    _oldProps,
     newProps,
     keepChildren,
     _newChildSet
   ) {
     debug("cloneInstance");
     // React keeps the instance unchanged when cloneInstance returns it.
-    if (keepChildren && shallowEq(oldProps, newProps)) {
+    // The props to compare with are those of the instance: React's old ones are
+    // those of the last render, which may have kept an instance made before.
+    if (keepChildren && sameProps(instance.props as Props, newProps)) {
       return instance;
     }
     return {
       type: instance.type,
-      props: { ...newProps },
+      props: copyProps(newProps),
       children: keepChildren ? [...instance.children] : [],
     };
   },

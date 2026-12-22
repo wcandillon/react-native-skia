@@ -19,6 +19,10 @@ export class JsiSkPoint
     super(CanvasKit, ref, "Point");
   }
 
+  equals(other: JsiSkPoint): boolean {
+    return this.ref.every((value, i) => value === other.ref[i]);
+  }
+
   get x() {
     return this.ref[0];
   }

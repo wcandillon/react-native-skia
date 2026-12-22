@@ -30,10 +30,17 @@ public:
 
   double getY() { return static_cast<double>(getObject()->y()); }
 
+  /** See JsiSkRect::equals. Nothing changes this one in place. */
+  bool equals(std::shared_ptr<JsiSkPoint> other) {
+    return !isDisposed() && !other->isDisposed() &&
+           *getObject() == *other->getObject();
+  }
+
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
     installCommon(runtime, prototype);
     installGetter(runtime, prototype, "x", &JsiSkPoint::getX);
     installGetter(runtime, prototype, "y", &JsiSkPoint::getY);
+    installMethod(runtime, prototype, "equals", &JsiSkPoint::equals);
   }
 
   JsiSkPoint(std::shared_ptr<RNSkPlatformContext> context, const SkPoint &point)
