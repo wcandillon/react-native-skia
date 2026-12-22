@@ -2,6 +2,7 @@ import type { CanvasKit } from "canvaskit-wasm";
 
 import type {
   JSIRecorder,
+  JSIValueStore,
   ShapeBlobOptions,
   SkContourMeasureIter,
   SkGPULostInfo,
@@ -137,6 +138,9 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
   FontMgr: new JsiSkFontMgrFactory(CanvasKit),
   ParagraphBuilder: new JsiSkParagraphBuilderFactory(CanvasKit),
   Skottie: new JsiSkottieFactory(CanvasKit),
+  ValueStore: () => {
+    return throwNotImplementedOnRNWeb<JSIValueStore>();
+  },
   Recorder: () => {
     return throwNotImplementedOnRNWeb<JSIRecorder>();
   },

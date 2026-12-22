@@ -158,18 +158,20 @@ bool RNSkGraphiteProducer::hasContentLocked() const {
 
 bool RNSkGraphiteProducer::applyUpdatesTo(
     const std::shared_ptr<Recorder> &recorder, jsi::Runtime &runtime,
-    double recorderId, const jsi::Array &values) {
-  if (recorder == nullptr || recorder->id != recorderId) {
+    double readerId, const jsi::Array &values) {
+  if (recorder == nullptr) {
     return false;
   }
   // The values are published for the next replay to draw with, which the
-  // caller schedules: the mapper never waits for a draw. A value the
-  // recording cannot read (invalid for its prop) leaves its property unset
-  // and is reported here, once: an error escaping into the mapper would be
-  // fatal and take the other mappers of that frame down with it.
-  if (auto error = recorder->readUpdates(runtime, values)) {
+  // caller schedules: the mapper never waits for a draw. A value that cannot
+  // be read (invalid for its prop) leaves its property as it was and is
+  // reported here, once: an error escaping into the mapper would be fatal
+  // and take the other mappers of that frame down with it.
+  const auto [isKnown, error] =
+      recorder->readUpdates(runtime, readerId, values);
+  if (error) {
     const auto message = "React Native Skia: a shared value could not be "
-                         "read, its property stays unset: " +
+                         "read, its property stays as it was: " +
                          *error;
     try {
       RNSkLogger::errorToJavascriptConsole(runtime, message);
@@ -177,11 +179,10 @@ bool RNSkGraphiteProducer::applyUpdatesTo(
       RNSkLogger::logToConsole(message);
     }
   }
-  return true;
+  return isKnown;
 }
 
-bool RNSkGraphiteProducer::applyUpdates(jsi::Runtime &runtime,
-                                        double recorderId,
+bool RNSkGraphiteProducer::applyUpdates(jsi::Runtime &runtime, double readerId,
                                         const jsi::Array &values) {
   std::shared_ptr<Recorder> recorder;
   {
@@ -189,9 +190,9 @@ bool RNSkGraphiteProducer::applyUpdates(jsi::Runtime &runtime,
     recorder = _recorder;
   }
   // Outside the lock: a commit replacing the recorder must not wait for the
-  // read. Should it land while this runs, the values go into the retired
-  // recorder and the commit's own frame draws the new one.
-  if (!applyUpdatesTo(recorder, runtime, recorderId, values)) {
+  // read. Should it land while this runs, the values are for the new recorder
+  // too: both read them from the value store of the canvas.
+  if (!applyUpdatesTo(recorder, runtime, readerId, values)) {
     return false;
   }
   std::lock_guard<std::mutex> lock(_mutex);

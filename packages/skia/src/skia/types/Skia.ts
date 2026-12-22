@@ -31,7 +31,7 @@ import type { Color, SkColor } from "./Color";
 import type { TypefaceFontProviderFactory } from "./Paragraph/TypefaceFontProviderFactory";
 import type { AnimatedImageFactory } from "./AnimatedImage";
 import type { ParagraphBuilderFactory } from "./Paragraph/ParagraphBuilder";
-import type { JSIRecorder } from "./Recorder";
+import type { JSIRecorder, JSIValueStore } from "./Recorder";
 import type { SkottieFactory } from "./Skottie";
 
 /**
@@ -301,7 +301,12 @@ export interface Skia {
   Surface: SurfaceFactory;
   ParagraphBuilder: ParagraphBuilderFactory;
   Skottie: SkottieFactory;
-  Recorder(): JSIRecorder;
+  ValueStore(): JSIValueStore;
+  /**
+   * `store` is the value store of the canvas the recording is for, and `ids`
+   * tells its shared values apart: the same one for every recording of it.
+   */
+  Recorder(store?: JSIValueStore, ids?: WeakMap<object, number>): JSIRecorder;
   /**
    * Returns the GPU memory nothing uses to the system. Most apps should never
    * call it: Skia reuses the memory of what you dispose of, and purges on its

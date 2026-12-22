@@ -187,11 +187,11 @@ public:
   /**
    Reads the shared values on the calling runtime into the recording the
    view owns and schedules a frame. Returns false when there is nothing to
-   update: no recording, or one other than recorderId (a stale mapper).
+   update: no recording, or a reader it does not know (a stale mapper).
    */
-  bool applyUpdates(jsi::Runtime &runtime, double recorderId,
+  bool applyUpdates(jsi::Runtime &runtime, double readerId,
                     const jsi::Array &values) {
-    return _producer->applyUpdates(runtime, recorderId, values);
+    return _producer->applyUpdates(runtime, readerId, values);
   }
 
   /**

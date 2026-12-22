@@ -89,6 +89,14 @@ export interface BaseRecorder {
   drawAtlas(props: AnimatedProps<AtlasProps>): void;
 }
 
+/**
+ * The current values of the shared values a canvas draws with, which its
+ * recordings share. Native only.
+ */
+export interface JSIValueStore {
+  dispose(): void;
+}
+
 export interface JSIRecorder extends BaseRecorder {
   /**
    * Plays the recording into a picture, on the calling thread, with the
@@ -103,15 +111,23 @@ export interface JSIRecorder extends BaseRecorder {
    * The shared values the recording reads, in the order
    * `SkiaViewApi.applyUpdates` expects them. The recording hands them out
    * once and lets go of them: recording a shared value after this throws.
-   * Nothing has read them: the recording draws its animated properties only
-   * once `SkiaViewApi.applyUpdates` has passed their values back.
+   * Recording read none of them (see `useCurrentValues()`).
    */
   getSharedValues(): SharedValue<unknown>[];
   /**
-   * Unique id of the native recording, used to tag the updates sent to the
-   * view that owns it.
+   * To call once everything is recorded. Whether the value store holds the
+   * value of every shared value of the recording, read for an earlier one,
+   * so that the view draws it at once. Otherwise the view does once
+   * `SkiaViewApi.applyUpdates` has read every one of them.
    */
-  getID(): number;
+  useCurrentValues(): boolean;
+  /**
+   * Registers the shared values of the recording, in the order of
+   * `getSharedValues()`, and returns the id to pass to
+   * `SkiaViewApi.applyUpdates` with them. It reads them for every recording
+   * of the value store, those that follow included.
+   */
+  openReader(): number;
   /**
    * Releases the wrapper's reference to the native recorder. A recording
    * that a view owns stays alive until the view replaces it or is torn down.
