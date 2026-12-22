@@ -11,9 +11,11 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "ReplayCache.h"
 #include "Values.h"
 
 namespace RNSkia {
@@ -66,6 +68,8 @@ public:
     uint64_t readAt = 0;
     bool written = false;
     size_t references = 0;
+    // Whether it is in the list of the cells to free.
+    bool isReleased = false;
 
     /**
      * Whether the cell stands for the value as of its last read. One that
@@ -110,6 +114,8 @@ public:
     }
 
     bool empty() const { return _cells.empty(); }
+    auto begin() const { return _cells.begin(); }
+    auto end() const { return _cells.end(); }
 
   private:
     friend class ValueStore;
@@ -117,9 +123,38 @@ public:
     std::vector<Cell *> _cells;
   };
 
+  /**
+   * Frees the cells released during its lifetime together, as it ends: many
+   * references that go away one after the other (those of the nodes of a
+   * scene) would each publish a block otherwise.
+   */
+  class ReleaseBatch {
+  public:
+    explicit ReleaseBatch(std::shared_ptr<ValueStore> store)
+        : _store(std::move(store)) {
+      std::lock_guard<std::mutex> lock(_store->_mutex);
+      _store->_batches++;
+    }
+    ReleaseBatch(ReleaseBatch &&other) noexcept = default;
+    ReleaseBatch(const ReleaseBatch &) = delete;
+    ReleaseBatch &operator=(const ReleaseBatch &) = delete;
+    ReleaseBatch &operator=(ReleaseBatch &&) = delete;
+    ~ReleaseBatch() {
+      if (_store != nullptr) {
+        _store->endBatch();
+      }
+    }
+
+  private:
+    std::shared_ptr<ValueStore> _store;
+  };
+
   ValueStore() = default;
   ValueStore(const ValueStore &) = delete;
   ValueStore &operator=(const ValueStore &) = delete;
+
+  /** For the replays of the canvas. */
+  ReplayCache replayCache;
 
   /** A new ID for a shared value, unique for the life of the process. */
   static ValueID nextValueID() {
@@ -139,11 +174,12 @@ public:
    * The values published last if each of these cells is current in them,
    * nullptr otherwise.
    */
-  std::shared_ptr<const ValueBlock> currentValues(const CellRefs &refs) {
+  std::shared_ptr<const ValueBlock>
+  currentValues(const std::vector<const Cell *> &cells) {
     std::shared_ptr<const ValueBlock> retired;
     std::lock_guard<std::mutex> lock(_mutex);
     const bool current =
-        std::all_of(refs._cells.begin(), refs._cells.end(),
+        std::all_of(cells.begin(), cells.end(),
                     [](const Cell *cell) { return cell->isCurrent(); });
     return current ? coverLocked(retired) : nullptr;
   }
@@ -158,10 +194,11 @@ public:
    * Whether each of these cells was read, without an error, by a read
    * started after the first `readCount` ones.
    */
-  bool readSince(const CellRefs &refs, uint64_t readCount) const {
+  bool readSince(const std::vector<const Cell *> &cells,
+                 uint64_t readCount) const {
     std::lock_guard<std::mutex> lock(_mutex);
     return std::all_of(
-        refs._cells.begin(), refs._cells.end(), [readCount](const Cell *cell) {
+        cells.begin(), cells.end(), [readCount](const Cell *cell) {
           return cell->readAt > readCount && cell->state != Cell::State::Failed;
         });
   }
@@ -193,6 +230,23 @@ public:
       forgetUnusedLocked(id);
     }
     return _readers[1].id;
+  }
+
+  /** Whether a reader reads these values, all different, and no other. */
+  bool isReading(double readerId, const std::vector<ValueID> &values) const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    const auto &reader = _readers[1];
+    if (readerId == 0 || reader.id != readerId ||
+        reader.values.size() != values.size()) {
+      return false;
+    }
+    std::unordered_set<ValueID> read;
+    read.reserve(values.size());
+    for (const auto &value : reader.values) {
+      read.insert(value->id);
+    }
+    return std::all_of(values.begin(), values.end(),
+                       [&read](ValueID value) { return read.contains(value); });
   }
 
   /** The error of the last read, while a value cannot be read. */
@@ -456,9 +510,33 @@ private:
     std::shared_ptr<const ValueBlock> retired;
     std::shared_ptr<const ValueBlock> replaced;
     std::lock_guard<std::mutex> lock(_mutex);
-    std::vector<Cell *> unused;
     for (auto *cell : cells) {
-      if (--cell->references == 0) {
+      if (--cell->references == 0 && !cell->isReleased) {
+        cell->isReleased = true;
+        _released.push_back(cell);
+      }
+    }
+    if (_batches == 0) {
+      freeReleasedLocked(retired, replaced);
+    }
+  }
+
+  void endBatch() {
+    std::shared_ptr<const ValueBlock> retired;
+    std::shared_ptr<const ValueBlock> replaced;
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (--_batches == 0) {
+      freeReleasedLocked(retired, replaced);
+    }
+  }
+
+  void freeReleasedLocked(std::shared_ptr<const ValueBlock> &retired,
+                          std::shared_ptr<const ValueBlock> &replaced) {
+    std::vector<Cell *> unused;
+    for (auto *cell : std::exchange(_released, {})) {
+      cell->isReleased = false;
+      // Unless a recording took it since.
+      if (cell->references == 0) {
         unused.push_back(cell);
       }
     }
@@ -601,6 +679,10 @@ private:
   std::unordered_map<CellKey, Cell *, CellKey::Hash> _index;
   std::unordered_map<ValueID, std::shared_ptr<Value>> _values;
   Reader _readers[2];
+
+  // The cells to free once no batch is left.
+  std::vector<Cell *> _released;
+  size_t _batches = 0;
 
   // The size of the block, and the freed parts of it, by number of words.
   size_t _wordCount = 0;

@@ -1,7 +1,7 @@
 import Rea from "../external/reanimated/ReanimatedProxy";
 import type {
   JSIRecorder,
-  JSIValueStore,
+  JSICanvasStore,
   SkCanvas,
   Skia,
   SkPicture,
@@ -87,6 +87,11 @@ const reportUnsupportedReanimated = () => {
  * the view draws a recording that needs it from there on, and keeps showing
  * the previous frame until then (see RNSkGraphiteProducer).
  *
+ * A commit only records the nodes it changes: React keeps the others as they
+ * are, and the recording shares their native commands with the one before it
+ * (see NodeStore.h). The store holds the last recording for that, so until
+ * the next commit or the unmount.
+ *
  * Unmounting does not clear the view: the native view can outlive the React
  * tree (exit animations, screen transitions) and keeps showing its last frame
  * until it is torn down, which is when the recording is released.
@@ -97,7 +102,7 @@ const reportUnsupportedReanimated = () => {
 class NativeContainer extends Container {
   private mapperId: number | null = null;
   private picture: SkPicture | null = null;
-  private store: JSIValueStore | null = null;
+  private store: JSICanvasStore | null = null;
   /** What reads the shared values of the recording the view owns, if any. */
   private reader: {
     id: number;
@@ -110,15 +115,6 @@ class NativeContainer extends Container {
       this.mapperId = null;
     }
     this.reader = null;
-  }
-
-  /** Whether the current reader reads these shared values, and no other. */
-  private isReading(sharedValues: unknown[]) {
-    if (this.reader?.sharedValues.length !== sharedValues.length) {
-      return false;
-    }
-    const read = new Set<unknown>(this.reader.sharedValues);
-    return sharedValues.every((value) => read.has(value));
   }
 
   unmount() {
@@ -148,7 +144,7 @@ class NativeContainer extends Container {
     // that animates it.
     const onScreen = this.nativeId !== -1;
     if (onScreen && this.store === null) {
-      this.store = this.Skia.ValueStore();
+      this.store = this.Skia.CanvasStore();
     }
     const recorder =
       this.store !== null
@@ -180,12 +176,21 @@ class NativeContainer extends Container {
    */
   private installRecording(recorder: JSIRecorder) {
     const { nativeId } = this;
-    const sharedValues = recorder.getSharedValues();
     const isCurrent = recorder.useCurrentValues();
+    const isReading =
+      HAS_REANIMATED_4 &&
+      isCurrent &&
+      this.reader !== null &&
+      recorder.isReading(this.reader.id);
+    const sharedValues = isReading
+      ? this.reader!.sharedValues
+      : recorder.getSharedValues(this.reader?.sharedValues);
     // The view takes ownership of the recorder and draws it, right away if
     // the values it needs are there.
     SkiaViewApi.setJSIProperty(nativeId, "recorder", recorder);
-    if (HAS_REANIMATED_4 && isCurrent && this.isReading(sharedValues)) {
+    // The next recording takes the nodes that do not change from this one.
+    recorder.finish();
+    if (isReading) {
       // The mapper goes on: what it reads is for this recording too.
       return;
     }

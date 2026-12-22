@@ -52,7 +52,13 @@ const char *kPrelude = R"JS(
     recorder.materializePaint();
     recorder.drawRect(props);
     recorder.restorePaint();
-    recorder.restoreGroup();
+    return recorder.restoreGroup();
+  };
+  // Adds nodes by their handles; the handles, 0 for those to record again.
+  var retain = function () {
+    var handles = new Float64Array(arguments);
+    var all = recorder.retain(handles.buffer, handles.length);
+    return { all: all, handles: Array.from(handles).join() };
   };
 )JS";
 
@@ -61,8 +67,12 @@ class Scene {
 public:
   Scene(jsi::Runtime &runtime, const char *script,
         std::shared_ptr<RNSkia::ValueStore> store = nullptr)
-      : _runtime(runtime), _wrapper(std::make_shared<RNSkia::JSIRecorder>(
-                               nullptr, std::move(store))),
+      : Scene(runtime, script, storeWith(std::move(store))) {}
+
+  Scene(jsi::Runtime &runtime, const char *script,
+        const std::shared_ptr<RNSkia::CanvasStore> &store)
+      : _runtime(runtime),
+        _wrapper(std::make_shared<RNSkia::JSIRecorder>(nullptr, store)),
         recorder(_wrapper->getObject()), _result(run(script)) {}
 
   /** What the script returned under `name`. */
@@ -101,6 +111,15 @@ public:
   }
 
 private:
+  static std::shared_ptr<RNSkia::CanvasStore>
+  storeWith(std::shared_ptr<RNSkia::ValueStore> values) {
+    auto store = std::make_shared<RNSkia::CanvasStore>();
+    if (values != nullptr) {
+      store->values = std::move(values);
+    }
+    return store;
+  }
+
   jsi::Object run(const char *script) {
     // The IDs of the shared values, as the container keeps them.
     auto global = _runtime.global();
@@ -166,7 +185,7 @@ void testStaticScene(jsi::Runtime &runtime) {
     rect({ x: 0, y: 0, width: 10, height: 10, color: "red" });
     return { values: recorder.getSharedValues() };
   )JS");
-  expect(scene.recorder->variables.empty(), "no shared value was recorded");
+  expect(!scene.recorder->isAnimated(), "no shared value was recorded");
   expect(scene.recorder->isReady(), "a static scene is ready as recorded");
   expect(scene.draw(5, 5) == SK_ColorRED, "a static scene is drawn");
 }
@@ -378,7 +397,7 @@ void testThrowingReplay(jsi::Runtime &runtime) {
     threw = true;
   }
   expect(threw, "the invalid rounded rect throws");
-  expect(ctx.values == nullptr && ctx.cache == nullptr &&
+  expect(ctx.values == nullptr && !ctx.hasCache &&
              ctx.statefulResources == nullptr,
          "a replay that throws unsets the context");
 }
@@ -762,6 +781,196 @@ void testCurrentUniforms(jsi::Runtime &runtime) {
          "a shader can still use matching uniforms");
 }
 
+/** Sets a global for the scripts of the scenes that follow. */
+void setGlobal(jsi::Runtime &runtime, const char *name, jsi::Value value) {
+  runtime.global().setProperty(runtime, name, std::move(value));
+}
+
+bool isAll(jsi::Runtime &runtime, Scene &scene, const char *name) {
+  return scene.get(name).asObject(runtime).getProperty(runtime, "all").asBool();
+}
+
+// A recording takes the nodes that did not change from the one before it,
+// with the shared values that drive them.
+void testRetainedNodes(jsi::Runtime &runtime) {
+  auto store = std::make_shared<RNSkia::CanvasStore>();
+  auto first = std::make_unique<Scene>(runtime, R"JS(
+    var x = sv(0);
+    globalThis.moving = rect({ x: x, y: 0, width: 10, height: 10, color: "red" });
+    // In a parent, for the animated node not to be at the top.
+    recorder.saveGroup();
+    rect({ x: 0, y: 20, width: 10, height: 10, color: "blue" });
+    rect({ x: x, y: 30, width: 10, height: 10, color: "blue" });
+    globalThis.parent = recorder.restoreGroup();
+    var values = recorder.getSharedValues();
+    globalThis.known = values;
+    recorder.finish();
+    return { x: x, values: values };
+  )JS",
+                                       store);
+  const auto reader = first->recorder->openReader();
+  first->read(reader);
+
+  Scene second(runtime, R"JS(
+    var retained = retain(moving, parent);
+    var color = rect({ x: 20, y: 20, width: 10, height: 10, color: "green" });
+    recorder.finish();
+    return { retained: retained, values: recorder.getSharedValues(known) };
+  )JS",
+               store);
+  expect(isAll(runtime, second, "retained"), "both nodes are retained");
+  expect(second.recorder->isAnimated(), "a retained node stays animated");
+  expect(second.recorder->useCurrentValues(), "its value is there");
+  expect(second.recorder->isReading(reader), "its reader goes on");
+  expect(second.get("values").asObject(runtime).asArray(runtime).size(
+             runtime) == 1,
+         "the shared value of retained nodes is handed out once");
+  first->set("x", "20");
+  first->read(reader);
+  first.reset();
+  expect(second.draw(5, 5) == SK_ColorWHITE &&
+             second.draw(25, 5) == SK_ColorRED,
+         "a retained node follows its shared value");
+  expect(second.draw(5, 25) == SK_ColorBLUE &&
+             second.draw(25, 35) == SK_ColorBLUE,
+         "the nodes in a retained node are drawn");
+  expect(second.draw(25, 25) != SK_ColorWHITE, "the new node is drawn");
+
+  // Not in this one: its shared values are not known to the one after.
+  Scene third(runtime, R"JS(
+    rect({ x: 0, y: 0, width: 10, height: 10, color: "red" });
+    recorder.finish();
+    return { values: recorder.getSharedValues(known) };
+  )JS",
+              store);
+  expect(!third.recorder->isAnimated(), "no shared value is left");
+  Scene fourth(runtime, "return { retained: retain(moving) };", store);
+  expect(!isAll(runtime, fourth, "retained"),
+         "an animated node of an older recording is recorded again");
+}
+
+// A node lives as long as a recording that draws it, whatever JS holds.
+void testReleasedNodes(jsi::Runtime &runtime) {
+  auto store = std::make_shared<RNSkia::CanvasStore>();
+  {
+    Scene dropped(runtime, R"JS(
+      globalThis.gone = rect({ x: sv(0), y: 0, width: 10, height: 10,
+                               color: "red" });
+      return {};
+    )JS",
+                  store);
+    expect(store->values->cellCount() > 0, "the recording takes cells");
+  }
+  expect(store->values->cellCount() == 0, "they go with the recording");
+  Scene keeps(runtime, R"JS(
+    globalThis.kept = rect({ x: 0, y: 0, width: 10, height: 10, color: "red" });
+    recorder.finish();
+    return {};
+  )JS",
+              store);
+  Scene scene(runtime, "return { retained: retain(kept, gone), kept: kept };",
+              store);
+  const auto retained = scene.get("retained").asObject(runtime);
+  expect(!isAll(runtime, scene, "retained"), "a node that is gone is reported");
+  expect(retained.getProperty(runtime, "handles")
+                 .asString(runtime)
+                 .utf8(runtime) == std::to_string(static_cast<int64_t>(
+                                       scene.get("kept").asNumber())) +
+                                       ",0",
+         "only the handle of the node that is gone is cleared");
+
+  // Another canvas does not know the node.
+  Scene other(runtime, "globalThis.kept = 0; return { retained: retain(1) };",
+              std::make_shared<RNSkia::CanvasStore>());
+  expect(!isAll(runtime, other, "retained"), "a node belongs to its canvas");
+
+  // Handles do not pile up as nodes come and go.
+  for (int i = 0; i < 50; i++) {
+    Scene next(runtime, R"JS(
+      for (var i = 0; i < 100; i++) {
+        rect({ x: 0, y: 0, width: 10, height: 10, color: "red" });
+      }
+      recorder.finish();
+      return {};
+    )JS",
+               store);
+  }
+  expect(store->nodes->size() <= 1200, "the handles of dead nodes are freed");
+}
+
+// The canvas goes away: nothing keeps its last recording.
+void testReleasedStore(jsi::Runtime &runtime) {
+  auto store = std::make_shared<RNSkia::CanvasStore>();
+  std::weak_ptr<RNSkia::NodeStore> nodes = store->nodes;
+  std::weak_ptr<RNSkia::Recorder> last;
+  {
+    Scene scene(runtime, R"JS(
+      rect({ x: 0, y: 0, width: 10, height: 10, color: "red" });
+      recorder.finish();
+      return {};
+    )JS",
+                store);
+    last = scene.recorder;
+  }
+  expect(!last.expired(), "the store keeps the last recording");
+  store.reset();
+  expect(nodes.expired() && last.expired(), "both go with the canvas");
+}
+
+// A node whose props are the same is recorded again when an object in them
+// was changed in place.
+void testChangedSources(jsi::Runtime &runtime) {
+  auto matrix = std::make_shared<SkMatrix>(SkMatrix::I());
+  auto paint = std::make_shared<SkPaint>();
+  setGlobal(
+      runtime, "matrix",
+      RNSkia::makeJsiObject(
+          runtime, std::make_shared<RNSkia::JsiSkMatrix>(nullptr, *matrix)));
+  setGlobal(runtime, "paint",
+            RNSkia::makeJsiObject(runtime, std::make_shared<RNSkia::JsiSkPaint>(
+                                               nullptr, *paint)));
+  auto store = std::make_shared<RNSkia::CanvasStore>();
+  const char *record = R"JS(
+    recorder.saveGroup();
+    recorder.saveGroup();
+    recorder.saveCTM({ matrix: matrix });
+    recorder.drawRect({ x: 0, y: 0, width: 10, height: 10 });
+    recorder.restoreCTM();
+    recorder.restoreGroup();
+    globalThis.moved = recorder.restoreGroup();
+    recorder.saveGroup();
+    recorder.savePaint({ paint: paint }, false);
+    recorder.materializePaint();
+    recorder.drawRect({ x: 0, y: 30, width: 10, height: 10 });
+    recorder.restorePaint();
+    globalThis.painted = recorder.restoreGroup();
+    recorder.finish();
+    return {};
+  )JS";
+  Scene first(runtime, record, store);
+  const char *retain = R"JS(
+    var result = { moved: retain(moved), painted: retain(painted) };
+    recorder.finish();
+    return result;
+  )JS";
+  Scene same(runtime, retain, store);
+  expect(isAll(runtime, same, "moved") && isAll(runtime, same, "painted"),
+         "nodes with unchanged objects are retained");
+  runtime.evaluateJavaScript(
+      std::make_shared<jsi::StringBuffer>("matrix.translate(20, 0)"),
+      "change.js");
+  Scene translated(runtime, retain, store);
+  expect(!isAll(runtime, translated, "moved"),
+         "a node whose matrix changed is recorded again");
+  expect(isAll(runtime, translated, "painted"), "the other is retained");
+  runtime.evaluateJavaScript(
+      std::make_shared<jsi::StringBuffer>("paint.setStrokeWidth(3)"),
+      "change.js");
+  Scene stroked(runtime, retain, store);
+  expect(!isAll(runtime, stroked, "painted"),
+         "a node whose paint changed is recorded again");
+}
+
 } // namespace
 
 int main() {
@@ -785,6 +994,10 @@ int main() {
   testCurrentArrays(runtime);
   testCurrentDimensions(runtime);
   testCurrentUniforms(runtime);
+  testRetainedNodes(runtime);
+  testReleasedNodes(runtime);
+  testReleasedStore(runtime);
+  testChangedSources(runtime);
   if (failures > 0) {
     return 1;
   }

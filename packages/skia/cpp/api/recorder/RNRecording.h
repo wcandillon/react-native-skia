@@ -6,9 +6,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -17,6 +17,7 @@
 
 #include "Command.h"
 #include "DrawingCtx.h"
+#include "NodeStore.h"
 #include "ReplayCache.h"
 #include "ValueStore.h"
 #include "Values.h"
@@ -34,18 +35,19 @@ namespace RNSkia {
  * commands or the values: any number of threads can replay the recording at
  * once.
  *
+ * It may share groups of commands with the recording before it (see
+ * NodeStore).
+ *
  * Recorder (RNRecorder.h) records into it from the JS props of the scene
  * graph and reads the shared values.
  */
 class Recording {
 public:
-  using CommandList = std::vector<std::unique_ptr<Command>>;
-
   /** `store` holds the values: a new one, or the one of the canvas. */
   explicit Recording(std::shared_ptr<ValueStore> store = nullptr)
       : _store(store != nullptr ? std::move(store)
                                 : std::make_shared<ValueStore>()),
-        _cells(_store), _readCount(_store->readCount()) {}
+        _readCount(_store->readCount()) {}
   Recording(const Recording &) = delete;
   Recording &operator=(const Recording &) = delete;
 
@@ -54,21 +56,21 @@ public:
     // Kept until the replay is over: a read published meanwhile is for the
     // next one.
     const auto values = isAnimated() ? _store->values() : nullptr;
-    CacheLease lease(*this);
+    ReplayCache::Lease lease(_store->replayCache);
     // Unset before `values` and `lease` go, even when a command throws: the
     // context must not point into them past the replay.
     struct Unset {
       DrawingCtx *ctx;
       ~Unset() {
         ctx->values = nullptr;
-        ctx->cache = nullptr;
+        ctx->hasCache = false;
         ctx->statefulResources = nullptr;
       }
     } unset{ctx};
     ctx->values = values.get();
-    ctx->cache = lease.cache();
-    ctx->statefulResources = &_statefulResources;
-    for (const auto &cmd : _commands) {
+    ctx->hasCache = static_cast<bool>(lease);
+    ctx->statefulResources = &_store->replayCache.statefulResources;
+    for (const auto &cmd : _root->children) {
       playCommand(ctx, cmd.get());
     }
   }
@@ -115,9 +117,13 @@ public:
   const ValueStore::Cell &animate(Prop<T> &prop, ValueStore::ValueID value,
                                   ValueStore::CellType type,
                                   const std::string *key = nullptr) {
-    const auto &cell = _cells.add<T>(value, type, key);
+    auto &group = *_groupStack.back();
+    const auto &cell =
+        resourcesOf(group).cells.template add<T>(value, type, key);
     prop.animate(cell.cell, cell.version);
-    _ready.store(false, std::memory_order_release);
+    group.isAnimated = true;
+    _cells.push_back(&cell);
+    addValue(value);
     return cell;
   }
 
@@ -135,13 +141,63 @@ public:
     }
     if (std::any_of(
             _checks.begin(), _checks.end(),
-            [&values](const auto &check) { return !check(values.get()); })) {
+            [&values](const auto *check) { return !(*check)(values.get()); })) {
       // Not the reads so far: they are what does not go with it.
       _readCount = _store->readCount();
       return false;
     }
     _ready.store(true, std::memory_order_release);
     return true;
+  }
+
+  /**
+   * Adds the groups of these nodes, all of them, and returns true. When some
+   * have to be recorded, it adds none, sets their handles to 0 and returns
+   * false.
+   */
+  bool retain(const NodeStore &nodes, double *handles, size_t count) {
+    std::vector<std::shared_ptr<GroupCommand>> groups;
+    groups.reserve(count);
+    for (size_t i = 0; i < count; i++) {
+      auto group = nodes.find(handles[i]);
+      if (group == nullptr) {
+        handles[i] = 0;
+      } else {
+        groups.push_back(std::move(group));
+      }
+    }
+    if (groups.size() < count) {
+      // Released with the recording: this could be the last reference to a
+      // group (see detachResources).
+      _unused.insert(_unused.end(), groups.begin(), groups.end());
+      return false;
+    }
+    auto &parent = *_groupStack.back();
+    parent.children.reserve(parent.children.size() + count);
+    for (auto &group : groups) {
+      group->walk([](const GroupCommand &in) { return in.isAnimated; },
+                  [this](GroupCommand &in) { addAnimated(in); });
+      parent.isAnimated |= group->isAnimated;
+      parent.hasSources |= group->hasSources;
+      parent.children.push_back(std::move(group));
+    }
+    return true;
+  }
+
+  /** The number of the recording in the NodeStore it takes groups from. */
+  void setNumber(uint64_t number) { _number = number; }
+
+  /** The shared values it reads, each one once. */
+  const std::vector<ValueStore::ValueID> &valueIDs() const { return _valueIDs; }
+
+  /**
+   * An object of the group being recorded that JS can change: whether it is
+   * still as it was.
+   */
+  void addSource(GroupCommand::Source source) {
+    auto &group = *_groupStack.back();
+    resourcesOf(group).sources.push_back(std::move(source));
+    group.hasSources = true;
   }
 
   const std::shared_ptr<ValueStore> &store() const { return _store; }
@@ -154,35 +210,49 @@ protected:
    * Adds a check of the animated values against the rest of a command, for
    * useCurrentValues(): a command whose properties depend on each other.
    */
-  void addCheck(std::function<bool(const ValueBlock *)> check) {
-    _checks.push_back(std::move(check));
+  void addCheck(GroupCommand::Check check) {
+    auto &checks = resourcesOf(*_groupStack.back()).checks;
+    checks.push_back(std::move(check));
+    _checks.push_back(&checks.back());
   }
 
-  void pushCommand(std::unique_ptr<Command> command) {
-    command->index = _commandCount++;
-    auto &commands =
-        _groupStack.empty() ? _commands : _groupStack.back()->children;
-    commands.push_back(std::move(command));
+  void pushCommand(std::shared_ptr<Command> command) {
+    _groupStack.back()->children.push_back(std::move(command));
   }
 
-  /** Records a group; the commands recorded next are its children. */
-  void pushGroup(std::unique_ptr<GroupCommand> group) {
-    auto *opened = group.get();
+  /**
+   * Records a group; what is recorded next, its own properties first, is in
+   * it.
+   */
+  GroupCommand &pushGroup() {
+    auto group = std::make_shared<GroupCommand>();
+    auto &opened = *group;
     pushCommand(std::move(group));
-    _groupStack.push_back(opened);
+    _groupStack.push_back(&opened);
+    return opened;
   }
 
   /**
    * Closes the group. Its child groups draw in the order of their z-index:
    * they are put in that order here, once, unless a shared value drives the
-   * z-index of one of them, in which case each replay orders them.
+   * z-index of one of them, in which case each replay orders them. Returns
+   * the group.
    */
-  void popGroup() {
-    if (_groupStack.empty()) {
-      return;
+  std::shared_ptr<GroupCommand> popGroup() {
+    if (_groupStack.size() < 2) {
+      return nullptr;
     }
     auto *group = _groupStack.back();
     _groupStack.pop_back();
+    group->recordedIn = _number;
+    auto &parent = *_groupStack.back();
+    parent.isAnimated |= group->isAnimated;
+    parent.hasSources |= group->hasSources;
+    orderChildren(group);
+    return std::static_pointer_cast<GroupCommand>(parent.children.back());
+  }
+
+  static void orderChildren(GroupCommand *group) {
     auto &children = group->children;
     // Only the groups that follow one another are ordered: a command between
     // two of them draws between them.
@@ -205,8 +275,8 @@ protected:
       if (!ordered) {
         std::stable_sort(
             children.begin() + start, children.begin() + end,
-            [](const std::unique_ptr<Command> &a,
-               const std::unique_ptr<Command> &b) {
+            [](const std::shared_ptr<Command> &a,
+               const std::shared_ptr<Command> &b) {
               return zIndexOf(static_cast<GroupCommand *>(a.get()), nullptr) <
                      zIndexOf(static_cast<GroupCommand *>(b.get()), nullptr);
             });
@@ -221,48 +291,21 @@ protected:
    * nullptr when it holds nothing.
    */
   std::shared_ptr<void> detachResources() {
-    if (_commands.empty()) {
+    if (_root->children.empty() && _unused.empty()) {
       return nullptr;
     }
     struct Resources {
-      CommandList commands;
-      ValueStore::CellRefs cells;
-      ReplayCache cache;
+      // The first member goes last.
+      ValueStore::ReleaseBatch batch;
+      std::shared_ptr<GroupCommand> root;
+      std::vector<std::shared_ptr<GroupCommand>> unused;
     };
-    _checks.clear();
     return std::make_shared<Resources>(
-        Resources{std::move(_commands), std::move(_cells), std::move(_cache)});
+        Resources{ValueStore::ReleaseBatch(_store), std::move(_root),
+                  std::move(_unused)});
   }
 
 private:
-  /**
-   * The cache of the recording, for one replay at a time: a replay that
-   * finds it taken (a snapshot drawn while the render thread replays) goes
-   * without, and rebuilds what it needs. Never waits.
-   */
-  class CacheLease {
-  public:
-    explicit CacheLease(const Recording &recording) : _recording(recording) {
-      _taken = !recording._cacheTaken.test_and_set(std::memory_order_acquire);
-      if (_taken) {
-        recording._cache.reserve(recording._commandCount);
-      }
-    }
-    ~CacheLease() {
-      if (_taken) {
-        _recording._cacheTaken.clear(std::memory_order_release);
-      }
-    }
-    CacheLease(const CacheLease &) = delete;
-    CacheLease &operator=(const CacheLease &) = delete;
-
-    ReplayCache *cache() const { return _taken ? &_recording._cache : nullptr; }
-
-  private:
-    const Recording &_recording;
-    bool _taken;
-  };
-
   struct PendingGroup {
     const GroupCommand *group;
     float zIndex;
@@ -341,28 +384,54 @@ private:
     }
   }
 
-  CommandList _commands;
-  // The groups being recorded, innermost last.
-  std::vector<GroupCommand *> _groupStack;
-  uint32_t _commandCount = 0;
+  GroupCommand::Resources &resourcesOf(GroupCommand &group) {
+    if (group.resources == nullptr) {
+      group.resources = std::make_unique<GroupCommand::Resources>(_store);
+    }
+    return *group.resources;
+  }
 
-  // The values, and the cells of the store that the commands read.
+  /** A group of another recording reads its values in this one too. */
+  void addAnimated(GroupCommand &group) {
+    group.recordedIn = _number;
+    if (group.resources == nullptr) {
+      return;
+    }
+    for (const auto *cell : group.resources->cells) {
+      _cells.push_back(cell);
+      addValue(cell->value);
+    }
+    for (const auto &check : group.resources->checks) {
+      _checks.push_back(&check);
+    }
+    _ready.store(false, std::memory_order_release);
+  }
+
+  void addValue(ValueStore::ValueID value) {
+    if (_knownValues.insert(value).second) {
+      _valueIDs.push_back(value);
+    }
+    _ready.store(false, std::memory_order_release);
+  }
+
+  // Everything recorded is in this group, which draws its children in order.
+  std::shared_ptr<GroupCommand> _root = std::make_shared<GroupCommand>();
+  // The groups being recorded, innermost last.
+  std::vector<GroupCommand *> _groupStack{_root.get()};
+  std::vector<std::shared_ptr<GroupCommand>> _unused;
+  uint64_t _number = 0;
+
+  // The values, the cells that the groups read (each group holds its own) and
+  // the checks of the groups.
   const std::shared_ptr<ValueStore> _store;
-  ValueStore::CellRefs _cells;
-  std::vector<std::function<bool(const ValueBlock *)>> _checks;
+  std::vector<const ValueStore::Cell *> _cells;
+  std::vector<const GroupCommand::Check *> _checks;
+  std::vector<ValueStore::ValueID> _valueIDs;
+  std::unordered_set<ValueStore::ValueID> _knownValues;
   // The reads of the store the recording cannot rely on: those before it.
   uint64_t _readCount;
   // Set once isReady(), on any thread; the recording then stays ready.
   mutable std::atomic<bool> _ready{false};
-
-  // What the commands keep from one replay to the next (see ReplayCache),
-  // for the replay that holds the lease.
-  mutable ReplayCache _cache;
-  mutable std::atomic_flag _cacheTaken;
-
-  // For the commands that draw through an object that drawing changes (see
-  // DrawingCtx::statefulResources): held for the time of that one draw.
-  mutable std::mutex _statefulResources;
 };
 
 } // namespace RNSkia

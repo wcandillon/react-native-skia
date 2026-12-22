@@ -58,15 +58,29 @@ public:
   std::shared_ptr<RNSkPlatformContext> _context;
   Variables variables{*this};
 
-  using Recording::Recording;
+  /**
+   * `store` and `nodes` are those of the canvas the recording is for: without
+   * them it has its own values, and shares no node.
+   */
+  explicit Recorder(std::shared_ptr<ValueStore> store = nullptr,
+                    std::shared_ptr<NodeStore> nodes = nullptr)
+      : Recording(std::move(store)), _nodes(std::move(nodes)) {
+    if (_nodes != nullptr) {
+      _number = _nodes->beginRecording();
+      setNumber(_number);
+    }
+  }
 
   /**
    * Registers the shared values of the recording, in the order of
    * JSIRecorder.getSharedValues(), for readUpdates(); returns the ID of the
    * reader. It reads them for the recordings that follow too.
    */
-  double openReader() const {
-    return store()->openReader(variables.valueIDs());
+  double openReader() const { return store()->openReader(valueIDs()); }
+
+  /** Whether this reader reads the shared values of the recording, only. */
+  bool isReading(double readerId) const {
+    return store()->isReading(readerId, valueIDs());
   }
 
   /**
@@ -312,16 +326,39 @@ public:
 
   void saveGroup(jsi::Runtime &runtime,
                  const jsi::Value *propsValue = nullptr) {
-    auto group = std::make_unique<GroupCommand>();
+    auto &group = pushGroup();
     if (propsValue != nullptr && propsValue->isObject()) {
       auto object = propsValue->asObject(runtime);
       JsiPropsReader reader(runtime, object, variables);
-      group->read(reader);
+      group.read(reader);
     }
-    pushGroup(std::move(group));
   }
 
-  void restoreGroup() { popGroup(); }
+  /** Returns the handle of the group for retain(), 0 without a NodeStore. */
+  double restoreGroup() {
+    const auto group = popGroup();
+    return group != nullptr && _nodes != nullptr ? _nodes->add(group) : 0;
+  }
+
+  /** See Recording::retain. */
+  bool retain(double *handles, size_t count) {
+    if (_nodes == nullptr) {
+      std::fill_n(handles, count, 0);
+      return count == 0;
+    }
+    return Recording::retain(*_nodes, handles, count);
+  }
+
+  /**
+   * To call once the recording is the one of the canvas: the next one takes
+   * the nodes that did not change from it. Nothing can be recorded after.
+   */
+  static void finish(const std::shared_ptr<Recorder> &recorder) {
+    // The recording lets go of the nodes: they hold it from here on.
+    if (const auto nodes = std::move(recorder->_nodes)) {
+      nodes->finishRecording(recorder->_number, recorder);
+    }
+  }
 
   struct ReadResult {
     /** Whether the reader is one of the store. */
@@ -369,6 +406,10 @@ public:
     }
     return read.publish();
   }
+
+private:
+  std::shared_ptr<NodeStore> _nodes;
+  uint64_t _number = 0;
 };
 
 } // namespace RNSkia

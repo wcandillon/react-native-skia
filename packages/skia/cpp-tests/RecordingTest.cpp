@@ -151,12 +151,11 @@ public:
   void add(CommandType type) { pushCommand(std::make_unique<Command>(type)); }
 
   void openGroup(Props &props) {
-    auto group = std::make_unique<GroupCommand>();
-    group->read(props);
-    pushGroup(std::move(group));
+    auto &group = pushGroup();
+    group.read(props);
   }
 
-  void openGroup() { pushGroup(std::make_unique<GroupCommand>()); }
+  void openGroup() { pushGroup(); }
 
   void closeGroup() { popGroup(); }
 

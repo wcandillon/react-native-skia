@@ -405,8 +405,8 @@ public:
     // glyphs in its atlas: drawSimpleText() shapes the text and looks up
     // every glyph again on each frame.
     sk_sp<SkTextBlob> blob;
-    if (ctx->cache != nullptr) {
-      auto &cached = ctx->cache->entry<Blob>(index);
+    if (ctx->hasCache) {
+      auto &cached = entry<Blob>();
       if (cached.blob == nullptr || cached.text != text ||
           cached.font != font.value()) {
         cached.blob = makeBlob(text, font.value());

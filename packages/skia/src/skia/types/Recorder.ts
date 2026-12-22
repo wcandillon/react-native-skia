@@ -35,7 +35,11 @@ import type { SkPicture } from "./Picture";
 
 export interface BaseRecorder {
   saveGroup(props?: AnimatedProps<Pick<DrawingNodeProps, "zIndex">>): void;
-  restoreGroup(): void;
+  /**
+   * Closes the group of a node. Returns its handle for `retain()`, when the
+   * recorder keeps the nodes for the next recording.
+   */
+  restoreGroup(): number | void;
   savePaint(props: AnimatedProps<PaintProps>, standalone: boolean): void;
   restorePaint(): void;
   restorePaintDeclaration(): void;
@@ -90,14 +94,30 @@ export interface BaseRecorder {
 }
 
 /**
- * The current values of the shared values a canvas draws with, which its
- * recordings share. Native only.
+ * What the recordings of a canvas share: the current values of its shared
+ * values, and its nodes. Native only.
  */
-export interface JSIValueStore {
+export interface JSICanvasStore {
   dispose(): void;
 }
 
 export interface JSIRecorder extends BaseRecorder {
+  /**
+   * Adds nodes of earlier recordings as they were recorded: the first `count`
+   * handles, doubles, of the buffer. When some of them have to be recorded
+   * again, it adds none, sets their handles to 0 and returns false.
+   */
+  retain(handles: ArrayBuffer, count: number): boolean;
+  /**
+   * To call once the view has the recording: the next one can retain its
+   * nodes. Nothing can be recorded after.
+   */
+  finish(): void;
+  /**
+   * Whether a reader (see `openReader()`) reads the shared values of the
+   * recording, and no other.
+   */
+  isReading(readerId: number): boolean;
   /**
    * Plays the recording into a picture, on the calling thread, with the
    * current values of the shared values it still holds, read here. On
@@ -111,9 +131,10 @@ export interface JSIRecorder extends BaseRecorder {
    * The shared values the recording reads, in the order
    * `SkiaViewApi.applyUpdates` expects them. The recording hands them out
    * once and lets go of them: recording a shared value after this throws.
-   * Recording read none of them (see `useCurrentValues()`).
+   * Recording read none of them (see `useCurrentValues()`). `known` are those
+   * of the last recording, for the nodes retained from it.
    */
-  getSharedValues(): SharedValue<unknown>[];
+  getSharedValues(known?: SharedValue<unknown>[]): SharedValue<unknown>[];
   /**
    * To call once everything is recorded. Whether the value store holds the
    * value of every shared value of the recording, read for an earlier one,

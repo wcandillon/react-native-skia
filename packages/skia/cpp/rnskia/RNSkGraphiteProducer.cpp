@@ -109,7 +109,7 @@ void RNSkGraphiteProducer::setTarget(
 
 void RNSkGraphiteProducer::setRecorder(std::shared_ptr<Recorder> recorder) {
   sk_sp<SkPicture> picture;
-  if (recorder != nullptr && recorder->variables.empty()) {
+  if (recorder != nullptr && !recorder->isAnimated()) {
     picture = recorder->makePicture();
     recorder = nullptr;
   }

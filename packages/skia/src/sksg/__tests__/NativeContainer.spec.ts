@@ -16,6 +16,8 @@ type MockRecorder = {
   getSharedValues: jest.Mock;
   useCurrentValues: jest.Mock;
   openReader: jest.Mock;
+  isReading: jest.Mock;
+  finish: jest.Mock;
   makePicture: jest.Mock;
   dispose: jest.Mock;
 };
@@ -24,6 +26,7 @@ const mockRecorders: MockRecorder[] = [];
 const mockPictures: MockPicture[] = [];
 const mockStores: { dispose: jest.Mock }[] = [];
 let mockSharedValues: unknown[] = [];
+const mockReaders = new Map<number, unknown[]>();
 // Whether the value store holds what the recording reads.
 let mockIsCurrent = false;
 let mockHasReanimated4 = true;
@@ -60,8 +63,21 @@ const mockRecorder = (...args: unknown[]): MockRecorder => {
     readerId,
     args,
     getSharedValues: jest.fn(() => mockSharedValues),
+    // Whether the values of the reader are those of this recording.
+    isReading: jest.fn((id: number) => {
+      const read = mockReaders.get(id);
+      return (
+        read !== undefined &&
+        read.length === mockSharedValues.length &&
+        mockSharedValues.every((value) => read.includes(value))
+      );
+    }),
+    finish: jest.fn(),
     useCurrentValues: jest.fn(() => mockIsCurrent),
-    openReader: jest.fn(() => readerId),
+    openReader: jest.fn(() => {
+      mockReaders.set(readerId, mockSharedValues);
+      return readerId;
+    }),
     makePicture: jest.fn(() => {
       const picture = { dispose: jest.fn() };
       mockPictures.push(picture);
@@ -75,7 +91,7 @@ const mockRecorder = (...args: unknown[]): MockRecorder => {
 
 const mockSkia = {
   Recorder: mockRecorder,
-  ValueStore: () => {
+  CanvasStore: () => {
     const store = { dispose: jest.fn() };
     mockStores.push(store);
     return store;
@@ -109,6 +125,7 @@ beforeEach(() => {
   mockRecorders.length = 0;
   mockPictures.length = 0;
   mockStores.length = 0;
+  mockReaders.clear();
   mockSharedValues = [];
   mockIsCurrent = false;
   mockHasReanimated4 = true;
@@ -260,7 +277,7 @@ describe("NativeContainer", () => {
     expect(mockStopMapper).toHaveBeenCalledTimes(4);
   });
 
-  it("keeps one value store from the first recording to the unmount", () => {
+  it("keeps one store from the first recording to the unmount", () => {
     const { container } = setup();
     container.redraw();
     container.redraw();
@@ -274,6 +291,31 @@ describe("NativeContainer", () => {
     offscreen.container.redraw();
     expect(mockStores).toHaveLength(1);
     expect(mockRecorders[2].args).toEqual([]);
+  });
+
+  it("lets the next recording retain the nodes of the one the view has", () => {
+    const { SkiaViewApi, container } = setup();
+    container.redraw();
+    expect(mockRecorders[0].finish).toHaveBeenCalledTimes(1);
+    expect(SkiaViewApi.setJSIProperty.mock.invocationCallOrder[0]).toBeLessThan(
+      mockRecorders[0].finish.mock.invocationCallOrder[0]
+    );
+    // The view did not take this one: its nodes are recorded again.
+    SkiaViewApi.setJSIProperty.mockImplementationOnce(() => {
+      throw new Error("play failed");
+    });
+    expect(() => container.redraw()).toThrow("play failed");
+    expect(mockRecorders[1].finish).not.toHaveBeenCalled();
+  });
+
+  it("passes the known shared values on for the retained nodes", () => {
+    const [a, b] = [{ value: 0 }, { value: 1 }];
+    const { container } = setup();
+    mockSharedValues = [a];
+    container.redraw();
+    mockSharedValues = [a, b];
+    container.redraw();
+    expect(mockRecorders[1].getSharedValues).toHaveBeenCalledWith([a]);
   });
 
   it("stops the mapper and keeps the last frame on the view on unmount", () => {

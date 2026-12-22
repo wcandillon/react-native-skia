@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -212,7 +213,7 @@ public:
     versions.push_back(cell.version);
   }
 
-  bool empty() const { return _valueIDs.empty(); }
+  Recording &recording() { return _recording; }
 
   /** The IDs of the shared values, in order. */
   const std::vector<ValueStore::ValueID> &valueIDs() const { return _valueIDs; }
@@ -220,11 +221,33 @@ public:
   /** The shared values in order; empty once they have been let go of. */
   const std::vector<jsi::Object> &sharedValues() const { return _sharedValues; }
 
-  /** The shared values in order; this lets go of them. */
-  jsi::Array takeSharedValues(jsi::Runtime &runtime) {
-    auto array = jsi::Array(runtime, _sharedValues.size());
+  /**
+   * All the shared values the recording reads, in the order of
+   * Recording::valueIDs(); this lets go of them. Those that only nodes of the
+   * last recording read are among `known`, the shared values of that one.
+   */
+  jsi::Array takeSharedValues(jsi::Runtime &runtime, const jsi::Array *known) {
+    const auto &order = _recording.valueIDs();
+    std::unordered_map<ValueStore::ValueID, jsi::Value> values;
     for (size_t i = 0; i < _sharedValues.size(); i++) {
-      array.setValueAtIndex(runtime, i, jsi::Value(runtime, _sharedValues[i]));
+      values.emplace(_valueIDs[i], jsi::Value(runtime, _sharedValues[i]));
+    }
+    if (values.size() < order.size() && known != nullptr && _ids) {
+      const auto size = known->size(runtime);
+      for (size_t i = 0; i < size; i++) {
+        auto value = known->getValueAtIndex(runtime, i);
+        const auto id = _ids->idOf(runtime, value.asObject(runtime));
+        values.emplace(id, std::move(value));
+      }
+    }
+    auto array = jsi::Array(runtime, order.size());
+    for (size_t i = 0; i < order.size(); i++) {
+      const auto found = values.find(order[i]);
+      if (found == values.end()) {
+        throw std::runtime_error(
+            "A shared value of a retained node is not known");
+      }
+      array.setValueAtIndex(runtime, i, found->second);
     }
     releaseSharedValues();
     return array;
@@ -356,6 +379,79 @@ inline bool isSelector(jsi::Runtime &runtime, const jsi::Value &prop,
   return true;
 }
 
+/** The Skia objects that JS can change, which recording copies. */
+template <typename Wrapper>
+bool addSourceOf(jsi::Runtime &runtime, const jsi::Value &value,
+                 Recording &recording) {
+  const auto wrapper = tryGetJsiObject<Wrapper>(runtime, value);
+  if (wrapper == nullptr) {
+    return false;
+  }
+  const auto object = wrapper->getObject();
+  // Once JS let go of the object nothing can change it.
+  recording.addSource([source = std::weak_ptr(object), recorded = *object]() {
+    const auto current = source.lock();
+    if (current == nullptr) {
+      return true;
+    }
+    if constexpr (requires { recorded == *current; }) {
+      return recorded == *current;
+    } else {
+      static_assert(
+          std::is_same_v<std::decay_t<decltype(recorded)>, SkRSXform>);
+      return recorded.fSCos == current->fSCos &&
+             recorded.fSSin == current->fSSin && recorded.fTx == current->fTx &&
+             recorded.fTy == current->fTy;
+    }
+  });
+  return true;
+}
+
+/**
+ * Adds what the value of a property was copied from, when JS can change it
+ * later: the node is then recorded again, although its props are the same
+ * (see NodeStore::find). By the type of the property, so that the others cost
+ * nothing.
+ */
+template <typename T>
+void addSources(jsi::Runtime &runtime, const jsi::Value &value,
+                Recording &recording) {
+  if constexpr (OptionalOf<T>::value) {
+    addSources<typename OptionalOf<T>::Inner>(runtime, value, recording);
+  } else if constexpr (std::is_same_v<T, SkPaint> || std::is_same_v<T, Layer>) {
+    addSourceOf<JsiSkPaint>(runtime, value, recording);
+  } else if constexpr (std::is_same_v<T, SkFont>) {
+    addSourceOf<JsiSkFont>(runtime, value, recording);
+  } else if constexpr (std::is_same_v<T, SkMatrix>) {
+    addSourceOf<JsiSkMatrix>(runtime, value, recording);
+  } else if constexpr (std::is_same_v<T, SkRSXform>) {
+    addSourceOf<JsiSkRSXform>(runtime, value, recording);
+  } else if constexpr (std::is_same_v<T, SkRect> ||
+                       std::is_same_v<T, SkRRect> ||
+                       std::is_same_v<T, std::variant<SkRect, SkRRect>> ||
+                       std::is_same_v<T, ClipDef>) {
+    if (!addSourceOf<JsiSkRect>(runtime, value, recording) &&
+        value.isObject()) {
+      // A rounded rect made in JS: {rect, rx, ry}.
+      const auto object = value.asObject(runtime);
+      if (object.hasProperty(runtime, "rect")) {
+        addSourceOf<JsiSkRect>(runtime, object.getProperty(runtime, "rect"),
+                               recording);
+      }
+    }
+  } else if constexpr (std::is_same_v<T, std::vector<SkRSXform>> ||
+                       std::is_same_v<T, std::vector<SkRect>>) {
+    if (value.isObject() && value.asObject(runtime).isArray(runtime)) {
+      const auto array = value.asObject(runtime).asArray(runtime);
+      const auto size = array.size(runtime);
+      for (size_t i = 0; i < size; i++) {
+        addSources<typename T::value_type>(
+            runtime, array.getValueAtIndex(runtime, i), recording);
+      }
+    }
+  }
+}
+
 /**
  * Records a property: its value, converted here, or, for a shared value (or
  * a selector of one), the cell of the value store that its value is read
@@ -380,6 +476,7 @@ void convertProperty(jsi::Runtime &runtime, const jsi::Object &object,
     return;
   }
   target = getPropertyValue<T>(runtime, prop);
+  addSources<T>(runtime, prop, variables.recording());
 }
 
 /**
