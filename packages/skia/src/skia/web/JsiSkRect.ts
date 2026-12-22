@@ -8,6 +8,8 @@ export class JsiSkRect
   extends BaseHostObject<Rect, "Rect">
   implements SkHostRect
 {
+  private isMutated = false;
+
   static fromValue(CanvasKit: CanvasKit, rect: SkRect) {
     if (rect instanceof JsiSkRect) {
       return rect.ref;
@@ -20,10 +22,20 @@ export class JsiSkRect
   }
 
   setXYWH(x: number, y: number, width: number, height: number): void {
+    this.isMutated = true;
     this.ref[0] = x;
     this.ref[1] = y;
     this.ref[2] = x + width;
     this.ref[3] = y + height;
+  }
+
+  // A rect that was ever changed in place equals nothing (see NodeProps.ts).
+  equals(other: JsiSkRect): boolean {
+    return (
+      !this.isMutated &&
+      !other.isMutated &&
+      this.ref.every((value, i) => value === other.ref[i])
+    );
   }
 
   get x() {
