@@ -81,11 +81,11 @@ public:
   /** The position of the command in its recording (see ReplayCache). */
   uint32_t index = 0;
   /**
-   * The cell of the value block that holds the version of the animated
-   * properties of the command: a read gives it a new value whenever it
-   * changes one of them. -1 for a command without animated properties.
+   * Where the value block holds the versions of the animated properties of
+   * the command: a read that changes one of them gives it a version greater
+   * than any before. Empty for a command without animated properties.
    */
-  int32_t versionCell = -1;
+  std::vector<int32_t> versionCells;
 
   explicit Command(CommandType t) : type(t) {}
   virtual ~Command() = default;
@@ -220,7 +220,11 @@ private:
   };
 
   uint64_t version(const ValueBlock *values) const {
-    return versionCell < 0 ? 0 : values->read<uint64_t>(versionCell);
+    uint64_t version = 0;
+    for (const auto cell : versionCells) {
+      version = std::max(version, values->read<uint64_t>(cell));
+    }
+    return version;
   }
 
   /** Replaces the two effects on top of a stack with their composition. */

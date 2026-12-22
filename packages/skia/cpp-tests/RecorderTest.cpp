@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
@@ -58,9 +59,10 @@ const char *kPrelude = R"JS(
 /** A recording made by `script`, the body of a function of the recorder. */
 class Scene {
 public:
-  Scene(jsi::Runtime &runtime, const char *script)
-      : _runtime(runtime),
-        _wrapper(std::make_shared<RNSkia::JSIRecorder>(nullptr)),
+  Scene(jsi::Runtime &runtime, const char *script,
+        std::shared_ptr<RNSkia::ValueStore> store = nullptr)
+      : _runtime(runtime), _wrapper(std::make_shared<RNSkia::JSIRecorder>(
+                               nullptr, std::move(store))),
         recorder(_wrapper->getObject()), _result(run(script)) {}
 
   /** What the script returned under `name`. */
@@ -77,10 +79,14 @@ public:
     get(name).asObject(_runtime).setProperty(_runtime, "value", value);
   }
 
-  /** What the mapper does: reads the shared values, in slot order. */
-  std::optional<std::string> read() {
-    return recorder->readUpdates(
-        _runtime, get("values").asObject(_runtime).asArray(_runtime));
+  /** What the mapper does: reads the shared values, in their order. */
+  std::optional<std::string> read() { return read(recorder->openReader()); }
+
+  std::optional<std::string> read(double readerId) {
+    const auto [isKnown, error] = recorder->readUpdates(
+        _runtime, readerId, get("values").asObject(_runtime).asArray(_runtime));
+    expect(isKnown, "the reader is known");
+    return error;
   }
 
   /** Replays into 40 by 40 white pixels; the color at a pixel. */
@@ -96,6 +102,15 @@ public:
 
 private:
   jsi::Object run(const char *script) {
+    // The IDs of the shared values, as the container keeps them.
+    auto global = _runtime.global();
+    if (!global.hasProperty(_runtime, "ids")) {
+      global.setProperty(_runtime, "ids",
+                         global.getPropertyAsFunction(_runtime, "WeakMap")
+                             .callAsConstructor(_runtime));
+    }
+    recorder->variables.setIDs(RNSkia::SharedValueIDs(
+        _runtime, global.getPropertyAsObject(_runtime, "ids")));
     auto source = std::string(kPrelude) + script + "\n})";
     auto function = _runtime
                         .evaluateJavaScript(std::make_shared<jsi::StringBuffer>(
@@ -103,8 +118,14 @@ private:
                                             "scene.js")
                         .asObject(_runtime)
                         .asFunction(_runtime);
-    return function.call(_runtime, RNSkia::makeJsiObject(_runtime, _wrapper))
-        .asObject(_runtime);
+    auto object = RNSkia::makeJsiObject(_runtime, _wrapper);
+    auto result = function.call(_runtime, object).asObject(_runtime);
+    // As the container does: the wrapper would otherwise hold the recording
+    // until it is collected.
+    object.asObject(_runtime)
+        .getPropertyAsFunction(_runtime, "dispose")
+        .callWithThis(_runtime, object.asObject(_runtime));
+    return result;
   }
 
   jsi::Runtime &_runtime;
@@ -125,12 +146,6 @@ const char *kMovingSquare = R"JS(
   rect({ x: x, y: 0, width: 10, height: 10, color: "red" });
   return { x: x, values: recorder.getSharedValues() };
 )JS";
-
-void testRecorderID(jsi::Runtime &runtime) {
-  Scene scene(runtime, "return { id: recorder.getID() };");
-  expect(scene.get("id").asNumber() == scene.recorder->id,
-         "getID returns the ID used to match updates to the recording");
-}
 
 void testReads(jsi::Runtime &runtime) {
   Scene scene(runtime, kMovingSquare);
@@ -393,10 +408,9 @@ void testMissingChildren(jsi::Runtime &runtime) {
          "the rect without the displacement map is drawn");
 }
 
-// A recording that replaces another one in its view takes the values that
-// one read last, for the shared values both read (Recorder::inheritValues),
-// and the updates of its mapper from there on.
-void testInheritedValues(jsi::Runtime &runtime) {
+// A recording of a canvas goes on with the values read for the one before it,
+// for the shared values both read.
+void testSharedStore(jsi::Runtime &runtime) {
   Scene first(runtime, R"JS(
     var x = sv(0);
     var other = sv(0);
@@ -404,75 +418,53 @@ void testInheritedValues(jsi::Runtime &runtime) {
     rect({ x: x, y: other, width: 10, height: 10, color: "red" });
     rect({ x: { __sv: position, __key: "x" }, y: 30, width: 10, height: 10,
            color: "red" });
-    globalThis.first = { id: recorder.getID(), x: x, other: other,
-                         position: position };
+    globalThis.first = { x: x, other: other, position: position };
     return { x: x, other: other, position: position,
              values: recorder.getSharedValues() };
   )JS");
-  // The slots of `first`: x, other, position.
-  const char *kReplacement = R"JS(
+  const auto store = first.recorder->store();
+  const char *kNext = R"JS(
     var first = globalThis.first;
     rect({ x: first.other, y: 20, width: 10, height: 10, color: "red" });
     rect({ x: first.x, y: 0, width: 10, height: 10, color: "blue" });
     rect({ x: { __sv: first.position, __key: "x" }, y: 30, width: 10,
            height: 10, color: "blue" });
-    recorder.setPredecessor(first.id, [1, 0, 2]);
     return { values: recorder.getSharedValues() };
   )JS";
   {
-    Scene early(runtime, kReplacement);
-    expect(!early.recorder->inheritValues(*first.recorder),
-           "nothing is taken from a recording that has read nothing");
-    expect(!early.recorder->isReady(), "and the recording still waits");
-    expect(!early.recorder->takesUpdatesOf(first.recorder->id),
-           "and takes its own updates only");
+    Scene early(runtime, kNext, store);
+    expect(!early.recorder->useCurrentValues() && !early.recorder->isReady(),
+           "a recording waits when nothing was read yet");
+    first.read();
+    expect(early.recorder->isReady(),
+           "a read for another recording of the store makes it ready");
   }
   first.set("x", "20");
   first.set("other", "10");
   first.set("position", "{ x: 20 }");
-  first.read();
-  first.recorder->readUpdates(runtime, jsi::Array(runtime, 0));
-  Scene partial(runtime, kReplacement);
-  expect(first.recorder->isReady() &&
-             !partial.recorder->inheritValues(*first.recorder),
-         "a partial update can replay but cannot seed another recording");
-  first.read();
+  const auto reader = first.recorder->openReader();
+  first.read(reader);
 
-  Scene second(runtime, kReplacement);
-  expect(!second.recorder->isReady(), "a recording arrives without values");
-  expect(second.recorder->inheritValues(*first.recorder),
-         "it takes those of the recording it replaces");
-  expect(second.recorder->isReady(), "and is ready without a read");
+  const auto cells = store->cellCount();
+  Scene second(runtime, kNext, store);
+  expect(store->cellCount() == cells, "both read the same cells");
+  expect(!second.recorder->isReady(), "not ready before it is asked");
+  expect(second.recorder->useCurrentValues() && second.recorder->isReady(),
+         "ready without a read");
   expect(second.draw(25, 5) == SK_ColorBLUE,
          "a value goes to the property the shared value drives here");
   expect(second.draw(15, 25) == SK_ColorRED,
          "whatever the order the shared values are read in");
   expect(second.draw(25, 35) == SK_ColorBLUE, "a selector takes its key");
-  expect(first.draw(25, 15) == SK_ColorRED,
-         "the recording replaced is left as it was");
+  expect(first.draw(25, 15) == SK_ColorRED, "the first one is as it was");
 
-  // The mapper of `first` still runs: its updates are for `second` too.
-  expect(second.recorder->takesUpdatesOf(first.recorder->id) &&
-             second.recorder->takesUpdatesOf(second.recorder->id) &&
-             !second.recorder->takesUpdatesOf(first.recorder->id + 100),
-         "it takes the updates of that recording and its own");
+  // The mapper started for `first` goes on, and reads for `second` too.
   first.set("x", "30");
   first.set("other", "0");
-  expect(
-      !second.recorder
-           ->readPredecessorUpdates(
-               runtime, first.get("values").asObject(runtime).asArray(runtime))
-           .has_value(),
-      "an update of the previous mapper reads");
+  expect(!first.read(reader).has_value(), "the mapper reads again");
   expect(second.draw(35, 5) == SK_ColorBLUE &&
              second.draw(5, 25) == SK_ColorRED,
-         "in the slot order of that recording");
-  expect(second.recorder->isReady(), "and leaves the recording ready");
-
-  // Its own mapper takes over, in its own slot order.
-  first.set("x", "0");
-  expect(!second.read().has_value() && second.draw(5, 5) == SK_ColorBLUE,
-         "its own updates read as before");
+         "its values are for every recording of the store");
 
   struct Case {
     const char *script;
@@ -480,67 +472,68 @@ void testInheritedValues(jsi::Runtime &runtime) {
   };
   for (const auto &[script, what] : {
            Case{R"JS(
-             rect({ x: globalThis.first.x, y: 0, width: 10, height: 10 });
-             return { values: recorder.getSharedValues() };
-           )JS",
-                "nothing is taken without a predecessor"},
-           Case{R"JS(
-             rect({ x: globalThis.first.x, y: 0, width: 10, height: 10 });
-             recorder.setPredecessor(globalThis.first.id + 100, [0]);
-             return { values: recorder.getSharedValues() };
-           )JS",
-                "nothing is taken from another recording than the predecessor"},
-           Case{R"JS(
              rect({ x: globalThis.first.x, y: sv(0), width: 10, height: 10 });
-             recorder.setPredecessor(globalThis.first.id, [0, -1]);
              return { values: recorder.getSharedValues() };
            )JS",
-                "nothing is taken with a shared value the predecessor lacks"},
+                "a recording waits for a shared value never read"},
            Case{R"JS(
              rect({ x: 0, y: 0, width: 10, height: 10,
                     color: globalThis.first.x });
-             recorder.setPredecessor(globalThis.first.id, [0]);
              return { values: recorder.getSharedValues() };
            )JS",
-                "nothing is taken for a type the predecessor does not read"},
+                "and for a type it was not read as"},
            Case{R"JS(
              rect({ x: { __sv: globalThis.first.position, __key: "y" }, y: 0,
                     width: 10, height: 10 });
-             recorder.setPredecessor(globalThis.first.id, [2]);
              return { values: recorder.getSharedValues() };
            )JS",
-                "nothing is taken for a key the predecessor does not read"},
-           Case{R"JS(
-             rect({ x: globalThis.first.x, y: 0, width: 10, height: 10 });
-             recorder.setPredecessor(globalThis.first.id, [7]);
-             return { values: recorder.getSharedValues() };
-           )JS",
-                "nothing is taken from a slot the predecessor does not have"},
-           Case{R"JS(
-             rect({ x: globalThis.first.x, y: 0, width: 10, height: 10 });
-             recorder.setPredecessor(globalThis.first.id, []);
-             return { values: recorder.getSharedValues() };
-           )JS",
-                "nothing is taken without a slot per shared value"},
+                "and for a key it was not read by"},
        }) {
-    Scene scene(runtime, script);
-    expect(!scene.recorder->inheritValues(*first.recorder) &&
-               !scene.recorder->isReady() &&
-               !scene.recorder->takesUpdatesOf(first.recorder->id),
+    Scene scene(runtime, script, store);
+    expect(!scene.recorder->useCurrentValues() && !scene.recorder->isReady(),
            what);
   }
+  expect(store->cellCount() == cells,
+         "the cells of a recording go away with it");
 
-  // A predecessor whose last read failed holds a value that is not the
-  // shared value's.
+  // A value that could not be read is not the one of the shared value.
   first.set("x", "'not a number'");
-  expect(first.read().has_value(), "the read of the predecessor fails");
-  Scene late(runtime, kReplacement);
-  expect(!late.recorder->inheritValues(*first.recorder) &&
-             !late.recorder->isReady(),
-         "nothing is taken from a recording whose read failed");
+  expect(first.read().has_value(), "the read fails");
+  Scene late(runtime, kNext, store);
+  expect(!late.recorder->useCurrentValues() && !late.recorder->isReady(),
+         "a recording waits for a value whose read failed");
+  expect(second.draw(35, 5) == SK_ColorBLUE,
+         "one that drew the value before keeps it");
+  first.set("x", "20");
+  first.read();
+  expect(late.recorder->isReady() && late.draw(25, 5) == SK_ColorBLUE &&
+             second.draw(25, 5) == SK_ColorBLUE,
+         "a read that succeeds is for both");
 }
 
-void testInheritedSelectors(jsi::Runtime &runtime) {
+// Two properties read the same cell and have different defaults: each keeps
+// its own until there is a value.
+void testDefaults(jsi::Runtime &runtime) {
+  Scene scene(runtime, R"JS(
+    var data = sv({});
+    var value = { __sv: data, __key: "v" };
+    recorder.saveGroup();
+    recorder.savePaint({ color: "red" }, false);
+    recorder.materializePaint();
+    recorder.drawPath({ path: "M 0 5 L 40 5 L 40 15 L 0 15 Z", start: value,
+                        end: 1 });
+    recorder.drawPath({ path: "M 0 25 L 40 25 L 40 35 L 0 35 Z", start: 0,
+                        end: value });
+    recorder.restorePaint();
+    recorder.restoreGroup();
+    return { data: data, values: recorder.getSharedValues() };
+  )JS");
+  scene.read();
+  expect(scene.recorder->isReady(), "a key that is not there is not an error");
+  expect(scene.recorder->store()->cellCount() == 1, "both read one cell");
+}
+
+void testSelectorsOfAStore(jsi::Runtime &runtime) {
   Scene first(runtime, R"JS(
     var data = sv({ x: 20, y: 10 });
     globalThis.group = data;
@@ -548,8 +541,9 @@ void testInheritedSelectors(jsi::Runtime &runtime) {
            width: 10, height: 10, color: "red" });
     return { data: data, values: recorder.getSharedValues() };
   )JS");
+  const auto store = first.recorder->store();
   first.read();
-  const char *replacement = R"JS(
+  const char *kNext = R"JS(
     var data = globalThis.group;
     rect({ x: {__sv: data, __key: "y"}, y: {__sv: data, __key: "x"},
            width: 10, height: 10, color: "blue" });
@@ -557,9 +551,8 @@ void testInheritedSelectors(jsi::Runtime &runtime) {
            width: 10, height: 10, color: "red" });
     return { values: recorder.getSharedValues() };
   )JS";
-  Scene next(runtime, replacement);
-  next.recorder->setPredecessor(first.recorder->id, {0});
-  expect(next.recorder->inheritValues(*first.recorder) &&
+  Scene next(runtime, kNext, store);
+  expect(next.recorder->useCurrentValues() &&
              next.draw(15, 25) == SK_ColorBLUE &&
              next.draw(15, 35) == SK_ColorRED,
          "reordered and repeated selectors match by key");
@@ -569,24 +562,47 @@ void testInheritedSelectors(jsi::Runtime &runtime) {
     first.read();
     expect(first.draw(25, 15) == SK_ColorRED,
            "the old property keeps its value");
-    Scene missing(runtime, replacement);
-    missing.recorder->setPredecessor(first.recorder->id, {0});
-    expect(!missing.recorder->inheritValues(*first.recorder) &&
+    Scene missing(runtime, kNext, store);
+    expect(!missing.recorder->useCurrentValues() &&
                !missing.recorder->isReady(),
-           "a missing key cannot carry the old x into the new y");
+           "a missing key has no value for a new recording");
     missing.read();
-    expect(missing.draw(15, 25) == SK_ColorWHITE, "the new y starts unset");
+    expect(missing.recorder->isReady() && missing.draw(15, 25) == SK_ColorWHITE,
+           "the new y starts unset");
+    Scene again(runtime, kNext, store);
+    expect(again.recorder->useCurrentValues(),
+           "a key that never had a value has nothing to wait for");
   }
   first.set("data", "{ x: 10, y: 20 }");
-  first.read();
-  Scene recovered(runtime, replacement);
-  recovered.recorder->setPredecessor(first.recorder->id, {0});
-  expect(recovered.recorder->inheritValues(*first.recorder) &&
-             recovered.draw(25, 15) == SK_ColorBLUE,
-         "a complete read makes the grouped value inheritable again");
+  Scene recovered(runtime, kNext, store);
+  recovered.read();
+  Scene last(runtime, kNext, store);
+  expect(last.recorder->useCurrentValues() && last.draw(25, 15) == SK_ColorBLUE,
+         "a complete read is for the recordings that follow");
 }
 
-void testInheritedArrays(jsi::Runtime &runtime) {
+// A mapper outlives its recording until its stop reaches the UI thread.
+void testReaders(jsi::Runtime &runtime) {
+  Scene scene(runtime, kMovingSquare);
+  const auto store = scene.recorder->store();
+  const auto values = [&]() {
+    return scene.get("values").asObject(runtime).asArray(runtime);
+  };
+  const auto oldest = scene.recorder->openReader();
+  const auto previous = scene.recorder->openReader();
+  const auto current = scene.recorder->openReader();
+  expect(!scene.recorder->readUpdates(runtime, oldest, values()).isKnown,
+         "a reader two generations old is forgotten");
+  expect(scene.recorder->readUpdates(runtime, previous, values()).isKnown &&
+             scene.recorder->readUpdates(runtime, current, values()).isKnown,
+         "the last two are known");
+  Scene other(runtime, kMovingSquare);
+  expect(!other.recorder->readUpdates(runtime, current, values()).isKnown &&
+             !other.recorder->readUpdates(runtime, 0, values()).isKnown,
+         "a reader belongs to one store");
+}
+
+void testCurrentArrays(jsi::Runtime &runtime) {
   Scene first(runtime, R"JS(
     var colors = sv(["red", "blue"]);
     globalThis.stops = colors;
@@ -607,11 +623,10 @@ void testInheritedArrays(jsi::Runtime &runtime) {
     recorder.drawRect({x:0, y:0, width:10, height:10});
     recorder.restorePaint();
     return { values: recorder.getSharedValues() };
-  )JS");
-  gradient.recorder->setPredecessor(first.recorder->id, {0});
-  expect(!gradient.recorder->inheritValues(*first.recorder) &&
-             !gradient.recorder->isReady() &&
-             !gradient.recorder->takesUpdatesOf(first.recorder->id),
+  )JS",
+                 first.recorder->store());
+  expect(!gradient.recorder->useCurrentValues() &&
+             !gradient.recorder->isReady(),
          "new positions cannot be paired with the old gradient colors");
   gradient.read();
   expect(gradient.draw(5, 5) == SK_ColorRED,
@@ -626,19 +641,17 @@ void testInheritedArrays(jsi::Runtime &runtime) {
   )JS";
   Scene triangle(runtime, mesh);
   triangle.read();
-  Scene compatible(runtime, mesh);
-  compatible.recorder->setPredecessor(triangle.recorder->id, {0});
-  expect(compatible.recorder->inheritValues(*triangle.recorder) &&
+  Scene compatible(runtime, mesh, triangle.recorder->store());
+  expect(compatible.recorder->useCurrentValues() &&
              compatible.draw(5, 5) == SK_ColorBLUE,
-         "a compatible mesh draws with inherited colors");
+         "a compatible mesh draws with current colors");
   Scene larger(runtime, R"JS(
     recorder.drawVertices({mode:"triangleStrip", colors:globalThis.meshColors,
       vertices:[{x:0,y:0}, {x:30,y:0}, {x:0,y:30}, {x:30,y:30}]});
     return { values:recorder.getSharedValues() };
-  )JS");
-  larger.recorder->setPredecessor(triangle.recorder->id, {0});
-  expect(!larger.recorder->inheritValues(*triangle.recorder) &&
-             !larger.recorder->isReady(),
+  )JS",
+               triangle.recorder->store());
+  expect(!larger.recorder->useCurrentValues() && !larger.recorder->isReady(),
          "a larger mesh waits for its colors");
   larger.read();
   bool rejected = false;
@@ -666,10 +679,9 @@ void testInheritedArrays(jsi::Runtime &runtime) {
     recorder.drawVertices({mode:"triangles", vertices:globalThis.meshPoints,
       indices:[0, 1, 2, 1, 2, 3]});
     return { values:recorder.getSharedValues() };
-  )JS");
-  grown.recorder->setPredecessor(small.recorder->id, {0});
-  expect(!grown.recorder->inheritValues(*small.recorder) &&
-             !grown.recorder->isReady(),
+  )JS",
+              small.recorder->store());
+  expect(!grown.recorder->useCurrentValues() && !grown.recorder->isReady(),
          "new indices cannot be paired with the old, shorter vertices");
   grown.read();
   expect(grown.draw(25, 25) == SK_ColorBLACK,
@@ -686,7 +698,7 @@ void testInheritedArrays(jsi::Runtime &runtime) {
 
 // A node that has neither a rect nor dimensions fails its replay: it cannot
 // take a null rect or width from the recording it replaces.
-void testInheritedDimensions(jsi::Runtime &runtime) {
+void testCurrentDimensions(jsi::Runtime &runtime) {
   const char *shapes[][3] = {
       {"drawRect", "{width: 10, height: 10, rect: v}", "{rect: v}"},
       {"drawOval", "{width: 10, height: 10, rect: v}", "{rect: v}"},
@@ -705,20 +717,17 @@ void testInheritedDimensions(jsi::Runtime &runtime) {
     first.set("box", std::string(draw) == "drawRRect"
                          ? "{rect: {x:0,y:0,width:20,height:20}, rx:0, ry:0}"
                          : "{x:0, y:0, width:20, height:20}");
-    Scene next(runtime, script(after).c_str());
-    next.recorder->setPredecessor(first.recorder->id, {0});
-    expect(!next.recorder->inheritValues(*first.recorder) &&
-               !next.recorder->isReady(),
+    Scene next(runtime, script(after).c_str(), first.recorder->store());
+    expect(!next.recorder->useCurrentValues() && !next.recorder->isReady(),
            draw);
     next.read();
     expect(next.draw(15, 10) != SK_ColorWHITE, draw);
-    Scene again(runtime, script(after).c_str());
-    again.recorder->setPredecessor(next.recorder->id, {0});
-    expect(again.recorder->inheritValues(*next.recorder), draw);
+    Scene again(runtime, script(after).c_str(), first.recorder->store());
+    expect(again.recorder->useCurrentValues(), draw);
   }
 }
 
-void testInheritedUniforms(jsi::Runtime &runtime) {
+void testCurrentUniforms(jsi::Runtime &runtime) {
   const auto setEffect = [&](const char *source) {
     auto result = SkRuntimeEffect::MakeForShader(SkString(source));
     runtime.global().setProperty(
@@ -743,17 +752,14 @@ void testInheritedUniforms(jsi::Runtime &runtime) {
   setEffect(
       "uniform float2 u; half4 main(float2 p) { return half4(u, 0, 1); }");
   first.set("uniforms", "{ u: [1, 0] }");
-  Scene second(runtime, shader);
-  second.recorder->setPredecessor(first.recorder->id, {0});
-  expect(!second.recorder->inheritValues(*first.recorder),
+  Scene second(runtime, shader, first.recorder->store());
+  expect(!second.recorder->useCurrentValues(),
          "a shader waits for uniforms of the new size");
   second.read();
   expect(second.draw(5, 5) == SK_ColorRED, "the new shader and uniforms agree");
-  Scene third(runtime, shader);
-  third.recorder->setPredecessor(second.recorder->id, {0});
-  expect(third.recorder->inheritValues(*second.recorder) &&
-             third.draw(5, 5) == SK_ColorRED,
-         "a shader can still inherit matching uniforms");
+  Scene third(runtime, shader, first.recorder->store());
+  expect(third.recorder->useCurrentValues() && third.draw(5, 5) == SK_ColorRED,
+         "a shader can still use matching uniforms");
 }
 
 } // namespace
@@ -761,7 +767,6 @@ void testInheritedUniforms(jsi::Runtime &runtime) {
 int main() {
   auto hermes = facebook::hermes::makeHermesRuntime();
   jsi::Runtime &runtime = *hermes;
-  testRecorderID(runtime);
   testReads(runtime);
   testStaticScene(runtime);
   testSharedByProps(runtime);
@@ -773,11 +778,13 @@ int main() {
   testPictureAfterMapper(runtime);
   testThrowingReplay(runtime);
   testMissingChildren(runtime);
-  testInheritedValues(runtime);
-  testInheritedSelectors(runtime);
-  testInheritedArrays(runtime);
-  testInheritedDimensions(runtime);
-  testInheritedUniforms(runtime);
+  testSharedStore(runtime);
+  testDefaults(runtime);
+  testSelectorsOfAStore(runtime);
+  testReaders(runtime);
+  testCurrentArrays(runtime);
+  testCurrentDimensions(runtime);
+  testCurrentUniforms(runtime);
   if (failures > 0) {
     return 1;
   }

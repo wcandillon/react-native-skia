@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -12,9 +13,10 @@
 namespace RNSkia {
 
 /**
- * The animated values of a recording, apart from its commands: a command
+ * The animated values of a canvas, apart from the commands it draws: a command
  * holds the offset of each of its animated props (see Prop) and reads the
- * value from the block it is replayed with.
+ * value from the block it is replayed with. The ValueStore lays the block
+ * out.
  *
  * Numeric values (anything trivially copyable: numbers, points, colors,
  * matrices, enums) are words of one flat buffer. The others (paths, images,
@@ -26,21 +28,6 @@ class ValueBlock {
 public:
   template <typename T> static constexpr size_t wordCount() {
     return (sizeof(T) + sizeof(uint32_t) - 1) / sizeof(uint32_t);
-  }
-
-  /** Reserves the words of a T holding `initial`; returns their offset. */
-  template <typename T> int32_t allocate(const T &initial) {
-    static_assert(std::is_trivially_copyable_v<T>);
-    const auto offset = static_cast<int32_t>(_words.size());
-    _words.resize(_words.size() + wordCount<T>());
-    write(offset, initial);
-    return offset;
-  }
-
-  /** Reserves an object slot, unbound; returns its index. */
-  int32_t allocateSlot() {
-    _slots.emplace_back();
-    return static_cast<int32_t>(_slots.size() - 1);
   }
 
   template <typename T> T read(int32_t offset) const {
@@ -68,37 +55,31 @@ public:
     _slots[slot] = std::move(object);
   }
 
-  /**
-   * Binds to a slot the object another block binds to one of its own: both
-   * share it, as two copies of a block do.
-   */
-  void bind(int32_t slot, const ValueBlock &from, int32_t fromSlot) {
-    _slots[slot] = from._slots[fromSlot];
+  /** Binds to a slot the object another block binds to it: both share it. */
+  void bind(int32_t slot, const ValueBlock &from) {
+    _slots[slot] = from._slots[slot];
   }
 
-  /** Whether the block has the cells of `layout`, all of them. */
-  bool covers(const ValueBlock &layout) const {
-    return _words.size() == layout._words.size() &&
-           _slots.size() == layout._slots.size();
+  void unbind(int32_t slot) { _slots[slot] = nullptr; }
+
+  /** Copies words from another block with the same layout. */
+  void copy(int32_t offset, const ValueBlock &from, size_t count) {
+    std::copy_n(from._words.begin() + offset, count, _words.begin() + offset);
   }
 
-  /**
-   * Appends the cells `layout` has beyond this block, with their initial
-   * values: cells are only ever added, at the end.
-   */
-  void extend(const ValueBlock &layout) {
-    if (_words.size() < layout._words.size()) {
-      _words.insert(_words.end(), layout._words.begin() + _words.size(),
-                    layout._words.end());
-    }
-    if (_slots.size() < layout._slots.size()) {
-      _slots.insert(_slots.end(), layout._slots.begin() + _slots.size(),
-                    layout._slots.end());
-    }
+  void clear(int32_t offset, size_t count) {
+    std::fill_n(_words.begin() + offset, count, 0);
   }
 
-  /** The number of words and slots: zero without an animated property. */
-  size_t size() const { return _words.size() + _slots.size(); }
+  bool covers(size_t words, size_t slots) const {
+    return _words.size() >= words && _slots.size() >= slots;
+  }
+
+  /** Makes room for this many words and slots: zeros, and nothing bound. */
+  void extend(size_t words, size_t slots) {
+    _words.resize(std::max(words, _words.size()));
+    _slots.resize(std::max(slots, _slots.size()));
+  }
 
 private:
   std::vector<uint32_t> _words;
@@ -126,26 +107,29 @@ public:
 
   bool isAnimated() const { return _cell >= 0; }
 
-  /** Reserves the cell the animated value is read from; returns it. */
-  int32_t animate(ValueBlock &layout) {
-    if constexpr (kNumeric) {
-      _cell = layout.allocate(_value);
-    } else {
-      _cell = layout.allocateSlot();
-    }
-    return _cell;
+  /**
+   * Reads the property from a cell of the block: the words of a numeric
+   * value, the slot of an object, and the version of either.
+   */
+  void animate(int32_t cell, int32_t version) {
+    _cell = cell;
+    _version = version;
   }
 
   /**
    * The value to replay with: the recorded one, or the one of the block for
-   * an animated property (the recorded one until a value was read for it).
+   * an animated property (the recorded one until a value was read for it:
+   * the default of the property, which is not the same for every property
+   * that reads the cell).
    */
   Value get(const ValueBlock *values) const {
     if (_cell < 0) {
       return _value;
     }
     if constexpr (kNumeric) {
-      return values->template read<T>(_cell);
+      return values->template read<uint64_t>(_version) != 0
+                 ? values->template read<T>(_cell)
+                 : _value;
     } else {
       const T *object = values->template object<T>(_cell);
       return object != nullptr ? *object : _value;
@@ -155,6 +139,7 @@ public:
 private:
   T _value{};
   int32_t _cell = -1;
+  int32_t _version = -1;
 };
 
 } // namespace RNSkia

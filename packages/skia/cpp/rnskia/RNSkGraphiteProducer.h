@@ -29,7 +29,7 @@ class RNSkGraphiteTarget;
  *
  * Three threads meet here. The JS thread hands over the content. A Reanimated
  * mapper, on the UI runtime, reads the shared values into a block of values
- * and publishes it (see Recording): that is the only step that needs a JS
+ * and publishes it (see ValueStore): that is the only step that needs a JS
  * runtime, and it never waits for a replay. A pool thread, the same one for
  * every frame of the view (see RNSkThreadPool::acquireLane), replays the
  * commands with the block published last into a deferred canvas of the
@@ -37,12 +37,12 @@ class RNSkGraphiteTarget;
  * of its own, see RNSkGraphiteTarget::beginRecording), and submits the
  * recording; the main thread presents it on the next vsync.
  *
- * A recording with shared values arrives without their values (recording
- * reads none, see Variables) and is not replayed before the mapper has read
- * them once (Recorder::isReady): the view keeps showing its previous frame
- * until then, one UI frame at most, rather than a frame with unset
- * properties. A recording that replaces one reading the same shared values
- * does not wait: it takes the values that one read last (see setRecorder).
+ * Recording reads no shared value (see Variables): their values are in the
+ * value store of the canvas, which its recordings share. A recording whose
+ * shared values were all read for an earlier one is replayed at once. One
+ * that reads a new shared value is not before the mapper has read it
+ * (Recorder::isReady): the view keeps showing its previous frame until then,
+ * one UI frame at most, rather than a frame with unset properties.
  *
  * Pacing: the view's frame scheduler (rnsurface::FrameScheduler) lives here,
  * under the producer's lock, as its record side is called from these three
@@ -80,11 +80,7 @@ public:
   /**
    Takes ownership of the recorder (or releases it with nullptr). A recording
    without shared values is played once into a picture: nothing will ever
-   update it, and drawing a picture is cheaper than replaying commands. One
-   with shared values takes the values the recording it replaces read last
-   for them, when it can (see Recorder::inheritValues), and is replayed at
-   once; the updates of the mapper of that recording, until it stops, are
-   then read into this one. The
+   update it, and drawing a picture is cheaper than replaying commands. The
    recorder is owned here rather than by a JS wrapper: its commands hold
    every native resource the canvas draws (images, pictures, paths), and
    tying their lifetime to the garbage collector of a runtime that rarely
@@ -106,12 +102,12 @@ public:
   bool hasFrameComing();
 
   /**
-   Reads the shared values on the calling runtime into the recorder and
-   schedules a frame. Returns false when there is no recorder to update, or
-   one that does not take the updates of recorderId (a stale mapper, see
-   Recorder::takesUpdatesOf).
+   Reads the shared values on the calling runtime into the value store of
+   the recorder and schedules a frame. Returns false when there is no
+   recorder, or its store does not know the reader (a stale mapper, see
+   ValueStore::openReader).
    */
-  bool applyUpdates(jsi::Runtime &runtime, double recorderId,
+  bool applyUpdates(jsi::Runtime &runtime, double readerId,
                     const jsi::Array &values);
 
   /**
@@ -119,7 +115,7 @@ public:
    in the view registry until its view registers).
    */
   static bool applyUpdatesTo(const std::shared_ptr<Recorder> &recorder,
-                             jsi::Runtime &runtime, double recorderId,
+                             jsi::Runtime &runtime, double readerId,
                              const jsi::Array &values);
 
   /**
