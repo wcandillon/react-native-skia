@@ -335,9 +335,8 @@ public class SkiaView extends ReactViewGroup implements SkiaViewAPI {
     // Frames --------------------------------------------------------------
 
     /**
-     * A frame went to the window. Only a SurfaceView votes (attached in
-     * onSurfaceCreated): a TextureView is composited into its window, which
-     * votes for it. Present thread; called from native.
+     * A frame went to the window: the display is asked for its highest refresh
+     * rate while they keep coming. Present thread; called from native.
      */
     @DoNotStrip
     public void onFramePresented() {
@@ -462,6 +461,7 @@ public class SkiaView extends ReactViewGroup implements SkiaViewAPI {
 
     @Override
     public void onSurfaceTextureCreated(SurfaceTexture surface, int width, int height) {
+        mFrameRateVote.attachToWindow();
         if (!hasNativeView()) {
             return;
         }
@@ -484,6 +484,7 @@ public class SkiaView extends ReactViewGroup implements SkiaViewAPI {
     // for nothing, and the SurfaceTexture outlives the present in flight.
     @Override
     public boolean onSurfaceTextureDestroyed(SurfaceTexture surfaceTexture) {
+        mFrameRateVote.detach();
         // An attach or a resize still posted for this SurfaceTexture is stale:
         // the window over it goes below, and the SurfaceTexture with it.
         mSurfaceGeneration++;

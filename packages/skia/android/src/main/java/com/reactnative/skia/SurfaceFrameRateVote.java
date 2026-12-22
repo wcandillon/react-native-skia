@@ -9,15 +9,17 @@ import android.view.Surface;
 import android.view.View;
 
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 
 /**
- * Votes the display's refresh rate for a SurfaceView canvas while it animates.
+ * Votes the display's refresh rate for a canvas while it animates.
  *
  * A SurfaceView is composited in a layer of its own, outside the window that
- * votes for the app's views, so SurfaceFlinger picks the layer's refresh rate
- * from its present history alone: a canvas drawing every frame on a display
- * idling at 60 Hz looks like 60 Hz content and never gets more. Since Android
- * 11 a layer can say what it wants with Surface.setFrameRate. Once the canvas
+ * votes for the app's views, and a TextureView is drawn into a window that may
+ * not vote at all (see WindowFrameRateLayer), so SurfaceFlinger picks the
+ * refresh rate from the present history alone: a canvas drawing every frame on
+ * a display idling at 60 Hz looks like 60 Hz content and never gets more. Since
+ * Android 11 a layer can say what it wants with a frame rate. Once the canvas
  * presents frames back to back, this asks for the highest rate the display can
  * switch to seamlessly, as the window does for its own views, and takes the
  * vote back once the animation stops, whether the canvas stops drawing or
@@ -27,6 +29,39 @@ import androidx.annotation.Nullable;
  * idle check runs on the main looper: the methods are synchronized.
  */
 final class SurfaceFrameRateVote {
+    /** What the vote is cast on. */
+    interface Layer {
+        /** Whether it can take a vote. */
+        boolean isValid();
+
+        /** Votes this frame rate, or withdraws the vote (0). */
+        void setFrameRate(float frameRate);
+    }
+
+    /**
+     * The layer of a SurfaceView: its surface. This form only switches when the
+     * display can do so seamlessly, like the vote a window casts for its own
+     * views: a canvas animation is not worth a blank screen.
+     */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private static final class SurfaceLayer implements Layer {
+        private final Surface mSurface;
+
+        SurfaceLayer(Surface surface) {
+            mSurface = surface;
+        }
+
+        @Override
+        public boolean isValid() {
+            return mSurface.isValid();
+        }
+
+        @Override
+        public void setFrameRate(float frameRate) {
+            mSurface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+        }
+    }
+
     private static final String TAG = "SurfaceFrameRateVote";
 
     // Presents this close together are an animation (faster than 40 fps). The
@@ -48,7 +83,7 @@ final class SurfaceFrameRateVote {
     private final Runnable mIdleCheck = this::checkIdle;
 
     @Nullable
-    private Surface mSurface;
+    private Layer mLayer;
     private boolean mVoting = false;
     private boolean mIdleCheckPending = false;
     // 0 before the first present on the surface.
@@ -62,18 +97,25 @@ final class SurfaceFrameRateVote {
         mView = view;
     }
 
-    /** The surface was created: it is voted on until detach(). */
+    /** The surface of a SurfaceView was created: it is voted on until detach(). */
     synchronized void attach(Surface surface) {
         detach();
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            mLayer = new SurfaceLayer(surface);
         }
-        mSurface = surface;
+    }
+
+    /** The TextureView can draw: its window is voted on until detach(). */
+    synchronized void attachToWindow() {
+        detach();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            mLayer = new WindowFrameRateLayer(mView);
+        }
     }
 
     /** A frame was presented on the surface. */
     synchronized void onFramePresented() {
-        if (mSurface == null) {
+        if (mLayer == null) {
             return;
         }
         long now = System.nanoTime();
@@ -92,7 +134,7 @@ final class SurfaceFrameRateVote {
 
     /** The surface is going away (it is still valid here) or the view left its window. */
     synchronized void detach() {
-        if (mSurface == null) {
+        if (mLayer == null) {
             return;
         }
         withdraw();
@@ -100,19 +142,16 @@ final class SurfaceFrameRateVote {
         mIdleCheckPending = false;
         mLastPresentNanos = 0;
         mLastAnimatingNanos = 0;
-        mSurface = null;
+        mLayer = null;
     }
 
     private void vote() {
         float refreshRate = resolveMaxRefreshRate();
-        if (refreshRate <= 0 || !mSurface.isValid()) {
+        if (refreshRate <= 0 || !mLayer.isValid()) {
             return;
         }
         try {
-            // This form only switches when the display can do so seamlessly,
-            // like the vote the window casts for its own views: a canvas
-            // animation is not worth a blank screen.
-            mSurface.setFrameRate(refreshRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+            mLayer.setFrameRate(refreshRate);
             mVoting = true;
         } catch (RuntimeException e) {
             Log.w(TAG, "Could not vote the refresh rate, leaving it to the display", e);
@@ -125,11 +164,11 @@ final class SurfaceFrameRateVote {
             return;
         }
         mVoting = false;
-        if (mSurface == null || !mSurface.isValid()) {
+        if (mLayer == null || !mLayer.isValid()) {
             return;
         }
         try {
-            mSurface.setFrameRate(0, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+            mLayer.setFrameRate(0);
         } catch (RuntimeException e) {
             Log.w(TAG, "Could not withdraw the refresh rate vote", e);
         }
