@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -43,8 +44,13 @@ void expect(bool condition, const char *what) {
   }
 }
 
-/** Marks a property as driven by a value of the block. */
+/** Marks a property as driven by a value of the store. */
 struct Animated {};
+
+/** Identifies a type to the store, as the converter of the type does. */
+template <typename T> void typeTag() {}
+
+class TestRecording;
 
 /**
  * The props of a node, by name: what a command reads its properties from. A
@@ -52,65 +58,104 @@ struct Animated {};
  */
 class Props {
 public:
-  explicit Props(ValueBlock &layout) : _layout(layout) {}
+  explicit Props(TestRecording &recording) : _recording(recording) {}
 
   template <typename T> Props &set(const char *name, T value) {
     _values[name] = std::move(value);
     return *this;
   }
 
-  Props &animate(const char *name) { return set(name, Animated{}); }
+  /** Drives the property with a value of its own, or with this one. */
+  Props &animate(const char *name,
+                 ValueStore::ValueID id = ValueStore::nextValueID()) {
+    ids[name] = id;
+    return set(name, Animated{});
+  }
 
-  template <typename T> void operator()(const char *name, Prop<T> &prop) {
-    auto it = _values.find(name);
-    if (it == _values.end()) {
-      return;
-    }
-    if (it->second.type() == typeid(Animated)) {
-      if (version < 0) {
-        version = _layout.allocate<uint64_t>(0);
+  template <typename T> void operator()(const char *name, Prop<T> &prop);
+
+  std::map<std::string, ValueStore::ValueID> ids;
+  std::vector<int32_t> versions;
+
+private:
+  TestRecording &_recording;
+  std::map<std::string, std::any> _values;
+};
+
+/** Writes values during a read of a store. */
+class Writer {
+public:
+  explicit Writer(ValueStore::Read &read, std::vector<ValueStore::ValueID> ids)
+      : _read(read), _ids(std::move(ids)) {}
+
+  template <typename T>
+  void operator()(ValueStore::ValueID id, const T &value) {
+    each(id, [&](auto &entry) {
+      const auto cell = entry.cell->cell;
+      if constexpr (Prop<T>::kNumeric) {
+        const bool changed = !_read.isWritten(entry) ||
+                             !(_read.block().template read<T>(cell) == value);
+        _read.block().write(cell, value);
+        _read.onRead(entry, changed);
+      } else {
+        _read.block().template bind<T>(cell, std::make_shared<const T>(value));
+        _read.onRead(entry, true);
       }
-      _cells[name] = prop.animate(_layout);
-    } else {
-      prop = std::any_cast<T>(it->second);
+    });
+  }
+
+  void fail(ValueStore::ValueID id) {
+    each(id, [&](auto &entry) { _read.onFailed(entry, "bad value"); });
+  }
+
+private:
+  template <typename F> void each(ValueStore::ValueID id, F &&f) {
+    for (size_t i = 0; i < _ids.size(); i++) {
+      if (_ids[i] == id) {
+        for (auto &entry : _read.entries(i)) {
+          f(entry);
+        }
+      }
     }
   }
 
-  /** The cell of an animated property. */
-  int32_t cell(const char *name) const { return _cells.at(name); }
-
-  /** The version cell of the command that read the props. */
-  int32_t version = -1;
-
-private:
-  ValueBlock &_layout;
-  std::map<std::string, std::any> _values;
-  std::map<std::string, int32_t> _cells;
+  ValueStore::Read &_read;
+  std::vector<ValueStore::ValueID> _ids;
 };
+
+/** A read of these values: `write` is given a Writer. */
+template <typename Write>
+std::optional<std::string> readValues(const std::shared_ptr<ValueStore> &store,
+                                      std::vector<ValueStore::ValueID> ids,
+                                      Write &&write) {
+  ValueStore::Read read(store, ids);
+  Writer writer(read, ids);
+  write(writer);
+  return read.publish();
+}
 
 /** A recording recorded from here: what Recorder does from JS props. */
 class TestRecording : public Recording {
 public:
-  using Recording::layout;
+  using Recording::Recording;
 
-  Props props() { return Props(layout); }
+  Props props() { return Props(*this); }
 
   template <typename Cmd, typename... Args>
   void add(Props &props, Args &&...args) {
     auto command = std::make_unique<Cmd>(props, std::forward<Args>(args)...);
-    command->versionCell = props.version;
+    command->versionCells = std::exchange(props.versions, {});
     pushCommand(std::move(command));
   }
 
   void add(CommandType type) { pushCommand(std::make_unique<Command>(type)); }
 
   void openGroup(Props &props) {
-    auto group = std::make_unique<GroupCommand>();
-    group->read(props);
-    pushGroup(std::move(group));
+    auto &group = pushGroup();
+    group.read(props);
   }
 
-  void openGroup() { pushGroup(std::make_unique<GroupCommand>()); }
+  void openGroup() { pushGroup(); }
 
   void closeGroup() { popGroup(); }
 
@@ -122,18 +167,27 @@ public:
     add(CommandType::RestorePaint);
   }
 
-  /**
-   * A read of the shared values: `write` fills the block, and tells for each
-   * command it changed a property of.
-   */
+  /** A read of every value of the recording. */
   template <typename Write> void read(Write &&write) {
-    auto next = beginRead();
-    write(*next, [&](const Props &props) {
-      next->write(props.version, nextVersion());
-    });
-    endRead(std::move(next), std::nullopt, true);
+    readValues(store(), ids, std::forward<Write>(write));
   }
+
+  std::vector<ValueStore::ValueID> ids;
 };
+
+template <typename T> void Props::operator()(const char *name, Prop<T> &prop) {
+  auto it = _values.find(name);
+  if (it == _values.end()) {
+    return;
+  }
+  if (it->second.type() == typeid(Animated)) {
+    const auto id = ids.at(name);
+    versions.push_back(_recording.animate(prop, id, &typeTag<T>).version);
+    _recording.ids.push_back(id);
+  } else {
+    prop = std::any_cast<T>(it->second);
+  }
+}
 
 Props color(TestRecording &recording, SkColor value) {
   auto props = recording.props();
@@ -215,22 +269,18 @@ void testAnimatedValues() {
   expect(recording.isAnimated(), "a scene with shared values is animated");
   expect(!recording.isReady(), "no frame before the first read");
 
-  recording.read([&](ValueBlock &values, auto changed) {
-    values.write(paint.cell("color"), std::optional<SkColor>(SK_ColorRED));
-    values.write(shape.cell("x"), 0.0f);
-    changed(paint);
-    changed(shape);
+  recording.read([&](Writer &write) {
+    write(paint.ids["color"], std::optional<SkColor>(SK_ColorRED));
+    write(shape.ids["x"], 0.0f);
   });
   expect(recording.isReady(), "ready once every value was read");
   Raster raster;
   raster.draw(recording);
   expect(raster.at(5, 5) == SK_ColorRED, "the first read is drawn");
 
-  recording.read([&](ValueBlock &values, auto changed) {
-    values.write(paint.cell("color"), std::optional<SkColor>(SK_ColorBLUE));
-    values.write(shape.cell("x"), 20.0f);
-    changed(paint);
-    changed(shape);
+  recording.read([&](Writer &write) {
+    write(paint.ids["color"], std::optional<SkColor>(SK_ColorBLUE));
+    write(shape.ids["x"], 20.0f);
   });
   raster.draw(recording);
   expect(raster.at(5, 5) == SK_ColorWHITE, "the rectangle moved");
@@ -251,10 +301,8 @@ void testObjectSlot() {
   raster.draw(recording);
   expect(raster.at(5, 5) == SK_ColorWHITE, "an unbound slot draws nothing");
 
-  recording.read([&](ValueBlock &values, auto changed) {
-    values.bind(shape.cell("path"), std::make_shared<const SkPath>(
-                                        SkPath::Rect(SkRect::MakeWH(10, 10))));
-    changed(shape);
+  recording.read([&](Writer &write) {
+    write(shape.ids["path"], SkPath::Rect(SkRect::MakeWH(10, 10)));
   });
   raster.draw(recording);
   expect(raster.at(5, 5) == SK_ColorRED, "the bound path is drawn");
@@ -304,13 +352,13 @@ void testZIndex() {
     auto second = recording.props();
     second.animate("zIndex");
     addStack(recording, first, second);
-    recording.read([&](ValueBlock &values, auto) {
-      values.write(second.cell("zIndex"), std::optional<float>(0.0f));
+    recording.read([&](Writer &write) {
+      write(second.ids["zIndex"], std::optional<float>(0.0f));
     });
     raster.draw(recording);
     expect(raster.at(5, 5) == SK_ColorRED, "an animated z-index below");
-    recording.read([&](ValueBlock &values, auto) {
-      values.write(second.cell("zIndex"), std::optional<float>(3.0f));
+    recording.read([&](Writer &write) {
+      write(second.ids["zIndex"], std::optional<float>(3.0f));
     });
     raster.draw(recording);
     expect(raster.at(5, 5) == SK_ColorBLUE, "an animated z-index above");
@@ -330,10 +378,8 @@ void testDerivedObjects() {
   recording.add<RectCmd>(shape);
   recording.add(CommandType::RestorePaint);
 
-  recording.read([&](ValueBlock &values, auto changed) {
-    values.write(gradient.cell("end"), SkPoint::Make(10, 0));
-    changed(gradient);
-  });
+  recording.read(
+      [&](Writer &write) { write(gradient.ids["end"], SkPoint::Make(10, 0)); });
   Probe probe;
   probe.draw(recording);
   auto first = probe.shader;
@@ -342,16 +388,13 @@ void testDerivedObjects() {
   expect(probe.shader == first, "a replay reuses the gradient");
 
   // A read that changes nothing: the same values, the same version.
-  recording.read([&](ValueBlock &values, auto) {
-    values.write(gradient.cell("end"), SkPoint::Make(10, 0));
-  });
+  recording.read(
+      [&](Writer &write) { write(gradient.ids["end"], SkPoint::Make(10, 0)); });
   probe.draw(recording);
   expect(probe.shader == first, "an unchanged value keeps the gradient");
 
-  recording.read([&](ValueBlock &values, auto changed) {
-    values.write(gradient.cell("end"), SkPoint::Make(5, 0));
-    changed(gradient);
-  });
+  recording.read(
+      [&](Writer &write) { write(gradient.ids["end"], SkPoint::Make(5, 0)); });
   probe.draw(recording);
   expect(probe.shader != first, "a changed value rebuilds the gradient");
 
@@ -381,12 +424,10 @@ void testConcurrentReplays() {
   recording.add(CommandType::RestorePaint);
 
   const auto publish = [&](float x) {
-    recording.read([&](ValueBlock &values, auto changed) {
-      values.write(shape.cell("x"), x);
-      values.write(shape.cell("width"), std::optional<float>(x));
-      values.write(gradient.cell("end"), SkPoint::Make(x, 0));
-      changed(shape);
-      changed(gradient);
+    recording.read([&](Writer &write) {
+      write(shape.ids["x"], x);
+      write(shape.ids["width"], std::optional<float>(x));
+      write(gradient.ids["end"], SkPoint::Make(x, 0));
     });
   };
   publish(1);
@@ -416,6 +457,191 @@ void testConcurrentReplays() {
   expect(torn.load() == 0, "a replay never sees half of a read");
 }
 
+// Reads that overlap: a snapshot on the JS thread, the mapper on the UI one.
+void testOverlappingReads() {
+  TestRecording recording;
+  auto paint = color(recording, SK_ColorRED);
+  auto shape = rect(recording, 0, 0, 10);
+  shape.animate("x").animate("y");
+  recording.addRect(paint, shape);
+  const auto x = shape.ids["x"];
+  const auto y = shape.ids["y"];
+  recording.read([&](Writer &write) {
+    write(x, 0.0f);
+    write(y, 0.0f);
+  });
+  Probe probe;
+  {
+    ValueStore::Read older(recording.store(), std::vector{x, y});
+    Writer writeOlder(older, {x, y});
+    // It starts later, ends first, and changes x only.
+    readValues(recording.store(), {x}, [&](Writer &write) { write(x, 20.0f); });
+    writeOlder(x, 10.0f);
+    writeOlder(y, 30.0f);
+    older.publish();
+  }
+  probe.draw(recording);
+  expect(probe.rect.x() == 20.0f, "the read that started last wins");
+  expect(probe.rect.y() == 30.0f, "the values only one of them read stay");
+  {
+    ValueStore::Read older(recording.store(), std::vector{x, y});
+    Writer writeOlder(older, {x, y});
+    readValues(recording.store(), {x}, [&](Writer &write) { write(x, 20.0f); });
+    writeOlder(x, 5.0f);
+    writeOlder(y, 5.0f);
+    older.publish();
+  }
+  probe.draw(recording);
+  expect(probe.rect.x() == 20.0f && probe.rect.y() == 5.0f,
+         "even when it found the value unchanged");
+  {
+    ValueStore::Read dropped(recording.store(), std::vector{x});
+    Writer(dropped, {x})(x, 1.0f);
+  }
+  probe.draw(recording);
+  expect(probe.rect.x() == 20.0f, "a read that is not published is dropped");
+}
+
+void testFreedCells() {
+  auto store = std::make_shared<ValueStore>();
+  auto object = std::make_shared<int>(0);
+  const auto id = ValueStore::nextValueID();
+  {
+    ValueStore::CellRefs refs(store);
+    refs.add<std::vector<std::shared_ptr<int>>>(
+        id, &typeTag<std::vector<std::shared_ptr<int>>>);
+    readValues(store, {id}, [&](Writer &write) {
+      write(id, std::vector<std::shared_ptr<int>>{object});
+    });
+    expect(object.use_count() == 2, "the store holds the object");
+  }
+  expect(object.use_count() == 1 && store->cellCount() == 0,
+         "an object goes away with the last recording that reads it");
+
+  int32_t cell = -1;
+  {
+    ValueStore::CellRefs refs(store);
+    cell = refs.add<float>(id, &typeTag<float>).cell;
+    readValues(store, {id}, [&](Writer &write) { write(id, 7.0f); });
+  }
+  ValueStore::CellRefs refs(store);
+  const auto other = ValueStore::nextValueID();
+  const auto &reused = refs.add<float>(other, &typeTag<float>);
+  expect(reused.cell == cell, "the words of a freed cell are used again");
+  expect(store->values()->read<uint64_t>(reused.version) == 0,
+         "and hold no value for the next one");
+
+  // Freed while a read is still going to write to it.
+  auto late = std::make_unique<ValueStore::CellRefs>(store);
+  late->add<float>(id, &typeTag<float>);
+  {
+    ValueStore::Read read(store, std::vector<ValueStore::ValueID>{id});
+    late.reset();
+    Writer(read, {id})(id, 3.0f);
+    read.publish();
+    expect(store->cellCount() == 2, "a read keeps its cells until it is over");
+  }
+  expect(store->cellCount() == 1, "and frees them then");
+}
+
+// Commits, reads (some failing) and replays at once: a recording that is
+// ready never draws a value whose read failed, or half of a read. run.sh runs
+// this under the thread sanitizer.
+void testConcurrentCommits() {
+  auto store = std::make_shared<ValueStore>();
+  const auto x = ValueStore::nextValueID();
+  const auto size = ValueStore::nextValueID();
+  const auto record = [&]() {
+    auto recording = std::make_shared<TestRecording>(store);
+    auto paint = color(*recording, SK_ColorRED);
+    auto shape = recording->props();
+    shape.animate("x", x).animate("width", size);
+    shape.set("height", std::optional<float>(10.0f));
+    recording->addRect(paint, shape);
+    return recording;
+  };
+  std::mutex mutex;
+  auto current = record();
+  const auto reader = store->openReader({x, size});
+  const auto read = [&](int i) {
+    ValueStore::Read values(store, reader);
+    Writer write(values, {x, size});
+    const auto value = static_cast<float>(i % 90 + 1);
+    write(x, value);
+    if (i % 5 == 0) {
+      // Both fail together, as a bad shared value that drives both would.
+      write.fail(x);
+      write.fail(size);
+    } else {
+      write(size, std::optional<float>(value));
+    }
+    values.publish();
+  };
+  read(1);
+  std::atomic<bool> done{false};
+  std::atomic<int> torn{0};
+  std::atomic<int> replays{0};
+  std::thread renderThread([&]() {
+    Probe probe;
+    while (!done.load()) {
+      std::shared_ptr<TestRecording> recording;
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        recording = current;
+      }
+      if (recording->isReady()) {
+        probe.draw(*recording);
+        replays++;
+        if (probe.rect.width() < 1) {
+          torn++;
+        }
+      }
+    }
+  });
+  std::thread uiThread([&]() {
+    for (int i = 1; !done.load(); i++) {
+      read(i);
+    }
+  });
+  for (int i = 0; i < 5000; i++) {
+    auto next = record();
+    next->useCurrentValues();
+    std::lock_guard<std::mutex> lock(mutex);
+    current = std::move(next);
+  }
+  done = true;
+  renderThread.join();
+  uiThread.join();
+  expect(replays.load() > 0, "the replays ran");
+  expect(torn.load() == 0, "no replay without a value");
+  current.reset();
+  expect(store->cellCount() == 0, "every cell was freed");
+}
+
+// What keeps a replacement from pairing its image with an inherited null rect.
+void testImageDimensions() {
+  auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(10, 10));
+  surface->getCanvas()->clear(SK_ColorRED);
+  const std::optional<sk_sp<SkImage>> image = surface->makeImageSnapshot();
+  TestRecording recording;
+  auto none = recording.props();
+  expect(!ImageCmd(none).props.validationError(nullptr),
+         "a node without an image needs no dimensions");
+  auto bare = recording.props();
+  bare.set("image", image);
+  expect(ImageCmd(bare).props.validationError(nullptr) != nullptr,
+         "an image needs dimensions");
+  auto sized = recording.props();
+  sized.set("image", image).set("fit", std::string("fill"));
+  sized.set("rect", std::optional<SkRect>(SkRect::MakeWH(20, 20)));
+  expect(!ImageCmd(sized).props.validationError(nullptr),
+         "a rect gives an image its dimensions");
+  recording.add<ImageCmd>(sized);
+  Raster raster;
+  raster.draw(recording);
+  expect(raster.at(15, 15) == SK_ColorRED, "the image fills its rect");
+}
+
 } // namespace
 
 int main() {
@@ -425,6 +651,10 @@ int main() {
   testZIndex();
   testDerivedObjects();
   testConcurrentReplays();
+  testOverlappingReads();
+  testFreedCells();
+  testConcurrentCommits();
+  testImageDimensions();
   if (failures > 0) {
     return 1;
   }

@@ -315,13 +315,17 @@ struct RuntimeShaderImageFilterProps {
     reader("source", source);
     reader("uniforms", uniforms);
   }
+
+  const char *validationError(const ValueBlock *values) const {
+    const auto &inputs = uniforms.get(values);
+    return inputs ? uniformError(source.get(values), *inputs) : nullptr;
+  }
 };
 
 class RuntimeShaderImageFilterCmd : public Command {
-private:
+public:
   RuntimeShaderImageFilterProps props;
 
-public:
   template <typename Reader>
   explicit RuntimeShaderImageFilterCmd(Reader &reader)
       : Command(CommandType::PushImageFilter) {
