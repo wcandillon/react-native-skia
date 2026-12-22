@@ -228,6 +228,7 @@ struct Scene {
   jsi::Array values;
   jsi::Function update;
   double recordMicros;
+  double reader;
 };
 
 Scene record(jsi::Runtime &runtime, const jsi::Function &builder, int nodes,
@@ -239,11 +240,12 @@ Scene record(jsi::Runtime &runtime, const jsi::Function &builder, int nodes,
   auto scene =
       builder.call(runtime, object, nodes, animated, effects).asObject(runtime);
   const auto end = Clock::now();
+  const auto reader = recorder->openReader();
   return {
       std::move(recorder),
       scene.getProperty(runtime, "values").asObject(runtime).asArray(runtime),
       scene.getPropertyAsFunction(runtime, "update"),
-      std::chrono::duration<double, std::micro>(end - start).count()};
+      std::chrono::duration<double, std::micro>(end - start).count(), reader};
 }
 
 struct Result {
@@ -261,7 +263,9 @@ Result animate(jsi::Runtime &runtime, Scene &scene, int frames) {
     auto &update = frame < warmup ? discarded : result.update;
     auto &replay = frame < warmup ? discarded : result.replay;
     update.run([&] {
-      if (auto error = scene.recorder->readUpdates(runtime, scene.values)) {
+      if (auto error =
+              scene.recorder->readUpdates(runtime, scene.reader, scene.values)
+                  .error) {
         std::fprintf(stderr, "readUpdates: %s\n", error->c_str());
         std::exit(1);
       }
@@ -283,7 +287,7 @@ uint64_t checksum(jsi::Runtime &runtime, Scene &scene) {
   uint64_t hash = 1469598103934665603ull;
   for (int frame : {0, 7, 50}) {
     scene.update.call(runtime, frame);
-    scene.recorder->readUpdates(runtime, scene.values);
+    scene.recorder->readUpdates(runtime, scene.reader, scene.values);
     auto *canvas = surface->getCanvas();
     canvas->clear(SK_ColorWHITE);
     RNSkia::DrawingCtx ctx(canvas);

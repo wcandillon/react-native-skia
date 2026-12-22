@@ -276,6 +276,11 @@ public:
         runtime, reinterpret_cast<uint64_t>(dawnContext.getWGPUDevice().Get()));
   }
 
+  JSI_HOST_FUNCTION(CanvasStore) {
+    return JSICanvasStore::createCtor(getContext())(runtime, thisValue,
+                                                    arguments, count);
+  }
+
   JSI_HOST_FUNCTION(Recorder) {
     return JSIRecorder::createCtor(getContext())(runtime, thisValue, arguments,
                                                  count);
@@ -399,6 +404,8 @@ public:
     installHostMethod(runtime, prototype, "PictureRecorder",
                       &JsiSkApi::PictureRecorder);
     installHostMethod(runtime, prototype, "Color", &JsiSkApi::Color);
+    installHostMethod(runtime, prototype, "CanvasStore",
+                      &JsiSkApi::CanvasStore);
     installHostMethod(runtime, prototype, "Recorder", &JsiSkApi::Recorder);
     installGetter(runtime, prototype, "SVG", &JsiSkApi::getSVGFactory);
     installGetter(runtime, prototype, "Image", &JsiSkApi::getImageFactory);

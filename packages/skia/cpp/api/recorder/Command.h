@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -12,6 +14,7 @@
 
 #include "DrawingCtx.h"
 #include "ReplayCache.h"
+#include "ValueStore.h"
 #include "Values.h"
 
 namespace RNSkia {
@@ -78,14 +81,12 @@ inline bool isDrawingCommand(CommandType type) {
 class Command {
 public:
   const CommandType type;
-  /** The position of the command in its recording (see ReplayCache). */
-  uint32_t index = 0;
   /**
-   * The cell of the value block that holds the version of the animated
-   * properties of the command: a read gives it a new value whenever it
-   * changes one of them. -1 for a command without animated properties.
+   * Where the value block holds the versions of the animated properties of
+   * the command: a read that changes one of them gives it a version greater
+   * than any before. Empty for a command without animated properties.
    */
-  int32_t versionCell = -1;
+  std::vector<int32_t> versionCells;
 
   explicit Command(CommandType t) : type(t) {}
   virtual ~Command() = default;
@@ -162,6 +163,18 @@ public:
 
 protected:
   /**
+   * What the command keeps between replays, created empty the first time: a
+   * T, always the same one. Only for a replay that has the cache
+   * (DrawingCtx::hasCache).
+   */
+  template <typename T> T &entry() const {
+    if (_kept == nullptr) {
+      _kept = std::make_unique<T>();
+    }
+    return static_cast<T &>(*_kept);
+  }
+
+  /**
    * What a command builds from its properties (a shader, a filter, a blob),
    * kept from one replay to the next: `make` only runs again once a read
    * changed an animated property of the command, and never for a command
@@ -170,10 +183,10 @@ protected:
    */
   template <typename T, typename Make>
   T derive(DrawingCtx *ctx, Make &&make) const {
-    if (ctx->cache == nullptr) {
+    if (!ctx->hasCache) {
       return make();
     }
-    auto &derived = ctx->cache->entry<Derived<T>>(index);
+    auto &derived = entry<Derived<T>>();
     const auto current = version(ctx->values);
     if (!derived.valid || derived.version != current) {
       derived.object = make();
@@ -190,10 +203,10 @@ protected:
    */
   template <typename T, typename Input, typename Make>
   T derive(DrawingCtx *ctx, SkSpan<const Input> inputs, Make &&make) const {
-    if (ctx->cache == nullptr) {
+    if (!ctx->hasCache) {
       return make();
     }
-    auto &derived = ctx->cache->entry<DerivedFrom<T, Input>>(index);
+    auto &derived = entry<DerivedFrom<T, Input>>();
     const auto current = version(ctx->values);
     if (!derived.valid || derived.version != current ||
         !std::equal(inputs.begin(), inputs.end(), derived.inputs.begin(),
@@ -207,6 +220,8 @@ protected:
   }
 
 private:
+  mutable std::unique_ptr<ReplayCache::Entry> _kept;
+
   template <typename T> struct Derived : ReplayCache::Entry {
     T object{};
     uint64_t version = 0;
@@ -220,7 +235,11 @@ private:
   };
 
   uint64_t version(const ValueBlock *values) const {
-    return versionCell < 0 ? 0 : values->read<uint64_t>(versionCell);
+    uint64_t version = 0;
+    for (const auto cell : versionCells) {
+      version = std::max(version, values->read<uint64_t>(cell));
+    }
+    return version;
   }
 
   /** Replaces the two effects on top of a stack with their composition. */
@@ -242,12 +261,41 @@ private:
 
 /**
  * Played by the recording, which draws the groups among the children in the
- * order of their z-index.
+ * order of their z-index. It has everything its commands need: the recordings
+ * of a canvas share the groups of the nodes that did not change (see
+ * NodeStore).
  */
 class GroupCommand : public Command {
 public:
+  /** Whether an object that JS can change is as it was when recorded. */
+  using Source = std::function<bool()>;
+  using Check = std::function<bool(const ValueBlock *)>;
+
+  /** For the commands of the group itself, not of the groups in it. */
+  struct Resources {
+    explicit Resources(std::shared_ptr<ValueStore> store)
+        : cells(std::move(store)) {}
+    /** The values that drive the animated properties. */
+    ValueStore::CellRefs cells;
+    /** What the values have to satisfy (see Recording::useCurrentValues). */
+    // A deque: the recordings point to them.
+    std::deque<Check> checks;
+    std::vector<Source> sources;
+  };
+
   Prop<std::optional<float>> zIndex;
-  std::vector<std::unique_ptr<Command>> children;
+  std::vector<std::shared_ptr<Command>> children;
+  /** Only for a group that is animated or was recorded from sources. */
+  std::unique_ptr<Resources> resources;
+  /** Whether a property of the group, or of one in it, is animated. */
+  bool isAnimated = false;
+  /** Whether the group, or one in it, was recorded from sources. */
+  bool hasSources = false;
+
+  // On the JS thread only, which can change them once the group is recorded.
+  /** The last recording that has the group, when it is animated. */
+  uint64_t recordedIn = 0;
+
   /**
    * Whether the z-index of a child group is animated. The children are then
    * ordered at each replay; otherwise they were when the group was recorded
@@ -259,6 +307,37 @@ public:
 
   template <typename Reader> void read(Reader &reader) {
     reader("zIndex", zIndex);
+  }
+
+  /** Calls `visit` with each group in this one, itself included, for which
+   * `enter` is true, and that is in no group for which it is not. */
+  template <typename Enter, typename Visit>
+  void walk(const Enter &enter, const Visit &visit) {
+    if (!enter(*this)) {
+      return;
+    }
+    visit(*this);
+    for (const auto &child : children) {
+      if (child->type == CommandType::Group) {
+        static_cast<GroupCommand &>(*child).walk(enter, visit);
+      }
+    }
+  }
+
+  /** Whether the objects it was recorded from are as they were. */
+  bool isUpToDate() {
+    bool upToDate = true;
+    walk(
+        [&](const GroupCommand &group) { return upToDate && group.hasSources; },
+        [&](const GroupCommand &group) {
+          if (group.resources != nullptr) {
+            const auto &sources = group.resources->sources;
+            upToDate =
+                std::all_of(sources.begin(), sources.end(),
+                            [](const Source &source) { return source(); });
+          }
+        });
+    return upToDate;
   }
 };
 

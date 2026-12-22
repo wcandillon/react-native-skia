@@ -1,13 +1,11 @@
 #pragma once
 
 #include <algorithm>
-#include <atomic>
-#include <cstdint>
-#include <exception>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <jsi/jsi.h>
 
@@ -29,22 +27,26 @@ namespace RNSkia {
  * Records a scene from the JS props of the scene graph, on the JS thread,
  * and reads the shared values that drive it (see Variables). A view takes
  * ownership of the recording and replays it on a render thread (see
- * Recording); the Reanimated mapper reads the shared values into it
- * meanwhile.
+ * Recording); the Reanimated mapper reads the shared values into its value
+ * store meanwhile.
  */
 class Recorder : public Recording {
 private:
-  static double nextId() {
-    static std::atomic<uint64_t> counter{0};
-    return static_cast<double>(++counter);
-  }
-
   /** Records a command whose properties are read from the props of a node. */
   template <typename Cmd, typename... Args>
   void record(jsi::Runtime &runtime, const jsi::Object &props, Args &&...args) {
     JsiPropsReader reader(runtime, props, variables);
     auto command = std::make_unique<Cmd>(reader, std::forward<Args>(args)...);
-    command->versionCell = reader.version();
+    command->versionCells = reader.takeVersions();
+    // Only commands with interdependent animated props need a check. The
+    // command and its props stay at the same address for the recording.
+    if constexpr (requires { command->props.validationError(nullptr); }) {
+      if (!command->versionCells.empty()) {
+        addCheck([props = &command->props](const ValueBlock *values) {
+          return props->validationError(values) == nullptr;
+        });
+      }
+    }
     pushCommand(std::move(command));
   }
 
@@ -54,12 +56,32 @@ private:
 
 public:
   std::shared_ptr<RNSkPlatformContext> _context;
-  Variables variables{layout};
+  Variables variables{*this};
 
-  // Unique per recording. The Reanimated mapper tags its updates with it so a
-  // mapper that outlives its recording (stopMapper() is asynchronous) cannot
-  // write into the recording that replaced it.
-  const double id = nextId();
+  /**
+   * `store` and `nodes` are those of the canvas the recording is for: without
+   * them it has its own values, and shares no node.
+   */
+  explicit Recorder(std::shared_ptr<ValueStore> store = nullptr,
+                    std::shared_ptr<NodeStore> nodes = nullptr)
+      : Recording(std::move(store)), _nodes(std::move(nodes)) {
+    if (_nodes != nullptr) {
+      _number = _nodes->beginRecording();
+      setNumber(_number);
+    }
+  }
+
+  /**
+   * Registers the shared values of the recording, in the order of
+   * JSIRecorder.getSharedValues(), for readUpdates(); returns the ID of the
+   * reader. It reads them for the recordings that follow too.
+   */
+  double openReader() const { return store()->openReader(valueIDs()); }
+
+  /** Whether this reader reads the shared values of the recording, only. */
+  bool isReading(double readerId) const {
+    return store()->isReading(readerId, valueIDs());
+  }
 
   /**
    * Runs on whichever thread drops the last reference: the UI thread when a
@@ -221,18 +243,18 @@ public:
                const jsi::Array &shadows) {
     JsiPropsReader reader(runtime, props, variables);
     auto box = std::make_unique<BoxCmd>(reader);
-    // The box and its shadows are one command: one version cell for all of
-    // their properties, as record() gives a command.
-    auto version = reader.version();
+    // The box and its shadows are one command.
+    auto versions = reader.takeVersions();
     const auto shadowCount = shadows.size(runtime);
     box->shadows.reserve(shadowCount);
     for (size_t i = 0; i < shadowCount; i++) {
       auto shadow = shadows.getValueAtIndex(runtime, i).asObject(runtime);
-      JsiPropsReader shadowReader(runtime, shadow, variables, version);
+      JsiPropsReader shadowReader(runtime, shadow, variables);
       box->addShadow(shadowReader);
-      version = shadowReader.version();
+      const auto added = shadowReader.takeVersions();
+      versions.insert(versions.end(), added.begin(), added.end());
     }
-    box->versionCell = version;
+    box->versionCells = std::move(versions);
     pushCommand(std::move(box));
   }
 
@@ -304,43 +326,66 @@ public:
 
   void saveGroup(jsi::Runtime &runtime,
                  const jsi::Value *propsValue = nullptr) {
-    auto group = std::make_unique<GroupCommand>();
+    auto &group = pushGroup();
     if (propsValue != nullptr && propsValue->isObject()) {
       auto object = propsValue->asObject(runtime);
       JsiPropsReader reader(runtime, object, variables);
-      group->read(reader);
+      group.read(reader);
     }
-    pushGroup(std::move(group));
   }
 
-  void restoreGroup() { popGroup(); }
+  /** Returns the handle of the group for retain(), 0 without a NodeStore. */
+  double restoreGroup() {
+    const auto group = popGroup();
+    return group != nullptr && _nodes != nullptr ? _nodes->add(group) : 0;
+  }
+
+  /** See Recording::retain. */
+  bool retain(double *handles, size_t count) {
+    if (_nodes == nullptr) {
+      std::fill_n(handles, count, 0);
+      return count == 0;
+    }
+    return Recording::retain(*_nodes, handles, count);
+  }
 
   /**
-   * Reads the current value of each shared value, in slot order (the order
-   * of JSIRecorder.getSharedValues()), on the calling runtime, and publishes
-   * them in one step. The replays that start from there on (on whichever
-   * thread replays) draw with them: the caller never waits for a replay.
-   *
-   * A value that cannot be read (invalid for its prop) leaves that property
-   * as it was, and the recording is not ready before a read of every value
-   * succeeds. The error is returned once, for the caller to report (see
-   * Recording::endRead).
+   * To call once the recording is the one of the canvas: the next one takes
+   * the nodes that did not change from it. Nothing can be recorded after.
    */
-  std::optional<std::string> readUpdates(jsi::Runtime &runtime,
-                                         const jsi::Array &values) {
-    if (variables.empty()) {
-      return std::nullopt;
+  static void finish(const std::shared_ptr<Recorder> &recorder) {
+    // The recording lets go of the nodes: they hold it from here on.
+    if (const auto nodes = std::move(recorder->_nodes)) {
+      nodes->finishRecording(recorder->_number, recorder);
     }
-    auto next = beginRead();
+  }
+
+  struct ReadResult {
+    /** Whether the reader is one of the store. */
+    bool isKnown;
+    /** The error to report, once (see ValueStore::Read::publish). */
     std::optional<std::string> error;
-    const auto count = std::min(values.size(runtime), variables.size());
-    for (size_t slot = 0; slot < count; slot++) {
-      auto sharedValue =
-          values.getValueAtIndex(runtime, slot).asObject(runtime);
-      readSlot(runtime, slot, sharedValue, *next, error);
+  };
+
+  /**
+   * Reads the current value of each shared value of a reader, passed in its
+   * order, on the calling runtime, and publishes them in one step. The
+   * replays that start from there on (on whichever thread replays) draw with
+   * them: the caller never waits for a replay.
+   */
+  ReadResult readUpdates(jsi::Runtime &runtime, double readerId,
+                         const jsi::Array &values) {
+    ValueStore::Read read(store(), readerId);
+    if (!read.isKnown()) {
+      return {false, std::nullopt};
     }
-    return endRead(std::move(next), std::move(error),
-                   count == variables.size());
+    const auto count = std::min(read.size(), values.size(runtime));
+    for (size_t i = 0; i < count; i++) {
+      readSharedValue(runtime,
+                      values.getValueAtIndex(runtime, i).asObject(runtime),
+                      read, i);
+    }
+    return {true, read.publish()};
   }
 
   /**
@@ -351,74 +396,20 @@ public:
    * values from the mapper instead. Errors as readUpdates().
    */
   std::optional<std::string> readSharedValues(jsi::Runtime &runtime) {
-    // getSharedValues() takes every shared value at once, and only then can
-    // a mapper read them: returning here keeps the two reads from ever
-    // running on the same recording, where the read published last would
-    // undo the other one (each publishes a whole block).
-    if (variables.empty() || variables.sharedValue(0) == nullptr) {
+    const auto &sharedValues = variables.sharedValues();
+    if (sharedValues.empty()) {
       return std::nullopt;
     }
-    auto next = beginRead();
-    std::optional<std::string> error;
-    for (size_t slot = 0; slot < variables.size(); slot++) {
-      readSlot(runtime, slot, *variables.sharedValue(slot), *next, error);
+    ValueStore::Read read(store(), variables.valueIDs());
+    for (size_t i = 0; i < sharedValues.size(); i++) {
+      readSharedValue(runtime, sharedValues[i], read, i);
     }
-    return endRead(std::move(next), std::move(error), true);
+    return read.publish();
   }
 
 private:
-  /**
-   * Reads one shared value, once, and writes it through the bindings of its
-   * slot into `next`. A binding that throws (a value invalid for its prop)
-   * writes nothing; the others of the slot still run. `error` keeps the first
-   * failure.
-   */
-  void readSlot(jsi::Runtime &runtime, size_t slot,
-                const jsi::Object &sharedValue, ValueBlock &next,
-                std::optional<std::string> &error) {
-    const auto fail = [&error](const std::exception &failure) {
-      if (!error) {
-        error = failure.what();
-      }
-    };
-    jsi::Value value;
-    try {
-      value = sharedValue.getProperty(runtime, "value");
-    } catch (const std::exception &failure) {
-      fail(failure);
-      return;
-    }
-    for (const auto &binding : variables.bindings(slot)) {
-      try {
-        if (!binding.hasKey) {
-          if (binding.write(runtime, value, next, binding.cell)) {
-            next.write(binding.version, nextVersion());
-          }
-          continue;
-        }
-        // A selector reads one key of the object the shared value holds, and
-        // writes nothing while the object does not have a value for it.
-        if (!value.isObject()) {
-          continue;
-        }
-        auto object = value.asObject(runtime);
-        if (!object.hasProperty(runtime, binding.key.c_str())) {
-          continue;
-        }
-        auto selected = object.getProperty(runtime, binding.key.c_str());
-        if (selected.isUndefined() || selected.isNull() ||
-            (selected.isObject() &&
-             selected.asObject(runtime).isFunction(runtime))) {
-          continue;
-        }
-        if (binding.write(runtime, selected, next, binding.cell)) {
-          next.write(binding.version, nextVersion());
-        }
-      } catch (const std::exception &failure) {
-        fail(failure);
-      }
-    }
-  }
+  std::shared_ptr<NodeStore> _nodes;
+  uint64_t _number = 0;
 };
 
 } // namespace RNSkia
