@@ -114,15 +114,15 @@ export interface ISkiaViewApi {
   ) => void;
   requestRedraw: (nativeId: number) => void;
   /**
-   * Reads the shared values into the recording held for the view and
-   * schedules a redraw. Native only; called from a worklet on every frame.
-   * Until the view registers, the recording is queued for it and kept
-   * current all the same. Ignored when the recording `recorderId` is neither
-   * held by the view nor queued for it.
+   * Reads the shared values into the value store of the recording held for
+   * the view and schedules a redraw. Native only; called from a worklet on
+   * every frame. Until the view registers, the recording is queued for it and
+   * kept current all the same. `readerId` and the order of the values are
+   * those of `JSIRecorder.openReader()`; ignored for another value store.
    */
   applyUpdates: (
     nativeId: number,
-    recorderId: number,
+    readerId: number,
     values: SharedValue<unknown>[]
   ) => void;
   /**

@@ -224,23 +224,23 @@ public:
   /**
    Reads the given shared values into the recording held for the view and
    schedules a redraw. Called from the Reanimated mapper on every frame; the
-   only things crossing runtimes are the view id, the recording id and the
-   shared values. The recording is either owned by the view or, until the
-   view registers, queued for it in the registry. Updates for a recording
-   that is neither (a stale mapper, a view that has been torn down) are
-   ignored.
+   only things crossing runtimes are the view id, the reader id (see
+   ValueStore::openReader) and the shared values. The recording is either
+   owned by the view or, until the view registers, queued for it in the
+   registry. Updates from a reader its value store does not know (a stale
+   mapper), or for a view that has been torn down, are ignored.
    */
   JSI_HOST_FUNCTION(applyUpdates) {
     if (count != 3 || !arguments[0].isNumber() || !arguments[1].isNumber() ||
         !arguments[2].isObject() ||
         !arguments[2].asObject(runtime).isArray(runtime)) {
       _platformContext->raiseError(
-          "applyUpdates: expected (nativeId: number, recorderId: number, "
+          "applyUpdates: expected (nativeId: number, readerId: number, "
           "values: SharedValue[])");
       return jsi::Value::undefined();
     }
     int nativeId = arguments[0].asNumber();
-    auto recorderId = arguments[1].asNumber();
+    auto readerId = arguments[1].asNumber();
     auto values = arguments[2].asObject(runtime).asArray(runtime);
     std::shared_ptr<RNSkView> view;
     ViewRegistry::getInstance().withExistingViewInfo(
@@ -259,7 +259,7 @@ public:
           auto it = info->props.find("recorder");
           if (it != info->props.end() && it->second.isRecorder()) {
             RNSkGraphiteProducer::applyUpdatesTo(it->second.getRecorder(),
-                                                 runtime, recorderId, values);
+                                                 runtime, readerId, values);
           }
         });
     if (view == nullptr) {
@@ -267,7 +267,7 @@ public:
     }
     // Outside the registry lock: the update must not hold up the commits
     // and registrations of other views. The view schedules its own frame.
-    view->applyUpdates(runtime, recorderId, values);
+    view->applyUpdates(runtime, readerId, values);
     return jsi::Value::undefined();
   }
 

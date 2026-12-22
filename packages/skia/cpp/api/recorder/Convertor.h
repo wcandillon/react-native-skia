@@ -6,8 +6,9 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <type_traits>
+#include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -39,6 +40,8 @@
 
 #include "DataTypes.h"
 #include "PropTypes.h"
+#include "RNRecording.h"
+#include "ValueStore.h"
 #include "Values.h"
 
 #include <jsi/jsi.h>
@@ -56,7 +59,7 @@ T getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value);
  * takes a table entry and an update creates no closure.
  */
 using ValueWriter = bool (*)(jsi::Runtime &runtime, const jsi::Value &value,
-                             ValueBlock &values, int32_t cell);
+                             ValueBlock &values, int32_t cell, bool isWritten);
 
 /**
  * Whether two values of a type can be compared: with ==, where the type and,
@@ -98,7 +101,7 @@ template <typename T> struct OptionalOf<std::optional<T>> {
  * be unset is unset by null or undefined, and any other value must be valid:
  * a recorded prop that cannot be read is dropped (makeOptionalPropertyValue),
  * but an update that cannot be read must fail, so that the property keeps
- * its last valid value (see Recorder::readSlot).
+ * its last valid value (see readSharedValue).
  */
 template <typename T>
 T readAnimatedValue(jsi::Runtime &runtime, const jsi::Value &value) {
@@ -115,13 +118,15 @@ T readAnimatedValue(jsi::Runtime &runtime, const jsi::Value &value) {
 /**
  * Returns whether the value written differs from the one the cell held, for
  * what a command derived from the previous one (see Command::derive).
+ * `isWritten` tells whether it held one.
  */
 template <typename T>
 bool writeValue(jsi::Runtime &runtime, const jsi::Value &value,
-                ValueBlock &values, int32_t cell) {
+                ValueBlock &values, int32_t cell, bool isWritten) {
   if constexpr (Prop<T>::kNumeric) {
     const T converted = readAnimatedValue<T>(runtime, value);
-    const bool changed = differs(values.template read<T>(cell), converted);
+    const bool changed =
+        !isWritten || differs(values.template read<T>(cell), converted);
     values.write(cell, converted);
     return changed;
   } else {
@@ -135,115 +140,87 @@ bool writeValue(jsi::Runtime &runtime, const jsi::Value &value,
 }
 
 /**
- * Copies the value of a cell of one block into a cell of another, for two
- * properties of the same type: what a recording takes from the one it
- * replaces (see Recorder::inheritValues). A plain function per value type,
- * like ValueWriter.
+ * The IDs a value store knows shared values by. A shared value is told by
+ * its identity, for which JSI has no hash: a WeakMap of the runtime, which
+ * JS makes and passes to each recorder (see Container.native.ts), holds the
+ * ID of every shared value seen, for as long as the shared value lives.
  */
-using ValueCopier = void (*)(const ValueBlock &from, int32_t fromCell,
-                             ValueBlock &to, int32_t toCell);
+class SharedValueIDs {
+public:
+  explicit SharedValueIDs(jsi::Runtime &runtime)
+      : SharedValueIDs(runtime, runtime.global()
+                                    .getPropertyAsFunction(runtime, "WeakMap")
+                                    .callAsConstructor(runtime)
+                                    .asObject(runtime)) {}
 
-template <typename T>
-void copyValue(const ValueBlock &from, int32_t fromCell, ValueBlock &to,
-               int32_t toCell) {
-  if constexpr (Prop<T>::kNumeric) {
-    to.write(toCell, from.template read<T>(fromCell));
-  } else {
-    to.bind(toCell, from, fromCell);
+  SharedValueIDs(jsi::Runtime &runtime, jsi::Object map)
+      : _map(std::move(map)), _get(_map.getPropertyAsFunction(runtime, "get")),
+        _set(_map.getPropertyAsFunction(runtime, "set")) {}
+
+  ValueStore::ValueID idOf(jsi::Runtime &runtime,
+                           const jsi::Object &sharedValue) {
+    const auto known = _get.callWithThis(runtime, _map, sharedValue);
+    if (known.isNumber()) {
+      return static_cast<ValueStore::ValueID>(known.asNumber());
+    }
+    const auto id = ValueStore::nextValueID();
+    _set.callWithThis(runtime, _map, sharedValue, static_cast<double>(id));
+    return id;
   }
-}
 
-/** What an update writes for a shared value: one entry per animated prop. */
-struct Binding {
-  ValueWriter write;
-  /** Copies the cell from the block of another recording. */
-  ValueCopier copy;
-  /** The cell of the property in the value block (see Prop). */
-  int32_t cell;
-  /** The cell of the version of the command (see Command::versionCell). */
-  int32_t version;
-  /**
-   * For a selector ({__sv, __key}): the key of the object the shared value
-   * holds that the property reads.
-   */
-  bool hasKey;
-  std::string key;
-
-  // The writer identifies the converted type. A selector for the empty
-  // string is distinct from a binding of the shared value itself.
-  struct Key {
-    ValueWriter type;
-    std::optional<std::string_view> selector;
-    bool operator==(const Key &) const = default;
-    struct Hash {
-      size_t operator()(const Key &k) const {
-        return std::hash<ValueWriter>{}(k.type) ^
-               std::hash<decltype(k.selector)>{}(k.selector);
-      }
-    };
-  };
-
-  Key bindingKey() const {
-    return {write,
-            hasKey ? std::optional<std::string_view>(key) : std::nullopt};
-  }
+private:
+  jsi::Object _map;
+  jsi::Function _get;
+  jsi::Function _set;
 };
 
 /**
- * The shared values a recording reads. Each one gets a slot, in the order
- * they are first seen while recording, and the bindings that write its value
- * into the cells of the animated properties. JSIRecorder.getSharedValues()
- * hands the slot order to JS, and the Reanimated mapper passes the values
- * back in that order (see Recorder::readUpdates).
+ * The shared values a recording reads, in the order they are first seen while
+ * recording. JSIRecorder.getSharedValues() hands that order to JS, and the
+ * Reanimated mapper passes the values back in it (see readSharedValues).
  *
- * Recording only registers the bindings; no value is read. On the recording
- * (JS) runtime, reading a Reanimated 4 shared value is a blocking round trip
- * to the UI thread, and reading a picture held by one wraps it for this
- * runtime: the values are read where they live, by the mapper (see
+ * Recording only takes cells in the value store; no value is read. On the
+ * recording (JS) runtime, reading a Reanimated 4 shared value is a blocking
+ * round trip to the UI thread, and reading a picture held by one wraps it for
+ * this runtime: the values are read where they live, by the mapper (see
  * Container.native.ts), or once on the JS thread for a recording played
  * there (Recorder::readSharedValues).
  *
- * The shared values themselves, and the Map that finds their slot, are
- * objects of the recording runtime and are only kept until getSharedValues()
- * takes them, on the JS thread: the recording lives on in the view, on other
- * threads, without them.
+ * The shared values themselves are objects of the recording runtime and are
+ * only kept until getSharedValues() takes them, on the JS thread: the
+ * recording lives on in the view, on other threads, without them.
  */
 class Variables {
 public:
-  /** `layout` is the value block the animated properties get a cell in. */
-  explicit Variables(ValueBlock &layout) : _layout(layout) {}
+  explicit Variables(Recording &recording) : _recording(recording) {}
+
+  /** The IDs shared by the recordings of a canvas. Before recording. */
+  void setIDs(SharedValueIDs ids) { _ids.emplace(std::move(ids)); }
 
   /**
    * Makes `sharedValue` (or the key of it a selector reads) drive `prop`.
-   * `version` is the version cell of the command the property belongs to,
-   * reserved here for its first animated property (-1 until then).
+   * Adds where its version is to `versions` (see Command::versionCells).
    */
   template <typename T>
   void bind(jsi::Runtime &runtime, const jsi::Object &sharedValue,
-            Prop<T> &prop, int32_t &version, const std::string *key = nullptr) {
-    // The slot first: it throws once the shared values have been taken.
-    auto slot = slotFor(runtime, sharedValue);
-    if (version < 0) {
-      version = _layout.allocate<uint64_t>(0);
-    }
-    _bindings[slot].push_back({&writeValue<T>, &copyValue<T>,
-                               prop.animate(_layout), version, key != nullptr,
-                               key != nullptr ? *key : std::string()});
+            Prop<T> &prop, std::vector<int32_t> &versions,
+            const std::string *key = nullptr) {
+    const auto id = add(runtime, sharedValue);
+    const ValueWriter writer = &writeValue<T>;
+    const auto &cell = _recording.animate(
+        prop, id, reinterpret_cast<ValueStore::CellType>(writer), key);
+    versions.push_back(cell.version);
   }
 
-  bool empty() const { return _bindings.empty(); }
-  size_t size() const { return _bindings.size(); }
+  bool empty() const { return _valueIDs.empty(); }
 
-  const std::vector<Binding> &bindings(size_t slot) const {
-    return _bindings[slot];
-  }
+  /** The IDs of the shared values, in order. */
+  const std::vector<ValueStore::ValueID> &valueIDs() const { return _valueIDs; }
 
-  /** The shared value of a slot, or nullptr once they have been let go of. */
-  const jsi::Object *sharedValue(size_t slot) const {
-    return slot < _sharedValues.size() ? &_sharedValues[slot] : nullptr;
-  }
+  /** The shared values in order; empty once they have been let go of. */
+  const std::vector<jsi::Object> &sharedValues() const { return _sharedValues; }
 
-  /** The shared values in slot order; this lets go of them. */
+  /** The shared values in order; this lets go of them. */
   jsi::Array takeSharedValues(jsi::Runtime &runtime) {
     auto array = jsi::Array(runtime, _sharedValues.size());
     for (size_t i = 0; i < _sharedValues.size(); i++) {
@@ -256,59 +233,91 @@ public:
   /** Lets go of the shared values without reading them (JS thread). */
   void releaseSharedValues() {
     _sharedValues.clear();
-    _slots.reset();
+    _ids.reset();
   }
 
 private:
-  /**
-   * The slot of a shared value, given on its first sight. The shared values
-   * are keyed by identity in a Map of the recording runtime: JSI has no
-   * identity hash of its own, and comparing against every shared value seen
-   * so far would make recording quadratic in their number.
-   */
-  size_t slotFor(jsi::Runtime &runtime, const jsi::Object &sharedValue) {
-    if (_sharedValues.size() != _bindings.size()) {
-      // takeSharedValues() let go of the shared values: a new one could not
-      // get the slot its bindings would be filed under.
+  ValueStore::ValueID add(jsi::Runtime &runtime,
+                          const jsi::Object &sharedValue) {
+    if (_sharedValues.size() != _valueIDs.size()) {
+      // takeSharedValues() let go of the shared values: nothing would read a
+      // new one.
       throw std::runtime_error(
           "Cannot record a shared value after getSharedValues()");
     }
-    if (!_slots) {
-      _slots.emplace(runtime);
+    if (!_ids) {
+      _ids.emplace(runtime);
     }
-    auto slot = _slots->get.callWithThis(runtime, _slots->map, sharedValue);
-    if (slot.isNumber()) {
-      return static_cast<size_t>(slot.asNumber());
+    const auto id = _ids->idOf(runtime, sharedValue);
+    if (_seen.insert(id).second) {
+      _sharedValues.push_back(
+          jsi::Value(runtime, sharedValue).getObject(runtime));
+      _valueIDs.push_back(id);
     }
-    auto index = _sharedValues.size();
-    _slots->set.callWithThis(runtime, _slots->map, sharedValue,
-                             static_cast<double>(index));
-    _sharedValues.push_back(
-        jsi::Value(runtime, sharedValue).getObject(runtime));
-    _bindings.emplace_back();
-    return index;
+    return id;
   }
 
-  /** A Map from shared value to slot, with its get and set. */
-  struct Slots {
-    explicit Slots(jsi::Runtime &runtime)
-        : map(runtime.global()
-                  .getPropertyAsFunction(runtime, "Map")
-                  .callAsConstructor(runtime)
-                  .asObject(runtime)),
-          get(map.getPropertyAsFunction(runtime, "get")),
-          set(map.getPropertyAsFunction(runtime, "set")) {}
-
-    jsi::Object map;
-    jsi::Function get;
-    jsi::Function set;
-  };
-
-  ValueBlock &_layout;
+  Recording &_recording;
+  std::optional<SharedValueIDs> _ids;
   std::vector<jsi::Object> _sharedValues;
-  std::optional<Slots> _slots;
-  std::vector<std::vector<Binding>> _bindings;
+  std::vector<ValueStore::ValueID> _valueIDs;
+  std::unordered_set<ValueStore::ValueID> _seen;
 };
+
+/**
+ * Reads one shared value, once, and writes it to its cells, those of the
+ * value at `index` in `read`. A cell the value is not valid for is left as it
+ * was; the others are still written.
+ */
+inline void readSharedValue(jsi::Runtime &runtime,
+                            const jsi::Object &sharedValue,
+                            ValueStore::Read &read, size_t index) {
+  auto entries = read.entries(index);
+  jsi::Value value;
+  try {
+    value = sharedValue.getProperty(runtime, "value");
+  } catch (const std::exception &failure) {
+    for (auto &entry : entries) {
+      read.onFailed(entry, failure.what());
+    }
+    return;
+  }
+  for (auto &entry : entries) {
+    const auto &cell = *entry.cell;
+    const auto write = [&](const jsi::Value &written) {
+      const auto writer = reinterpret_cast<ValueWriter>(cell.type);
+      read.onRead(entry, writer(runtime, written, read.block(), cell.cell,
+                                read.isWritten(entry)));
+    };
+    try {
+      if (!cell.key) {
+        write(value);
+        continue;
+      }
+      // A selector reads one key of the object the shared value holds, and
+      // writes nothing while the object does not have a value for it.
+      if (!value.isObject()) {
+        read.onMissing(entry);
+        continue;
+      }
+      auto object = value.asObject(runtime);
+      if (!object.hasProperty(runtime, cell.key->c_str())) {
+        read.onMissing(entry);
+        continue;
+      }
+      auto selected = object.getProperty(runtime, cell.key->c_str());
+      if (selected.isUndefined() || selected.isNull() ||
+          (selected.isObject() &&
+           selected.asObject(runtime).isFunction(runtime))) {
+        read.onMissing(entry);
+        continue;
+      }
+      write(selected);
+    } catch (const std::exception &failure) {
+      read.onFailed(entry, failure.what());
+    }
+  }
+}
 
 inline bool isSharedValue(jsi::Runtime &runtime, const jsi::Value &value) {
   return value.isObject() &&
@@ -349,13 +358,13 @@ inline bool isSelector(jsi::Runtime &runtime, const jsi::Value &prop,
 
 /**
  * Records a property: its value, converted here, or, for a shared value (or
- * a selector of one), a binding that writes the value into the cell of the
- * property at each update. No shared value is read here (see Variables).
+ * a selector of one), the cell of the value store that its value is read
+ * from at replay. No shared value is read here (see Variables).
  */
 template <typename T>
 void convertProperty(jsi::Runtime &runtime, const jsi::Object &object,
                      const char *propertyName, Prop<T> &target,
-                     Variables &variables, int32_t &version) {
+                     Variables &variables, std::vector<int32_t> &versions) {
   if (!object.hasProperty(runtime, propertyName)) {
     return;
   }
@@ -363,11 +372,11 @@ void convertProperty(jsi::Runtime &runtime, const jsi::Object &object,
   std::optional<jsi::Object> selected;
   std::string key;
   if (isSelector(runtime, prop, selected, key)) {
-    variables.bind(runtime, *selected, target, version, &key);
+    variables.bind(runtime, *selected, target, versions, &key);
     return;
   }
   if (isSharedValue(runtime, prop)) {
-    variables.bind(runtime, prop.asObject(runtime), target, version);
+    variables.bind(runtime, prop.asObject(runtime), target, versions);
     return;
   }
   target = getPropertyValue<T>(runtime, prop);
@@ -384,31 +393,18 @@ public:
                  Variables &variables)
       : _runtime(runtime), _props(props), _variables(variables) {}
 
-  /**
-   * A reader whose properties share the version cell `version` (-1 for none
-   * yet): for a command read from several props objects (Box and its
-   * shadows).
-   */
-  JsiPropsReader(jsi::Runtime &runtime, const jsi::Object &props,
-                 Variables &variables, int32_t version)
-      : _runtime(runtime), _props(props), _variables(variables),
-        _version(version) {}
-
   template <typename T> void operator()(const char *name, Prop<T> &prop) {
-    convertProperty(_runtime, _props, name, prop, _variables, _version);
+    convertProperty(_runtime, _props, name, prop, _variables, _versions);
   }
 
-  /**
-   * The version cell of the properties read, for the command they belong to
-   * (see Command::versionCell): -1 when none of them is animated.
-   */
-  int32_t version() const { return _version; }
+  /** The versions of the properties read (see Command::versionCells). */
+  std::vector<int32_t> takeVersions() { return std::move(_versions); }
 
 private:
   jsi::Runtime &_runtime;
   const jsi::Object &_props;
   Variables &_variables;
-  int32_t _version = -1;
+  std::vector<int32_t> _versions;
 };
 
 // Base property value getter implementations

@@ -16,6 +16,33 @@ namespace RNSkia {
 namespace jsi = facebook::jsi;
 
 /**
+ * The JS handle on the value store of a canvas, which the container keeps
+ * from one recording to the next.
+ */
+class JSIValueStore
+    : public JsiSkWrappingSharedPtrNativeObject<JSIValueStore, ValueStore> {
+public:
+  static constexpr const char *CLASS_NAME = "ValueStore";
+
+  explicit JSIValueStore(std::shared_ptr<RNSkPlatformContext> context)
+      : JsiSkWrappingSharedPtrNativeObject<JSIValueStore, ValueStore>(
+            std::move(context), std::make_shared<ValueStore>()) {}
+
+  static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
+    installCommon(runtime, prototype);
+  }
+
+  size_t getMemoryPressure() override { return kMinMemoryPressure; }
+
+  static const jsi::HostFunctionType
+  createCtor(std::shared_ptr<RNSkPlatformContext> context) {
+    return JSI_HOST_FUNCTION_LAMBDA {
+      return makeJsiObject(runtime, std::make_shared<JSIValueStore>(context));
+    };
+  }
+};
+
+/**
  * The JS handle on a recording. The scene graph visitor records through it
  * on the JS thread; the handle is then either passed to the view, which takes
  * ownership of the recording (SkiaViewApi.setJSIProperty), or played into a
@@ -26,9 +53,10 @@ class JSIRecorder
 public:
   static constexpr const char *CLASS_NAME = "Recorder";
 
-  explicit JSIRecorder(std::shared_ptr<RNSkPlatformContext> context)
+  explicit JSIRecorder(std::shared_ptr<RNSkPlatformContext> context,
+                       std::shared_ptr<ValueStore> store = nullptr)
       : JsiSkWrappingSharedPtrNativeObject<JSIRecorder, Recorder>(
-            std::move(context), std::make_shared<Recorder>()) {
+            std::move(context), std::make_shared<Recorder>(std::move(store))) {
     getObject()->_context = getContext();
   }
 
@@ -98,32 +126,14 @@ public:
     return getObject()->variables.takeSharedValues(runtime);
   }
 
-  JSI_HOST_FUNCTION(getID) { return jsi::Value(getObject()->id); }
+  /** See Recording::useCurrentValues. */
+  JSI_HOST_FUNCTION(useCurrentValues) {
+    return jsi::Value(getObject()->useCurrentValues());
+  }
 
-  /**
-   * (recorderId, slots): the recording this one replaces in its view, and
-   * for each shared value of this one, in the order of getSharedValues(),
-   * its index among the shared values of that recording, or -1 (see
-   * Recorder::setPredecessor).
-   */
-  JSI_HOST_FUNCTION(setPredecessor) {
-    if (count != 2 || !arguments[0].isNumber() || !arguments[1].isObject() ||
-        !arguments[1].asObject(runtime).isArray(runtime)) {
-      throw jsi::JSError(runtime,
-                         "setPredecessor: expected (recorderId: number, slots: "
-                         "number[])");
-    }
-    auto array = arguments[1].asObject(runtime).asArray(runtime);
-    const auto size = array.size(runtime);
-    std::vector<int32_t> slots;
-    slots.reserve(size);
-    for (size_t i = 0; i < size; i++) {
-      const auto slot = array.getValueAtIndex(runtime, i);
-      slots.push_back(slot.isNumber() ? static_cast<int32_t>(slot.asNumber())
-                                      : -1);
-    }
-    getObject()->setPredecessor(arguments[0].asNumber(), std::move(slots));
-    return jsi::Value::undefined();
+  /** See Recorder::openReader. */
+  JSI_HOST_FUNCTION(openReader) {
+    return jsi::Value(getObject()->openReader());
   }
 
   JSI_HOST_FUNCTION(saveGroup) {
@@ -383,9 +393,10 @@ public:
                       &JSIRecorder::makePicture);
     installHostMethod(runtime, prototype, "getSharedValues",
                       &JSIRecorder::getSharedValues);
-    installHostMethod(runtime, prototype, "getID", &JSIRecorder::getID);
-    installHostMethod(runtime, prototype, "setPredecessor",
-                      &JSIRecorder::setPredecessor);
+    installHostMethod(runtime, prototype, "useCurrentValues",
+                      &JSIRecorder::useCurrentValues);
+    installHostMethod(runtime, prototype, "openReader",
+                      &JSIRecorder::openReader);
   }
 
   // The recorder itself is a small command list. The resources it references
@@ -400,8 +411,18 @@ public:
   static const jsi::HostFunctionType
   createCtor(std::shared_ptr<RNSkPlatformContext> context) {
     return JSI_HOST_FUNCTION_LAMBDA {
-      // Return the newly constructed object
-      auto recorder = std::make_shared<JSIRecorder>(std::move(context));
+      // (store?, ids?): the value store of the canvas the recording is for,
+      // and the WeakMap its shared values get their IDs from. A recording
+      // played on its own needs neither.
+      std::shared_ptr<ValueStore> store;
+      if (count > 0 && arguments[0].isObject()) {
+        store = getJsiObject<JSIValueStore>(runtime, arguments[0])->getObject();
+      }
+      auto recorder = std::make_shared<JSIRecorder>(context, std::move(store));
+      if (count > 1 && arguments[1].isObject()) {
+        recorder->getObject()->variables.setIDs(
+            SharedValueIDs(runtime, arguments[1].asObject(runtime)));
+      }
       return makeJsiObject(runtime, std::move(recorder));
     };
   }
