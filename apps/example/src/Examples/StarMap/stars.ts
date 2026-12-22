@@ -56,7 +56,7 @@ const createStars = (count: number, seed: number, size: number) => {
 };
 
 /** The stars the black hole bends. */
-export const STARS = createStars(800, 7, 1);
+export const STARS = createStars(600, 7, 1);
 
 /** Smaller and fainter ones behind, which never move. */
-export const DUST = createStars(1700, 11, 0.6);
+export const DUST = createStars(1900, 11, 0.6);

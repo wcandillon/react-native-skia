@@ -9,10 +9,14 @@ import {
   Fill,
   Group,
   RadialGradient,
+  Text as SkiaText,
+  useFont,
   vec,
 } from "react-native-skia";
 
 import { DUST, STARS } from "./stars";
+
+const FONT = require("../../assets/SF-Mono-Semibold.otf");
 
 const REACH = 60;
 const HOLE = 24;
@@ -99,13 +103,67 @@ const BlackHole = ({ finger }: Pick<GalaxyProps, "finger">) => (
   </>
 );
 
-// Where the black hole is on this frame: under the finger, or on a slow orbit
-// while nothing touches the screen.
-const useFinger = (width: number, height: number) => {
+interface Spark {
+  id: number;
+  x: number;
+  y: number;
+  angle: number;
+  speed: number;
+  born: number;
+}
+
+const SPARK_LIFE = 700;
+const SPARK_EVERY = 24;
+
+// Each spark is a component that mounts, moves, and unmounts.
+const Sparks = ({ sparks, now }: { sparks: Spark[]; now: number }) =>
+  sparks.map(({ id, x, y, angle, speed, born }) => {
+    const age = (now - born) / SPARK_LIFE;
+    const distance = HOLE + speed * (1 - (1 - age) ** 2);
+    return (
+      <Circle
+        key={id}
+        cx={x + Math.cos(angle + age) * distance}
+        cy={y + Math.sin(angle + age) * distance}
+        r={2.4 * (1 - age)}
+        color={id % 3 === 0 ? "#fff1d6" : "#ffab57"}
+      />
+    );
+  });
+
+interface Frame {
+  commit: number;
+  now: number;
+  finger: SkPoint;
+  sparks: Spark[];
+}
+
+const nextFrame = (from: Frame, now: number, finger: SkPoint): Frame => {
+  const sparks = from.sparks.filter(({ born }) => now - born < SPARK_LIFE);
+  // By the clock, so that a slow phone draws the same scene as a fast one.
+  const first = Math.floor(from.now / SPARK_EVERY) + 1;
+  const last = Math.floor(now / SPARK_EVERY);
+  for (let id = Math.max(first, last - 8); id <= last; id++) {
+    sparks.push({
+      ...finger,
+      id,
+      angle: id * 2.4,
+      speed: 40 + ((id * 37) % 60),
+      born: now,
+    });
+  }
+  return { commit: from.commit + 1, now, finger, sparks };
+};
+
+// The state of the scene. The black hole is under the finger, or on a slow
+// orbit while nothing touches the screen.
+const useFrame = (width: number, height: number) => {
   const touch = useRef<SkPoint | null>(null);
-  const [finger, setFinger] = useState<SkPoint>({
-    x: width / 2,
-    y: height / 2,
+  const [state, setState] = useState<Frame>({
+    commit: 0,
+    now: 0,
+    finger: { x: width / 2, y: height / 2 },
+    sparks: [],
   });
   useEffect(() => {
     const start = performance.now();
@@ -121,12 +179,15 @@ const useFinger = (width: number, height: number) => {
       // Under the finger at once, back to the orbit smoothly.
       const catchUp = 1 - Math.exp(-elapsed / 180);
       const down = touch.current;
-      setFinger(
-        (from) =>
+      setState((from) =>
+        nextFrame(
+          from,
+          now - start,
           down ?? {
-            x: from.x + (orbit.x - from.x) * catchUp,
-            y: from.y + (orbit.y - from.y) * catchUp,
+            x: from.finger.x + (orbit.x - from.finger.x) * catchUp,
+            y: from.finger.y + (orbit.y - from.finger.y) * catchUp,
           }
+        )
       );
       frame = requestAnimationFrame(tick);
     };
@@ -140,7 +201,7 @@ const useFinger = (width: number, height: number) => {
     touch.current = null;
   };
   return {
-    finger,
+    state,
     handlers: {
       onTouchStart: move,
       onTouchMove: move,
@@ -153,7 +214,26 @@ const useFinger = (width: number, height: number) => {
 const total = (STARS.length + DUST.length).toLocaleString("en");
 const rendered = STARS.length.toLocaleString("en");
 
-// Counts the renders React commits, which is one per frame.
+// Drawn with the scene: a frame shows the number of the commit it comes from.
+const CommitNumber = ({
+  commit,
+  height,
+}: {
+  commit: number;
+  height: number;
+}) => {
+  const font = useFont(FONT, 56);
+  return (
+    <SkiaText
+      x={24}
+      y={height - 150}
+      font={font}
+      color="white"
+      text={`#${commit.toLocaleString("en")}`}
+    />
+  );
+};
+
 const FrameCounter = ({ renders }: { renders: RefObject<number> }) => {
   const [fps, setFps] = useState(0);
   useEffect(() => {
@@ -169,9 +249,9 @@ const FrameCounter = ({ renders }: { renders: RefObject<number> }) => {
   }, [renders]);
   return (
     <View style={styles.counter} pointerEvents="none">
-      <Text style={styles.fps}>{fps}</Text>
+      <Text style={styles.fps}>{`${fps} React commits per second`}</Text>
       <Text style={styles.label}>
-        {`renders per second\n${total} stars, ${rendered} of them rendered on every frame`}
+        {`${total} stars, ${rendered} of them rendered on every commit`}
       </Text>
     </View>
   );
@@ -179,17 +259,20 @@ const FrameCounter = ({ renders }: { renders: RefObject<number> }) => {
 
 export const StarMap = () => {
   const { width, height } = useWindowDimensions();
-  const { finger, handlers } = useFinger(width, height);
+  const { state, handlers } = useFrame(width, height);
+  const { finger, commit } = state;
   const renders = useRef(0);
   useLayoutEffect(() => {
     renders.current++;
-  }, [finger]);
+  }, [commit]);
   return (
     <View style={styles.container} {...handlers}>
       <Canvas style={styles.container} testID="star-map-canvas">
         <Sky width={width} height={height} />
         <Galaxy finger={finger} width={width} height={height} />
+        <Sparks sparks={state.sparks} now={state.now} />
         <BlackHole finger={finger} />
+        <CommitNumber commit={commit} height={height} />
       </Canvas>
       <FrameCounter renders={renders} />
     </View>
@@ -208,8 +291,8 @@ const styles = StyleSheet.create({
   },
   fps: {
     color: "white",
-    fontSize: 72,
-    lineHeight: 76,
+    fontSize: 20,
+    lineHeight: 28,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
