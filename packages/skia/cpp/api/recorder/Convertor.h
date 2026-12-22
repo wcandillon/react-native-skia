@@ -407,6 +407,14 @@ bool addSourceOf(jsi::Runtime &runtime, const jsi::Value &value,
   return true;
 }
 
+template <typename T, typename... Types>
+concept IsOneOf = (std::same_as<T, Types> || ...);
+
+/** The types of properties that take a rect, or something made of one. */
+template <typename T>
+concept TakesRect =
+    IsOneOf<T, SkRect, SkRRect, std::variant<SkRect, SkRRect>, ClipDef>;
+
 /**
  * Adds what the value of a property was copied from, when JS can change it
  * later: the node is then recorded again, although its props are the same
@@ -418,7 +426,7 @@ void addSources(jsi::Runtime &runtime, const jsi::Value &value,
                 Recording &recording) {
   if constexpr (OptionalOf<T>::value) {
     addSources<typename OptionalOf<T>::Inner>(runtime, value, recording);
-  } else if constexpr (std::is_same_v<T, SkPaint> || std::is_same_v<T, Layer>) {
+  } else if constexpr (IsOneOf<T, SkPaint, Layer>) {
     addSourceOf<JsiSkPaint>(runtime, value, recording);
   } else if constexpr (std::is_same_v<T, SkFont>) {
     addSourceOf<JsiSkFont>(runtime, value, recording);
@@ -426,10 +434,7 @@ void addSources(jsi::Runtime &runtime, const jsi::Value &value,
     addSourceOf<JsiSkMatrix>(runtime, value, recording);
   } else if constexpr (std::is_same_v<T, SkRSXform>) {
     addSourceOf<JsiSkRSXform>(runtime, value, recording);
-  } else if constexpr (std::is_same_v<T, SkRect> ||
-                       std::is_same_v<T, SkRRect> ||
-                       std::is_same_v<T, std::variant<SkRect, SkRRect>> ||
-                       std::is_same_v<T, ClipDef>) {
+  } else if constexpr (TakesRect<T>) {
     if (!addSourceOf<JsiSkRect>(runtime, value, recording) &&
         value.isObject()) {
       // A rounded rect made in JS: {rect, rx, ry}.
@@ -439,8 +444,8 @@ void addSources(jsi::Runtime &runtime, const jsi::Value &value,
                                recording);
       }
     }
-  } else if constexpr (std::is_same_v<T, std::vector<SkRSXform>> ||
-                       std::is_same_v<T, std::vector<SkRect>>) {
+  } else if constexpr (IsOneOf<T, std::vector<SkRSXform>,
+                               std::vector<SkRect>>) {
     if (value.isObject() && value.asObject(runtime).isArray(runtime)) {
       const auto array = value.asObject(runtime).asArray(runtime);
       const auto size = array.size(runtime);
