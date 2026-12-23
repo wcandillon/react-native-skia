@@ -195,6 +195,9 @@ Reanimated values and worklets run at the display's rate, so a canvas animated w
 
 An app created from an Expo or React Native template before React Native 0.82 may still carry iOS's 60 Hz cap for iPhone: [Reanimated's performance guide](https://docs.swmansion.com/react-native-reanimated/docs/guides/performance/#-enable-120-fps) covers the `Info.plist` opt-in.
 
+On Android, the canvas asks for the display's highest refresh rate while it animates, and lets the rate drop again once the animation stops: from Android 11 on a `SurfaceView`, from Android 12 on a `TextureView`.
+On a `TextureView`, a refresh rate the app sets on the window (`preferredRefreshRate` or `preferredDisplayModeId`) takes precedence.
+
 React Native's `requestAnimationFrame` on the JS thread runs at 60 Hz on iOS, so frames recorded from it, as in a [Graphite View](/docs/canvas/graphite) fed from the JS thread, are presented at that rate.
 
 ## Android rendering options
@@ -218,7 +221,6 @@ That routing costs an extra texture copy and typically a frame of latency, and i
 Each frame goes straight to the system compositor as its own layer, with no extra copy and no involvement of the React Native view hierarchy.
 The price is that it is not really view content: it punches a hole through the window, so parent transforms, clipping, rounded corners, and z-ordering with sibling views do not apply to it.
 Use it for a canvas that is a plain rectangle: a full-screen scene, a game, a video-like surface.
-On an adaptive display (Android 11 and later) the canvas asks for the display's highest refresh rate while it animates, as the window does for regular views, and lets the rate drop again once the animation stops.
 
 | | `TextureView` | `SurfaceView` |
 | --- | --- | --- |
