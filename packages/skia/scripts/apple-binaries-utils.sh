@@ -50,10 +50,15 @@ note() {
 
 # Read typed JSON values without Node or an optional package such as jq.
 json_string() {
-  if ! plutil -extract "$2" raw -expect string -o - "$1"; then
+  local value
+  # Some plutil versions print errors on stdout: emit the value only on success.
+  # Bash 3.2 fires the inherited ERR trap inside $(...) even under `if !`.
+  # Handle the failure there so an absent optional key does not mark a failure.
+  if ! value=$(plutil -extract "$2" raw -expect string -o - "$1" || exit 1); then
     printf 'error: [react-native-skia] Cannot read string %s in %s. Check the package/SDK metadata.\n' "$2" "$1" >&2
     return 1
   fi
+  printf '%s\n' "$value"
 }
 
 # json_strings FILE KEY: emit one array element per line, preserving JSON types.
