@@ -7,6 +7,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -30,7 +31,9 @@
 #include "RNImageProvider.h"
 #include "RNSkGpuActivity.h"
 #include "RNSkGpuBudgets.h"
+#include "RNSkGraphiteTargetInfo.h"
 #include "RNSkPipelineWarmup.h"
+#include "RNSkRecordingOrder.h"
 #include "RNSkThreadPool.h"
 #include "rnwgpu/DawnBlobCache.h"
 #include "rnwgpu/DawnEventPump.h"
@@ -697,8 +700,10 @@ public:
 
   /**
    Replays the recordings, in order, onto the target surface (a deferred
-   canvas target) and submits them as one batch. A recording Graphite
-   rejects is logged and skipped; the others are still submitted. The
+   canvas target) and submits them as one batch. The uploads of the
+   recordings snapped before one of them on the same recorder, for other
+   views, run first if they have not yet (see trackRecording). A recording
+   Graphite rejects is logged and skipped; the others are still submitted. The
    recordings and the surface must be the device's in use (see isCurrent);
    nothing runs while it is lost.
    */
@@ -706,12 +711,17 @@ public:
   insertRecordings(const std::vector<skgpu::graphite::Recording *> &recordings,
                    SkSurface *targetSurface) {
     RNSkGpuActivity::Scope activity;
+    // Released after the lock.
+    std::vector<RecordingOrder::Entry> earlier;
     std::lock_guard<std::mutex> lock(_mutex);
     auto *current = _current.load(std::memory_order_acquire);
     if (current->lost.load(std::memory_order_acquire)) {
       return;
     }
     for (auto *recording : recordings) {
+      auto entries = takeRecordingsUpTo(recording);
+      runUploadsLocked(current, entries, targetSurface->recorder());
+      std::move(entries.begin(), entries.end(), std::back_inserter(earlier));
       skgpu::graphite::InsertRecordingInfo info;
       info.fRecording = recording;
       info.fTargetSurface = targetSurface;
@@ -726,6 +736,34 @@ public:
       }
     }
     current->context->submit();
+  }
+
+  /**
+   Remembers a recording just snapped from the recorder of the calling
+   thread (see getThreadRecorder), made for `generation`, until it runs. The
+   recorder caches textures that the recording which first draws with them
+   uploads. Graphite does not upload them again for a recording that finds
+   them in the cache (a TODO in Skia's ProxyCache, b/409888039), so a
+   recording must not run before the uploads of the ones snapped before it.
+   Views share the recorder and present in any order: insertRecordings() runs
+   what was skipped.
+   */
+  void trackRecording(skgpu::graphite::Recorder *recorder,
+                      std::shared_ptr<skgpu::graphite::Recording> recording,
+                      uint64_t generation,
+                      const RNSkGraphiteTargetInfo &target) {
+    bool full;
+    {
+      std::lock_guard<std::mutex> lock(_recordingOrderMutex);
+      if (!isCurrent(generation)) {
+        return;
+      }
+      _recordingOrder.add(recorder, std::move(recording), target);
+      full = _recordingOrder.size(recorder) > kMaxTrackedRecordings;
+    }
+    if (full) {
+      runPendingUploads(recorder);
+    }
   }
 
   // Submitted work -----------------------------------------------------------
@@ -1157,6 +1195,8 @@ private:
         return;
       }
       if (auto *instance = tryGetInstance()) {
+        // Its recordings may still be presented, by any thread.
+        instance->runPendingUploads(recorder.get());
         instance->forgetRecorder(recorder.get());
       }
     }
@@ -1338,6 +1378,11 @@ private:
         _retired.push_back(lost);
         _capabilities.reset();
         _current.store(next, std::memory_order_release);
+        // Nothing can run what was recorded for the lost device.
+        {
+          std::lock_guard<std::mutex> orderLock(_recordingOrderMutex);
+          _recordingOrder.clear();
+        }
         RNSkLogger::logToConsole(
             "React Native Skia replaced its lost GPU device.");
       } catch (const std::exception &e) {
@@ -1569,6 +1614,10 @@ private:
     if (instance == nullptr) {
       return;
     }
+    if (drawing.recorder != nullptr) {
+      // Lets go of the recordings of views gone before they were presented.
+      instance->runPendingUploads(drawing.recorder.get());
+    }
     instance->checkFinishedWork();
     if (drawing.recorder != nullptr) {
       freeDrawing(*drawing.recorder);
@@ -1583,6 +1632,105 @@ private:
     if (drawing.recorder != nullptr) {
       drawing.budget.update(*drawing.recorder);
     }
+  }
+
+  using RecordingOrder =
+      RNSkRecordingOrder<skgpu::graphite::Recorder, skgpu::graphite::Recording,
+                         RNSkGraphiteTargetInfo>;
+
+  /**
+   How many recordings of a recorder wait to run before their uploads run
+   without them: what the recordings of views that never present hold on to
+   is bounded.
+   */
+  static constexpr size_t kMaxTrackedRecordings = 64;
+
+  /** See RNSkRecordingOrder::takeUpTo. */
+  std::vector<RecordingOrder::Entry>
+  takeRecordingsUpTo(const skgpu::graphite::Recording *recording) {
+    std::lock_guard<std::mutex> lock(_recordingOrderMutex);
+    return _recordingOrder.takeUpTo(recording);
+  }
+
+  /**
+   Runs the uploads of every recording of `recorder`, the calling thread's,
+   that did not run yet (see trackRecording).
+   */
+  void runPendingUploads(skgpu::graphite::Recorder *recorder) {
+    RNSkGpuActivity::Scope activity;
+    // Released after the lock.
+    std::vector<RecordingOrder::Entry> entries;
+    std::lock_guard<std::mutex> lock(_mutex);
+    {
+      std::lock_guard<std::mutex> orderLock(_recordingOrderMutex);
+      entries = _recordingOrder.takeAll(recorder);
+    }
+    auto *current = _current.load(std::memory_order_acquire);
+    if (entries.empty() || current->lost.load(std::memory_order_acquire)) {
+      return;
+    }
+    runUploadsLocked(current, entries, recorder);
+    current->context->submit();
+  }
+
+  /**
+   Runs the recordings for their uploads only: replayed onto a texture like
+   the one each was made for, with a clip outside of it, their passes on that
+   texture are skipped. What they draw into textures of their own (layers)
+   runs too: it may be cached as well. They are replayed in full when their
+   view presents them. `recorder` is any of the calling thread's, to wrap the
+   texture with. Called with the context lock held.
+   */
+  void runUploadsLocked(Generation *current,
+                        const std::vector<RecordingOrder::Entry> &entries,
+                        skgpu::graphite::Recorder *recorder) {
+    sk_sp<SkSurface> surface;
+    const RNSkGraphiteTargetInfo *surfaceTarget = nullptr;
+    for (const auto &entry : entries) {
+      if (surface == nullptr || *surfaceTarget != entry.target) {
+        surface = makeReplayTargetLocked(current, entry.target, recorder);
+        surfaceTarget = &entry.target;
+      }
+      if (surface == nullptr) {
+        RNSkLogger::logToConsole("Graphite could not make a %dx%d texture to "
+                                 "run the uploads of a recording",
+                                 entry.target.width, entry.target.height);
+        continue;
+      }
+      skgpu::graphite::InsertRecordingInfo info;
+      info.fRecording = entry.recording.get();
+      info.fTargetSurface = surface.get();
+      info.fTargetClip = SkIRect::MakeXYWH(-1, -1, 1, 1);
+      auto status = current->context->insertRecording(info);
+      if (!static_cast<bool>(status)) {
+        RNSkLogger::logToConsole(
+            "Graphite rejected the uploads of a recording (InsertStatus %d): "
+            "%s",
+            static_cast<int>(
+                static_cast<skgpu::graphite::InsertStatus::V>(status)),
+            status.message().c_str());
+      }
+    }
+  }
+
+  /** A texture as `target` describes it. Called with the context lock held. */
+  sk_sp<SkSurface> makeReplayTargetLocked(Generation *current,
+                                          const RNSkGraphiteTargetInfo &target,
+                                          skgpu::graphite::Recorder *recorder) {
+    wgpu::TextureDescriptor descriptor;
+    descriptor.size = {static_cast<uint32_t>(target.width),
+                       static_cast<uint32_t>(target.height), 1};
+    descriptor.format = DawnUtils::textureFormatForColorType(target.colorType);
+    descriptor.usage = DawnUtils::DefaultTargetUsage;
+    auto texture = current->backendContext.fDevice.CreateTexture(&descriptor);
+    if (texture == nullptr) {
+      return nullptr;
+    }
+    // The surface keeps a reference to the texture.
+    return SkSurfaces::WrapBackendTexture(
+        recorder, skgpu::graphite::BackendTextures::MakeDawn(texture.Get()),
+        target.colorType, DawnUtils::viewColorSpace(target.useP3ColorSpace),
+        nullptr);
   }
 
   /** The recorder of a thread that ended (see ThreadRecorder). */
@@ -1893,6 +2041,11 @@ private:
   // each was made for, and the ones retired, kept alive. Guarded by _mutex.
   std::unordered_map<const skgpu::graphite::Recorder *, uint64_t> _recorders;
   std::vector<std::unique_ptr<skgpu::graphite::Recorder>> _retiredRecorders;
+  // The recordings of the threads' recorders that did not run yet (see
+  // trackRecording). A lock of its own, taken after _mutex, so that a render
+  // thread does not wait for a submit to remember a recording.
+  std::mutex _recordingOrderMutex;
+  RecordingOrder _recordingOrder;
 
   // The readbacks waiting for the GPU, for the readback thread (see
   // readPixels and awaitReadbacks); the thread is started by the first one.
