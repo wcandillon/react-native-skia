@@ -65,7 +65,7 @@ public:
    one, kept alive by the recording; nullptr for a thread's recorder.
    */
   RNSkGraphiteRecording(
-      std::unique_ptr<skgpu::graphite::Recording> recording,
+      std::shared_ptr<skgpu::graphite::Recording> recording,
       uint64_t generation, const RNSkGraphiteTargetInfo &target,
       std::shared_ptr<RNSkGraphiteRecorder> recorder = nullptr)
       : _generation(generation), _recorder(std::move(recorder)),
@@ -128,7 +128,8 @@ private:
   // it outlives the recording; declared before the recording so that the
   // recording is released first.
   std::shared_ptr<RNSkGraphiteRecorder> _recorder;
-  std::unique_ptr<skgpu::graphite::Recording> _recording;
+  // Shared with the context until it first runs (DawnContext::trackRecording).
+  std::shared_ptr<skgpu::graphite::Recording> _recording;
   RNSkGraphiteTargetInfo _target;
 };
 
@@ -251,13 +252,18 @@ public:
     // The snap compiles the pipelines the frame needs, inline: GPU work the
     // warmup stays behind (see RNSkGpuActivity).
     RNSkGpuActivity::Scope activity;
-    auto recording = recorder->snap();
+    std::shared_ptr<skgpu::graphite::Recording> recording = recorder->snap();
     if (owner != nullptr) {
       owner->budget.update(*recorder);
     }
     if (recording == nullptr) {
       throw std::runtime_error(
           "SkiaGraphiteView: snapping the recording failed.");
+    }
+    if (owner == nullptr) {
+      // Other views record on this recorder too, and present on their own.
+      DawnContext::getInstance().trackRecording(
+          recorder, recording, _openGeneration, _recordingTarget);
     }
     return std::make_shared<RNSkGraphiteRecording>(
         std::move(recording), _openGeneration, _recordingTarget,
