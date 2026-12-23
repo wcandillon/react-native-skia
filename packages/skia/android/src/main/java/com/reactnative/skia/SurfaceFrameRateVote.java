@@ -24,17 +24,20 @@ import androidx.annotation.RequiresApi;
  * switch to seamlessly, as the window does for its own views, and takes the
  * vote back once the animation stops, whether the canvas stops drawing or
  * drops back to a few redraws a second: a layer with a vote counts as active
- * for SurfaceFlinger even when it no longer draws. The surface comes and goes
- * on the main thread, frames are presented on the present thread, and the
- * idle check runs on the main looper: the methods are synchronized.
+ * for SurfaceFlinger even when it no longer draws.
+ *
+ * The present thread only notes when the canvas animated. Everything else is
+ * on the main thread, where update() casts the vote the canvas should have now
+ * and runs again for as long as it animates: running it late, or once more than
+ * needed, does no harm, and a vote that could not be cast is tried again.
  */
 final class SurfaceFrameRateVote {
-    /** What the vote is cast on. */
+    /** What the vote is cast on. Main thread. */
     interface Layer {
-        /** Whether it can take a vote. */
-        boolean isValid();
-
-        /** Votes this frame rate, or withdraws the vote (0). */
+        /**
+         * Makes this frame rate the vote, or withdraws the vote (0). Called
+         * again and again with the same rate while the canvas animates.
+         */
         void setFrameRate(float frameRate);
     }
 
@@ -46,19 +49,19 @@ final class SurfaceFrameRateVote {
     @RequiresApi(Build.VERSION_CODES.R)
     private static final class SurfaceLayer implements Layer {
         private final Surface mSurface;
+        private float mFrameRate = 0;
 
         SurfaceLayer(Surface surface) {
             mSurface = surface;
         }
 
         @Override
-        public boolean isValid() {
-            return mSurface.isValid();
-        }
-
-        @Override
         public void setFrameRate(float frameRate) {
+            if (frameRate == mFrameRate || !mSurface.isValid()) {
+                return;
+            }
             mSurface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+            mFrameRate = frameRate;
         }
     }
 
@@ -80,12 +83,14 @@ final class SurfaceFrameRateVote {
 
     private final View mView;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
-    private final Runnable mIdleCheck = this::checkIdle;
+    private final Runnable mUpdate = this::update;
 
+    // Set on the main thread; the present thread only looks whether there is one.
     @Nullable
-    private Layer mLayer;
-    private boolean mVoting = false;
-    private boolean mIdleCheckPending = false;
+    private volatile Layer mLayer;
+
+    // Shared with the present thread, under the lock.
+    private boolean mUpdatePending = false;
     // 0 before the first present on the surface.
     private long mLastPresentNanos = 0;
     // The last present that followed its predecessor within
@@ -98,7 +103,7 @@ final class SurfaceFrameRateVote {
     }
 
     /** The surface of a SurfaceView was created: it is voted on until detach(). */
-    synchronized void attach(Surface surface) {
+    void attach(Surface surface) {
         detach();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             mLayer = new SurfaceLayer(surface);
@@ -106,14 +111,14 @@ final class SurfaceFrameRateVote {
     }
 
     /** The TextureView can draw: its window is voted on until detach(). */
-    synchronized void attachToWindow() {
+    void attachToWindow() {
         detach();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             mLayer = new WindowFrameRateLayer(mView);
         }
     }
 
-    /** A frame was presented on the surface. */
+    /** A frame was presented on the surface. Present thread. */
     synchronized void onFramePresented() {
         if (mLayer == null) {
             return;
@@ -121,80 +126,58 @@ final class SurfaceFrameRateVote {
         long now = System.nanoTime();
         boolean animating = mLastPresentNanos != 0 && now - mLastPresentNanos <= ANIMATING_INTERVAL_NANOS;
         mLastPresentNanos = now;
-        if (animating) {
-            mLastAnimatingNanos = now;
-            if (!mVoting) {
-                vote();
-            }
+        if (!animating) {
+            return;
         }
-        if (mVoting && !mIdleCheckPending) {
-            scheduleIdleCheck(IDLE_AFTER_NANOS);
+        mLastAnimatingNanos = now;
+        if (!mUpdatePending) {
+            mUpdatePending = true;
+            mHandler.post(mUpdate);
         }
     }
 
     /** The surface is going away (it is still valid here) or the view left its window. */
-    synchronized void detach() {
-        if (mLayer == null) {
-            return;
+    void detach() {
+        synchronized (this) {
+            mLastPresentNanos = 0;
+            mLastAnimatingNanos = 0;
         }
-        withdraw();
-        mHandler.removeCallbacks(mIdleCheck);
-        mIdleCheckPending = false;
-        mLastPresentNanos = 0;
-        mLastAnimatingNanos = 0;
+        update();
         mLayer = null;
     }
 
-    private void vote() {
-        float refreshRate = resolveMaxRefreshRate();
-        if (refreshRate <= 0 || !mLayer.isValid()) {
+    /**
+     * Casts the vote the canvas should have now, and runs again while it
+     * animates. Main thread; to call when something the vote depends on changed
+     * and cannot wait for the next run.
+     */
+    void update() {
+        Layer layer = mLayer;
+        boolean animating;
+        synchronized (this) {
+            mHandler.removeCallbacks(mUpdate);
+            long idleNanos = System.nanoTime() - mLastAnimatingNanos;
+            animating = layer != null && mLastAnimatingNanos != 0 && idleNanos < IDLE_AFTER_NANOS;
+            mUpdatePending = animating;
+            if (animating) {
+                long delayNanos = IDLE_AFTER_NANOS - idleNanos;
+                mHandler.postDelayed(mUpdate, (delayNanos + 999_999) / 1_000_000);
+            }
+        }
+        if (layer == null) {
             return;
         }
         try {
-            mLayer.setFrameRate(refreshRate);
-            mVoting = true;
+            layer.setFrameRate(animating ? resolveMaxRefreshRate() : 0);
         } catch (RuntimeException e) {
-            Log.w(TAG, "Could not vote the refresh rate, leaving it to the display", e);
-            detach();
-        }
-    }
-
-    private void withdraw() {
-        if (!mVoting) {
-            return;
-        }
-        mVoting = false;
-        if (mLayer == null || !mLayer.isValid()) {
-            return;
-        }
-        try {
-            mLayer.setFrameRate(0);
-        } catch (RuntimeException e) {
-            Log.w(TAG, "Could not withdraw the refresh rate vote", e);
-        }
-    }
-
-    private void scheduleIdleCheck(long delayNanos) {
-        mIdleCheckPending = true;
-        mHandler.postDelayed(mIdleCheck, (delayNanos + 999_999) / 1_000_000);
-    }
-
-    private synchronized void checkIdle() {
-        mIdleCheckPending = false;
-        if (!mVoting) {
-            return;
-        }
-        long idleNanos = System.nanoTime() - mLastAnimatingNanos;
-        if (idleNanos >= IDLE_AFTER_NANOS) {
-            withdraw();
-        } else {
-            scheduleIdleCheck(IDLE_AFTER_NANOS - idleNanos);
+            // Surface.OutOfResourcesException included.
+            Log.w(TAG, "Could not change the refresh rate vote", e);
         }
     }
 
     // The highest rate a seamless switch from the current mode can reach, which
-    // is all the vote may ask for. Resolved when the vote is cast, so that it
-    // follows the display the view is on.
+    // is all the vote may ask for. Resolved at each update, so that it follows
+    // the display the view is on.
     private float resolveMaxRefreshRate() {
         Display display = mView.getDisplay();
         if (display == null) {

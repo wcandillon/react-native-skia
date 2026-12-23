@@ -377,6 +377,14 @@ public class SkiaView extends ReactViewGroup implements SkiaViewAPI {
         PresentThread.post(mCancelFrames);
     }
 
+    // A TextureView votes in its window, whose surface goes while the window is
+    // hidden (see WindowFrameRateLayer).
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        mFrameRateVote.update();
+    }
+
     // Surfaces ------------------------------------------------------------
 
     // The callbacks come on the main thread, and post to the present thread,
