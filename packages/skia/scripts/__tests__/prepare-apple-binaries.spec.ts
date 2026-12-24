@@ -40,6 +40,30 @@ stage_module`,
     { stdio: "pipe" }
   );
 
+// Reads the `variant` of a metadata file the way validate_metadata does, with
+// the ERR trap of the script installed. plutil is stubbed to print its error on
+// stdout, as some versions do. Reports the value and whether the read left the
+// marker that silences the diagnostic of a later failure.
+const readVariant = (root: string, plutil: string) =>
+  execFileSync(
+    "/bin/bash",
+    [
+      "-c",
+      `source "$1"
+plutil() { ${plutil}; }
+WORK_DIR="$2"
+trap 'report_failure "$?" "$LINENO" "$BASH_COMMAND"' ERR
+variant=$(json_string "$2/source/metadata.json" variant 2>/dev/null || true)
+marked=no
+if [[ -f "$WORK_DIR/failed" ]]; then marked=yes; fi
+printf 'variant=[%s] marked=%s' "$variant" "$marked"`,
+      "read-variant",
+      script,
+      root,
+    ],
+    { stdio: "pipe", encoding: "utf8" }
+  );
+
 const describeUnix = process.platform === "win32" ? describe.skip : describe;
 
 // Xcode collects *.signature files from build products into the archive, and
@@ -91,5 +115,19 @@ describeUnix("prepare-apple-binaries.sh", () => {
     );
     prepare(root);
     expect(signatures()).toEqual([]);
+  });
+
+  it("reads an absent optional key as empty when plutil prints to stdout", () => {
+    // Device metadata omits variant: the error text must not become its value,
+    // nor may Bash 3.2 record the expected absence as a failure.
+    expect(readVariant(root, "echo 'Could not extract value'; return 1")).toBe(
+      "variant=[] marked=no"
+    );
+  });
+
+  it("reads an optional key that is present", () => {
+    expect(readVariant(root, "echo simulator")).toBe(
+      "variant=[simulator] marked=no"
+    );
   });
 });
