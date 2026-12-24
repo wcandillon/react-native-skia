@@ -31,6 +31,7 @@ import { Paragraphs } from "./Paragraphs";
 import { Paragraphs2 } from "./Paragraphs2";
 import { ParagraphPath } from "./ParagraphPath";
 import { GlyphBounds } from "./GlyphBounds";
+import { ColorFont } from "./ColorFont";
 import { Skottie } from "./Skottie";
 import { StressTest } from "./StressTest";
 import { StressTest2 } from "./StressTest2";
@@ -122,6 +123,13 @@ export const API = () => {
         component={GlyphBounds}
         options={{
           title: "🔠 Glyph Bounds",
+        }}
+      />
+      <Stack.Screen
+        name="ColorFont"
+        component={ColorFont}
+        options={{
+          title: "🖍 Color Font",
         }}
       />
       <Stack.Screen
