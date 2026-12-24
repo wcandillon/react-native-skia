@@ -12,6 +12,7 @@ import {
   sharedContext,
   webglContexts,
   flushMicrotasks,
+  MockOffscreenCanvas,
 } from "../../../views/__tests__/web-setup";
 import { JsiSkSurfaceFactory } from "../JsiSkSurfaceFactory";
 import { getSharedWebGLContext } from "../SharedWebGLContext";
@@ -128,6 +129,25 @@ describe("SharedWebGLContext", () => {
     }
   });
 
+  it("lives on a detached canvas element where OffscreenCanvas has no WebGL", () => {
+    const { Surface, CanvasKitMock, registry } = factory();
+    const getContext = jest
+      .spyOn(MockOffscreenCanvas.prototype, "getContext")
+      .mockReturnValue(null);
+    try {
+      expect(Surface.MakeOffscreen(32, 32)).not.toBeNull();
+      expect(Surface.MakeOffscreen(32, 32)).not.toBeNull();
+      // One try on each kind of canvas, then the context is kept.
+      expect(CanvasKitMock.GetWebGLContext).toHaveBeenCalledTimes(2);
+      expect(registry.size).toBe(1);
+      const [canvas] = registry.values();
+      expect(canvas).toBeInstanceOf(HTMLCanvasElement);
+      expect((canvas as HTMLCanvasElement).isConnected).toBe(false);
+    } finally {
+      getContext.mockRestore();
+    }
+  });
+
   it("leaves no context registered when the graphics context cannot be built", () => {
     const { Surface, CanvasKitMock, registry } = factory();
     CanvasKitMock.MakeWebGLContext.mockImplementationOnce(() => {
@@ -153,7 +173,7 @@ describe("SharedWebGLContext", () => {
 
   it("throws a SkiaSurfaceUnavailableError without a WebGL context", () => {
     const { Surface, CanvasKitMock, registry } = factory();
-    CanvasKitMock.GetWebGLContext.mockImplementationOnce(() => 0);
+    CanvasKitMock.GetWebGLContext.mockImplementation(() => 0);
     const error = surfaceError(() => Surface.MakeOffscreen(8, 8));
     expect(error).toBeInstanceOf(SkiaSurfaceUnavailableError);
     expect((error as SkiaSurfaceUnavailableError).context).toBe("webgl");
