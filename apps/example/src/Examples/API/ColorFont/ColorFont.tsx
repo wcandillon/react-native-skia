@@ -47,6 +47,7 @@ import {
   rect,
   rrect,
   useClock,
+  useFont,
   useFonts,
   vec,
 } from "react-native-skia";
@@ -183,10 +184,32 @@ const glow = (() => {
 // How far the light goes
 const GLOW_RADIUS = 24;
 
-const noteFont = matchFont({
-  fontFamily: Platform.select({ ios: "System", default: "sans-serif" }),
-  fontSize: 16,
-});
+const NOTE_FONT_SIZE = 16;
+
+// The font of the system, except on the Web, which doesn't have any: there,
+// matchFont throws
+const useNoteFont = () => {
+  const isWeb = Platform.OS === "web";
+  const webFont = useFont(
+    isWeb ? require("../Roboto-Regular.otf") : null,
+    NOTE_FONT_SIZE
+  );
+  const systemFont = useMemo(
+    () =>
+      isWeb
+        ? null
+        : matchFont({
+            fontFamily: Platform.select({
+              ios: "System",
+              macos: "System",
+              default: "sans-serif",
+            }),
+            fontSize: NOTE_FONT_SIZE,
+          }),
+    [isWeb]
+  );
+  return isWeb ? webFont : systemFont;
+};
 
 // Each line is a paragraph of its own. The rules of the font look far ahead
 // and far behind: in a single paragraph, adding a line can change the colors
@@ -365,11 +388,19 @@ interface CodeLayerProps {
   theme: Theme;
   scene: Scene;
   fontMgr: SkTypefaceFontProvider;
+  noteFont: SkFont;
   fontSize: number;
   y: number;
 }
 
-const CodeLayer = ({ theme, scene, fontMgr, fontSize, y }: CodeLayerProps) => {
+const CodeLayer = ({
+  theme,
+  scene,
+  fontMgr,
+  noteFont,
+  fontSize,
+  y,
+}: CodeLayerProps) => {
   const { width, height } = useWindowDimensions();
   const progress = useReveal(900);
   const clip = useCircle(
@@ -434,6 +465,8 @@ export const ColorFont = () => {
     GeistMonoHighlight: [require("./GeistMonoHighlight.ttf")],
   });
 
+  const noteFont = useNoteFont();
+
   const [tutorial, setTutorial] = useState({ index: 0, id: 0 });
   const [step, setStep] = useState(0);
   const [scene, setScene] = useState(emptyScene);
@@ -493,7 +526,7 @@ export const ColorFont = () => {
     });
   }, []);
 
-  const ready = fontMgr !== null;
+  const ready = fontMgr !== null && noteFont !== null;
   useEffect(() => {
     if (!ready) {
       return;
@@ -560,12 +593,14 @@ export const ColorFont = () => {
     <View style={[styles.container, { backgroundColor: theme.background }]}>
       <Canvas style={StyleSheet.absoluteFill}>
         {fontMgr &&
+          noteFont &&
           themeLayers.map(({ id, value }) => (
             <CodeLayer
               key={id}
               theme={value}
               scene={scene}
               fontMgr={fontMgr}
+              noteFont={noteFont}
               fontSize={fontSize}
               y={codeY}
             />
