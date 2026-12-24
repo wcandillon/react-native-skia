@@ -130,6 +130,7 @@ export const API = () => {
         component={ColorFont}
         options={{
           title: "🖍 Color Font",
+          header: () => null,
         }}
       />
       <Stack.Screen
