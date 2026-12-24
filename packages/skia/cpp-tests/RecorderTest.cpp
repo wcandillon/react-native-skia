@@ -327,6 +327,40 @@ void testObjectValues(jsi::Runtime &runtime) {
   expect(scene.draw(25, 25) == SK_ColorRED, "the transform is applied");
 }
 
+void testStrokeOptions(jsi::Runtime &runtime) {
+  // An angle that points up to (20, 10): what is drawn above it, at two
+  // heights, depends on the join.
+  const auto draw = [&](const std::string &stroke) {
+    const auto script = R"JS(
+      recorder.saveGroup();
+      recorder.savePaint({ color: "red" }, false);
+      recorder.materializePaint();
+      recorder.drawPath({ path: "M 10 30 L 20 10 L 30 30", start: 0, end: 1,
+                          stroke: )JS" +
+                        stroke + R"JS( });
+      recorder.restorePaint();
+      recorder.restoreGroup();
+      return {};
+    )JS";
+    Scene scene(runtime, script.c_str());
+    return std::pair(scene.draw(20, 5) != SK_ColorWHITE,
+                     scene.draw(20, 7) != SK_ColorWHITE);
+  };
+  const auto miter = std::pair(true, true);
+  const auto round = std::pair(false, true);
+  const auto bevel = std::pair(false, false);
+  expect(draw("{ width: 6 }") == miter, "a path is stroked with a miter join");
+  expect(draw("{ width: 6, miter_limit: 1 }") == bevel,
+         "the miter limit of the stroke options applies");
+  expect(draw("{ width: 6, join: 1 }") == round,
+         "a join can be a value of StrokeJoin");
+  expect(draw("{ width: 6, join: 'round', cap: undefined }") == round,
+         "a join can be a name, and an option undefined");
+  // Like Skia.Path.Stroke, which returns null for it
+  expect(draw("{ width: -5 }") == bevel,
+         "an invalid width leaves the path unstroked");
+}
+
 void testPicture(jsi::Runtime &runtime) {
   // Offscreen: makePicture() reads the shared values the recording holds.
   Scene scene(runtime, R"JS(
@@ -983,6 +1017,7 @@ int main() {
   testInvalidOptionalValue(runtime);
   testSelector(runtime);
   testObjectValues(runtime);
+  testStrokeOptions(runtime);
   testPicture(runtime);
   testPictureAfterMapper(runtime);
   testThrowingReplay(runtime);
