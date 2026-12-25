@@ -35,8 +35,8 @@ public:
   /** Starts a recording; returns its number. */
   uint64_t beginRecording() { return ++_recordings; }
 
-  /** The recording to take groups from, from here on. */
-  void finishRecording(uint64_t number, std::shared_ptr<void> recording) {
+  /** The recording of the canvas from here on: the one to take groups from. */
+  void setLast(uint64_t number, std::shared_ptr<const void> recording) {
     _lastNumber = number;
     _last = std::move(recording);
   }
@@ -84,7 +84,7 @@ private:
   size_t _sweepAt = kMinSweep;
   uint64_t _recordings = 0;
   uint64_t _lastNumber = 0;
-  std::shared_ptr<void> _last;
+  std::shared_ptr<const void> _last;
 };
 
 } // namespace RNSkia

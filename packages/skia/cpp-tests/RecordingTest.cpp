@@ -24,7 +24,7 @@
 #include "api/recorder/ImageFilters.h"
 #include "api/recorder/Paint.h"
 #include "api/recorder/PathEffects.h"
-#include "api/recorder/RNRecording.h"
+#include "api/recorder/RNRecordingBuilder.h"
 #include "api/recorder/Shaders.h"
 
 #include "include/core/SkPixmap.h"
@@ -134,10 +134,24 @@ std::optional<std::string> readValues(const std::shared_ptr<ValueStore> &store,
   return read.publish();
 }
 
-/** A recording recorded from here: what Recorder does from JS props. */
-class TestRecording : public Recording {
+/**
+ * A recording recorded from here: what Recorder does from JS props. It is
+ * finished as it is first used as a Recording.
+ */
+class TestRecording : public RecordingBuilder {
 public:
-  using Recording::Recording;
+  using RecordingBuilder::RecordingBuilder;
+
+  const Recording &finished() {
+    if (_finished == nullptr) {
+      _finished = finish();
+    }
+    return *_finished;
+  }
+  operator const Recording &() { return finished(); }
+  bool isAnimated() { return finished().isAnimated(); }
+  bool isReady() { return finished().isReady(); }
+  const std::shared_ptr<ValueStore> &store() { return finished().store(); }
 
   Props props() { return Props(*this); }
 
@@ -173,6 +187,9 @@ public:
   }
 
   std::vector<ValueStore::ValueID> ids;
+
+private:
+  std::shared_ptr<Recording> _finished;
 };
 
 template <typename T> void Props::operator()(const char *name, Prop<T> &prop) {
@@ -558,7 +575,7 @@ void testConcurrentCommits() {
     shape.animate("x", x).animate("width", size);
     shape.set("height", std::optional<float>(10.0f));
     recording->addRect(paint, shape);
-    return recording;
+    return recording->finish();
   };
   std::mutex mutex;
   auto current = record();
@@ -584,7 +601,7 @@ void testConcurrentCommits() {
   std::thread renderThread([&]() {
     Probe probe;
     while (!done.load()) {
-      std::shared_ptr<TestRecording> recording;
+      std::shared_ptr<Recording> recording;
       {
         std::lock_guard<std::mutex> lock(mutex);
         recording = current;

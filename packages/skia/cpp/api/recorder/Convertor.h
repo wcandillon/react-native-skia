@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <concepts>
 #include <functional>
 #include <map>
@@ -41,7 +42,7 @@
 
 #include "DataTypes.h"
 #include "PropTypes.h"
-#include "RNRecording.h"
+#include "RNRecordingBuilder.h"
 #include "ValueStore.h"
 #include "Values.h"
 
@@ -177,60 +178,43 @@ private:
 
 /**
  * The shared values a recording reads, in the order they are first seen while
- * recording. JSIRecorder.getSharedValues() hands that order to JS, and the
- * Reanimated mapper passes the values back in it (see readSharedValues).
+ * recording.
  *
- * Recording only takes cells in the value store; no value is read. On the
- * recording (JS) runtime, reading a Reanimated 4 shared value is a blocking
- * round trip to the UI thread, and reading a picture held by one wraps it for
- * this runtime: the values are read where they live, by the mapper (see
- * Container.native.ts), or once on the JS thread for a recording played
- * there (Recorder::readSharedValues).
- *
- * The shared values themselves are objects of the recording runtime and are
- * only kept until getSharedValues() takes them, on the JS thread: the
- * recording lives on in the view, on other threads, without them.
+ * They are objects of the recording runtime, which the recording itself does
+ * not hold: it lives on in the view, on other threads, without them. They go
+ * with the JS handle on the recorder, then with the one on the display list,
+ * and only until the display list is presented or played (see
+ * JSICanvasStore::present). JS thread only.
  */
-class Variables {
+class SharedValues {
 public:
-  explicit Variables(Recording &recording) : _recording(recording) {}
-
   /** The IDs shared by the recordings of a canvas. Before recording. */
   void setIDs(SharedValueIDs ids) { _ids.emplace(std::move(ids)); }
 
-  /**
-   * Makes `sharedValue` (or the key of it a selector reads) drive `prop`.
-   * Adds where its version is to `versions` (see Command::versionCells).
-   */
-  template <typename T>
-  void bind(jsi::Runtime &runtime, const jsi::Object &sharedValue,
-            Prop<T> &prop, std::vector<int32_t> &versions,
-            const std::string *key = nullptr) {
-    const auto id = add(runtime, sharedValue);
-    const ValueWriter writer = &writeValue<T>;
-    const auto &cell = _recording.animate(
-        prop, id, reinterpret_cast<ValueStore::CellType>(writer), key);
-    versions.push_back(cell.version);
+  ValueStore::ValueID add(jsi::Runtime &runtime,
+                          const jsi::Object &sharedValue) {
+    if (!_ids) {
+      _ids.emplace(runtime);
+    }
+    const auto id = _ids->idOf(runtime, sharedValue);
+    if (_seen.insert(id).second) {
+      _values.push_back(jsi::Value(runtime, sharedValue).getObject(runtime));
+      _valueIDs.push_back(id);
+    }
+    return id;
   }
 
-  Recording &recording() { return _recording; }
-
-  /** The IDs of the shared values, in order. */
-  const std::vector<ValueStore::ValueID> &valueIDs() const { return _valueIDs; }
-
-  /** The shared values in order; empty once they have been let go of. */
-  const std::vector<jsi::Object> &sharedValues() const { return _sharedValues; }
-
   /**
-   * All the shared values the recording reads, in the order of
-   * Recording::valueIDs(); this lets go of them. Those that only nodes of the
-   * last recording read are among `known`, the shared values of that one.
+   * The shared values with these IDs, in this order; this lets go of them.
+   * Those that only nodes of the last recording read are among `known`, the
+   * shared values of that one.
    */
-  jsi::Array takeSharedValues(jsi::Runtime &runtime, const jsi::Array *known) {
-    const auto &order = _recording.valueIDs();
+  jsi::Array take(jsi::Runtime &runtime,
+                  const std::vector<ValueStore::ValueID> &order,
+                  const jsi::Array *known) {
     std::unordered_map<ValueStore::ValueID, jsi::Value> values;
-    for (size_t i = 0; i < _sharedValues.size(); i++) {
-      values.emplace(_valueIDs[i], jsi::Value(runtime, _sharedValues[i]));
+    for (size_t i = 0; i < _values.size(); i++) {
+      values.emplace(_valueIDs[i], jsi::Value(runtime, _values[i]));
     }
     if (values.size() < order.size() && known != nullptr && _ids) {
       const auto size = known->size(runtime);
@@ -245,46 +229,68 @@ public:
       const auto found = values.find(order[i]);
       if (found == values.end()) {
         throw std::runtime_error(
-            "A shared value of a retained node is not known");
+            "A shared value of an inserted node is not known");
       }
       array.setValueAtIndex(runtime, i, found->second);
     }
-    releaseSharedValues();
+    release();
     return array;
   }
 
-  /** Lets go of the shared values without reading them (JS thread). */
-  void releaseSharedValues() {
-    _sharedValues.clear();
+  /** Lets go of the shared values without reading them. */
+  void release() {
+    _values.clear();
+    _valueIDs.clear();
+    _seen.clear();
     _ids.reset();
   }
 
-private:
-  ValueStore::ValueID add(jsi::Runtime &runtime,
-                          const jsi::Object &sharedValue) {
-    if (_sharedValues.size() != _valueIDs.size()) {
-      // takeSharedValues() let go of the shared values: nothing would read a
-      // new one.
-      throw std::runtime_error(
-          "Cannot record a shared value after getSharedValues()");
-    }
-    if (!_ids) {
-      _ids.emplace(runtime);
-    }
-    const auto id = _ids->idOf(runtime, sharedValue);
-    if (_seen.insert(id).second) {
-      _sharedValues.push_back(
-          jsi::Value(runtime, sharedValue).getObject(runtime));
-      _valueIDs.push_back(id);
-    }
-    return id;
-  }
+  /** Those held, and their IDs, in the same order. */
+  const std::vector<jsi::Object> &values() const { return _values; }
+  const std::vector<ValueStore::ValueID> &valueIDs() const { return _valueIDs; }
 
-  Recording &_recording;
+private:
   std::optional<SharedValueIDs> _ids;
-  std::vector<jsi::Object> _sharedValues;
+  std::vector<jsi::Object> _values;
   std::vector<ValueStore::ValueID> _valueIDs;
   std::unordered_set<ValueStore::ValueID> _seen;
+};
+
+/**
+ * Binds properties to the shared values that drive them while recording.
+ *
+ * It only takes cells in the value store; no value is read. On the recording
+ * (JS) runtime, reading a Reanimated 4 shared value is a blocking round trip
+ * to the UI thread, and reading a picture held by one wraps it for this
+ * runtime: the values are read where they live, by the mapper (see
+ * Container.native.ts), or once on the JS thread for a recording played there
+ * (see readSharedValues).
+ */
+class Variables {
+public:
+  explicit Variables(RecordingBuilder &builder) : _builder(builder) {}
+
+  /**
+   * Makes `sharedValue` (or the key of it a selector reads) drive `prop`.
+   * Adds where its version is to `versions` (see Command::versionCells).
+   */
+  template <typename T>
+  void bind(jsi::Runtime &runtime, const jsi::Object &sharedValue,
+            Prop<T> &prop, std::vector<int32_t> &versions,
+            const std::string *key = nullptr) {
+    const auto id = sharedValues.add(runtime, sharedValue);
+    const ValueWriter writer = &writeValue<T>;
+    const auto &cell = _builder.animate(
+        prop, id, reinterpret_cast<ValueStore::CellType>(writer), key);
+    versions.push_back(cell.version);
+  }
+
+  RecordingBuilder &builder() { return _builder; }
+
+  SharedValues sharedValues;
+
+private:
+  RecordingBuilder &_builder;
 };
 
 /**
@@ -342,6 +348,55 @@ inline void readSharedValue(jsi::Runtime &runtime,
   }
 }
 
+struct UpdateResult {
+  /** Whether the reader is one of the store. */
+  bool isKnown;
+  /** The error to report, once (see ValueStore::Read::publish). */
+  std::optional<std::string> error;
+};
+
+/**
+ * Reads the current value of each shared value of a reader, passed in its
+ * order, on the calling runtime, and publishes them in one step. The replays
+ * that start from there on (on whichever thread replays) draw with them: the
+ * caller never waits for a replay.
+ */
+inline UpdateResult readUpdates(jsi::Runtime &runtime,
+                                const std::shared_ptr<ValueStore> &store,
+                                double readerId, const jsi::Array &values) {
+  ValueStore::Read read(store, readerId);
+  if (!read.isKnown()) {
+    return {false, std::nullopt};
+  }
+  const auto count = std::min(read.size(), values.size(runtime));
+  for (size_t i = 0; i < count; i++) {
+    readSharedValue(
+        runtime, values.getValueAtIndex(runtime, i).asObject(runtime), read, i);
+  }
+  return {true, read.publish()};
+}
+
+/**
+ * Reads the shared values still held, on the recording runtime. For a
+ * recording played on the JS thread, which no mapper updates: on Reanimated 4,
+ * each read is a blocking round trip to the UI thread, so a view's recording
+ * gets its values from the mapper instead. Errors as readUpdates().
+ */
+inline std::optional<std::string>
+readSharedValues(jsi::Runtime &runtime,
+                 const std::shared_ptr<ValueStore> &store,
+                 const SharedValues &sharedValues) {
+  const auto &values = sharedValues.values();
+  if (values.empty()) {
+    return std::nullopt;
+  }
+  ValueStore::Read read(store, sharedValues.valueIDs());
+  for (size_t i = 0; i < values.size(); i++) {
+    readSharedValue(runtime, values[i], read, i);
+  }
+  return read.publish();
+}
+
 inline bool isSharedValue(jsi::Runtime &runtime, const jsi::Value &value) {
   return value.isObject() &&
          value.asObject(runtime).hasProperty(runtime,
@@ -382,14 +437,14 @@ inline bool isSelector(jsi::Runtime &runtime, const jsi::Value &prop,
 /** The Skia objects that JS can change, which recording copies. */
 template <typename Wrapper>
 bool addSourceOf(jsi::Runtime &runtime, const jsi::Value &value,
-                 Recording &recording) {
+                 RecordingBuilder &builder) {
   const auto wrapper = tryGetJsiObject<Wrapper>(runtime, value);
   if (wrapper == nullptr) {
     return false;
   }
   const auto object = wrapper->getObject();
   // Once JS let go of the object nothing can change it.
-  recording.addSource([source = std::weak_ptr(object), recorded = *object]() {
+  builder.addSource([source = std::weak_ptr(object), recorded = *object]() {
     const auto current = source.lock();
     if (current == nullptr) {
       return true;
@@ -427,25 +482,24 @@ concept TakesSprites = IsOneOf<T, std::vector<SkRSXform>, std::vector<SkRect>>;
  */
 template <typename T>
 void addSources(jsi::Runtime &runtime, const jsi::Value &value,
-                Recording &recording) {
+                RecordingBuilder &builder) {
   if constexpr (OptionalOf<T>::value) {
-    addSources<typename OptionalOf<T>::Inner>(runtime, value, recording);
+    addSources<typename OptionalOf<T>::Inner>(runtime, value, builder);
   } else if constexpr (IsOneOf<T, SkPaint, Layer>) {
-    addSourceOf<JsiSkPaint>(runtime, value, recording);
+    addSourceOf<JsiSkPaint>(runtime, value, builder);
   } else if constexpr (std::is_same_v<T, SkFont>) {
-    addSourceOf<JsiSkFont>(runtime, value, recording);
+    addSourceOf<JsiSkFont>(runtime, value, builder);
   } else if constexpr (std::is_same_v<T, SkMatrix>) {
-    addSourceOf<JsiSkMatrix>(runtime, value, recording);
+    addSourceOf<JsiSkMatrix>(runtime, value, builder);
   } else if constexpr (std::is_same_v<T, SkRSXform>) {
-    addSourceOf<JsiSkRSXform>(runtime, value, recording);
+    addSourceOf<JsiSkRSXform>(runtime, value, builder);
   } else if constexpr (TakesRect<T>) {
-    if (!addSourceOf<JsiSkRect>(runtime, value, recording) &&
-        value.isObject()) {
+    if (!addSourceOf<JsiSkRect>(runtime, value, builder) && value.isObject()) {
       // A rounded rect made in JS: {rect, rx, ry}.
       const auto object = value.asObject(runtime);
       if (object.hasProperty(runtime, "rect")) {
         addSourceOf<JsiSkRect>(runtime, object.getProperty(runtime, "rect"),
-                               recording);
+                               builder);
       }
     }
   } else if constexpr (TakesSprites<T>) {
@@ -454,7 +508,7 @@ void addSources(jsi::Runtime &runtime, const jsi::Value &value,
       const auto size = array.size(runtime);
       for (size_t i = 0; i < size; i++) {
         addSources<typename T::value_type>(
-            runtime, array.getValueAtIndex(runtime, i), recording);
+            runtime, array.getValueAtIndex(runtime, i), builder);
       }
     }
   }
@@ -484,7 +538,7 @@ void convertProperty(jsi::Runtime &runtime, const jsi::Object &object,
     return;
   }
   target = getPropertyValue<T>(runtime, prop);
-  addSources<T>(runtime, prop, variables.recording());
+  addSources<T>(runtime, prop, variables.builder());
 }
 
 /**
