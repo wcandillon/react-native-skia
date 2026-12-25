@@ -12,7 +12,7 @@
 #include "RNSkView.h"
 #include "api/JsiSkApi.h"
 #include "api/JsiSkPicture.h"
-#include "api/recorder/JSIRecorder.h"
+#include "api/recorder/JSICanvasStore.h"
 #include "jsi/BoxedNativeObject.h"
 #include "jsi/ViewProperty.h"
 
@@ -99,21 +99,23 @@ void RNSkManager::installBindings() {
   // surface for React Native. Graphite keeps Dawn as an internal
   // implementation detail only.
 }
+
+// Here rather than in a translation unit of its own: parsing the recorder
+// headers costs about 1.5 GB of compiler memory, and this one parses them
+// already. Another would compile in parallel and add to the peak of the build.
+void presentRecording(size_t nativeId,
+                      std::shared_ptr<const Recording> recording) {
+  ViewRegistry::getInstance().setProperty(
+      nativeId, "recording", RNJsi::ViewProperty(std::move(recording)));
+}
 } // namespace RNSkia
 
 namespace RNJsi {
 
-// Probing for a recorder needs the complete recorder types. Parsing the
-// recorder headers costs about 1.5 GB of compiler memory, so the probe lives
-// in this translation unit, which parses them already. A separate translation
-// unit would compile in parallel and add to the peak memory of the build.
 ViewProperty::ViewProperty(jsi::Runtime &runtime, const jsi::Value &value) {
   if (auto picture =
           RNSkia::tryGetJsiObject<RNSkia::JsiSkPicture>(runtime, value)) {
     _value = picture->getObject();
-  } else if (auto recorder =
-                 RNSkia::tryGetJsiObject<RNSkia::JSIRecorder>(runtime, value)) {
-    _value = recorder->getObject();
   } else if (value.isBool()) {
     _value.emplace<bool>(value.getBool());
   }
