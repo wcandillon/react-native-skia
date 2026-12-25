@@ -117,6 +117,36 @@ public:
   void detach();
 
   /**
+   Lets go of the window without destroying it, for another view to take
+   (see adopt): the Dawn surface, the swapchain it is configured with and
+   the native handle are kept aside, under the token returned. A view that
+   mounts where one of the same size unmounted then skips what a new window
+   costs before its first frame: on Android a VkSurfaceKHR, the queries
+   about it and a swapchain with its buffers, 15 to 20 ms on the thread
+   every window presents on. The window is cleared first, so that the next
+   view does not show the last frame of this one. Returns 0, and keeps the
+   window, when it cannot be parked: not configured yet, a present deferred,
+   a size it has not followed, a lost device; the caller detaches it then.
+   Presenting thread.
+   */
+  uint64_t park();
+
+  /**
+   Takes a parked window (see park) as this view's, at the size given, which
+   is the one it was parked with: it is ready for a frame at once. A window
+   parked for a GPU device replaced since, or for another size, is attached
+   again as a new one, over the same native handle. Returns false for a
+   token that names nothing. Requests a redraw. Presenting thread.
+   */
+  bool adopt(uint64_t token, int width, int height);
+
+  /**
+   Destroys a parked window no view took, and gives its native handle back
+   to its releaser. Presenting thread.
+   */
+  static void releaseParked(uint64_t token);
+
+  /**
    detach(), if the window attached is still `nativeHandle`. An Apple view
    lets go of its layer this way, as it leaves its superview or its layout
    collapses to zero: the detach is posted behind the present in flight,
@@ -420,6 +450,9 @@ private:
   // Presents the swapchain texture, and remembers the work submitted up to
   // here as what the next present waits for.
   void presentNow();
+  // Presents a transparent frame, for a window that is parked (see park).
+  // Returns whether it did.
+  bool presentClear();
   // Whether the window takes a frame: it has no present deferred, or the
   // swapchain that frame was replayed into is about to be configured again.
   bool takesFrame() const { return !_presentDeferred || _needsConfigure; }

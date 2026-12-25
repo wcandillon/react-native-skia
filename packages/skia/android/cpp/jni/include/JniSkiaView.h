@@ -52,6 +52,10 @@ public:
          makeNativeMethod("surfaceAvailable", JniSkiaView::surfaceAvailable),
          makeNativeMethod("surfaceDestroyed", JniSkiaView::surfaceDestroyed),
          makeNativeMethod("surfaceAbandoned", JniSkiaView::surfaceAbandoned),
+         makeNativeMethod("surfaceParked", JniSkiaView::surfaceParked),
+         makeNativeMethod("surfaceAdopted", JniSkiaView::surfaceAdopted),
+         makeNativeMethod("releaseParkedSurface",
+                          JniSkiaView::releaseParkedSurface),
          makeNativeMethod("surfaceSizeChanged",
                           JniSkiaView::surfaceSizeChanged),
          makeNativeMethod("setLayoutSize", JniSkiaView::setLayoutSize),
@@ -98,6 +102,24 @@ protected:
   // Present thread, before the platform destroys the window: lets go of it
   // (see RNSkWindowSurface::detach).
   void surfaceDestroyed() { _surface->detach(); }
+
+  // Present thread, as a TextureView lets go of its SurfaceTexture: the
+  // window over it is kept aside for the next view of that size (see
+  // RNSkWindowSurface::park), under the token returned, or 0 when it cannot
+  // be, in which case it is still attached.
+  jlong surfaceParked() { return static_cast<jlong>(_surface->park()); }
+
+  // Present thread: the TextureView was given the SurfaceTexture of a parked
+  // window (see SkiaView.adoptParkedSurface), which this view takes.
+  void surfaceAdopted(jlong token, int width, int height) {
+    _view->setPresentMode(rnsurface::FrameScheduler::PresentMode::kMailbox);
+    _surface->adopt(static_cast<uint64_t>(token), width, height);
+  }
+
+  // Present thread: a parked window no view took.
+  static void releaseParkedSurface(jni::alias_ref<jni::JClass>, jlong token) {
+    RNSkWindowSurface::releaseParked(static_cast<uint64_t>(token));
+  }
 
   // Main thread, as the platform is about to destroy the window, which it
   // does without waiting for surfaceDestroyed() to run on the present thread
