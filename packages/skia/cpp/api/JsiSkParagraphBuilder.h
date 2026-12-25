@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -43,12 +44,17 @@ public:
   static constexpr const char *CLASS_NAME = "ParagraphBuilder";
 
   std::shared_ptr<JsiSkParagraph> build() {
-    return std::make_shared<JsiSkParagraph>(getContext(), _builder.get());
+    return std::make_shared<JsiSkParagraph>(getContext(), requireBuilder());
   }
 
-  void reset() { _builder->Reset(); }
+  void reset() { requireBuilder()->Reset(); }
 
-  void addText(std::string text) { _builder->addText(text.c_str()); }
+  void dispose() {
+    _builder.reset();
+    _fontCollection.reset();
+  }
+
+  void addText(std::string text) { requireBuilder()->addText(text.c_str()); }
 
   void addPlaceholder(JsiOptional<double> width, JsiOptional<double> height,
                       JsiOptional<double> alignmentParam,
@@ -63,7 +69,7 @@ public:
                         : para::TextBaseline::kAlphabetic;
     para::PlaceholderStyle style(width.value_or(0), height.value_or(0),
                                  alignment, baseline, offset.value_or(0));
-    _builder->addPlaceholder(style);
+    requireBuilder()->addPlaceholder(style);
   }
 
   void pushStyle(para::TextStyle textStyle,
@@ -75,14 +81,16 @@ public:
     if (background.has_value()) {
       textStyle.setBackgroundPaint(**background);
     }
-    _builder->pushStyle(textStyle);
+    requireBuilder()->pushStyle(textStyle);
   }
 
-  void pop() { _builder->pop(); }
+  void pop() { requireBuilder()->pop(); }
 
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
     installMethod(runtime, prototype, "build", &JsiSkParagraphBuilder::build);
     installMethod(runtime, prototype, "reset", &JsiSkParagraphBuilder::reset);
+    installMethod(runtime, prototype, "dispose",
+                  &JsiSkParagraphBuilder::dispose);
     installChainableMethod(runtime, prototype, "addText",
                            &JsiSkParagraphBuilder::addText);
     installChainableMethod(runtime, prototype, "addPlaceholder",
@@ -117,6 +125,13 @@ public:
   }
 
 private:
+  para::ParagraphBuilder *requireBuilder() const {
+    if (_builder == nullptr) {
+      throw std::runtime_error("Attempted to access a disposed object.");
+    }
+    return _builder.get();
+  }
+
   std::unique_ptr<para::ParagraphBuilder> _builder;
   sk_sp<para::FontCollection> _fontCollection;
 };
