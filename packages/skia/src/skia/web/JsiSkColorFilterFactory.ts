@@ -7,7 +7,7 @@ import type {
 } from "../types";
 
 import type { WebContext } from "./Host";
-import { Host, HostObject } from "./Host";
+import { Host, HostObject, toBlendMode } from "./Host";
 import { JsiSkColorFilter } from "./JsiSkColorFilter";
 
 export class JsiSkColorFilterFactory
@@ -37,6 +37,7 @@ export class JsiSkColorFilterFactory
   }
 
   MakeBlend(color: SkColor, mode: BlendMode) {
+    toBlendMode(mode);
     this.ctx.scratch.reset();
     return this.filter(
       this.m._sk_color_filter_blend_rn(this.ctx.scratch.floats(color), mode)

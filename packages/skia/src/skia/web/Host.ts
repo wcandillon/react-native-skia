@@ -2,7 +2,8 @@ import type { Skia as SkiaWasm, WasmModule } from "skia-wasm";
 import { Scratch, lastError } from "skia-wasm";
 
 import type { SkJSIInstance } from "../types";
-import { SkiaError } from "../types/Errors";
+import { BlendMode } from "../types/Paint/BlendMode";
+import { SkiaError, SkiaValidationError } from "../types/Errors";
 
 /**
  * The web API runs on skia-wasm: Skia Graphite on the page's WebGPU device,
@@ -74,6 +75,19 @@ export const throwNotAvailableOnWeb = <T>(what: string, instead = ""): T => {
     `${what} is not available on the web yet.${instead === "" ? "" : ` ${instead}`}`,
     "NotSupportedError"
   );
+};
+
+/**
+ * A blend mode for the entry points that take an SkBlendMode rather than a
+ * paint (the MakeBlend factories). The custom blend modes only go through a
+ * paint, so they - and any other out of range value - are rejected, as on
+ * native (CustomBlendModes.h).
+ */
+export const toBlendMode = (mode: number) => {
+  if (!Number.isInteger(mode) || mode < 0 || mode > BlendMode.Luminosity) {
+    throw new SkiaValidationError(`Unsupported blend mode: ${mode}`);
+  }
+  return mode;
 };
 
 export abstract class Host {

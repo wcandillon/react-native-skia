@@ -9,7 +9,7 @@ import type {
 import type { ShaderFactory } from "../types/Shader/ShaderFactory";
 
 import type { WebContext } from "./Host";
-import { Host, HostObject } from "./Host";
+import { Host, HostObject, toBlendMode } from "./Host";
 import { JsiSkMatrix } from "./JsiSkMatrix";
 import { JsiSkShader } from "./JsiSkShader";
 
@@ -212,7 +212,7 @@ export class JsiSkShaderFactory extends Host implements ShaderFactory {
   MakeBlend(mode: BlendMode, one: SkShader, two: SkShader) {
     return this.shader(
       this.m._sk_shader_blend(
-        mode,
+        toBlendMode(mode),
         HostObject.fromValue(one),
         HostObject.fromValue(two)
       )
