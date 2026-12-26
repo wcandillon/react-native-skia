@@ -391,10 +391,10 @@ export interface SkCanvas {
   ): void;
 
   /**
-   * Renders the SVG Dom object to the canvas. If width/height are omitted,
+   * Renders the SVG to the canvas. If width and height are omitted,
    * the SVG will be rendered to fit the canvas.
    */
-  drawSvg: (svgDom: SkSVG, width?: number, height?: number) => void;
+  drawSVG: (svg: SkSVG, width?: number, height?: number) => void;
   /** Saves SkMatrix and clip.
         Calling restore() discards changes to SkMatrix and clip,
         restoring the SkMatrix and clip to their state when save() was called.

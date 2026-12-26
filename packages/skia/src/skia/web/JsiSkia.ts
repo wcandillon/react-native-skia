@@ -1,10 +1,11 @@
 import type { CanvasKit } from "canvaskit-wasm";
 
 import type {
-  JsiRecorder,
+  JSIRecorder,
+  JSICanvasStore,
   ShapeBlobOptions,
   SkContourMeasureIter,
-  SkGpuLostInfo,
+  SkGPULostInfo,
   Skia,
   SkPath,
   SkRect,
@@ -137,19 +138,23 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
   FontMgr: new JsiSkFontMgrFactory(CanvasKit),
   ParagraphBuilder: new JsiSkParagraphBuilderFactory(CanvasKit),
   Skottie: new JsiSkottieFactory(CanvasKit),
+  CanvasStore: () => {
+    return throwNotImplementedOnRNWeb<JSICanvasStore>();
+  },
   Recorder: () => {
-    return throwNotImplementedOnRNWeb<JsiRecorder>();
+    return throwNotImplementedOnRNWeb<JSIRecorder>();
   },
   // CanvasKit manages the memory of its WebGL contexts itself.
-  purgeGpuResources: () => {},
-  setGpuBudgets: () => {},
-  getGpuMemory: () => ({
+  purgeGPUResources: () => {},
+  setGPUBudgets: () => {},
+  getGPUMemory: () => ({
     context: { bytes: 0, budget: 0 },
     recorders: { bytes: 0, budget: 0 },
     imageCache: { bytes: 0, budget: 0 },
   }),
   // CanvasKit reports no GPU error.
-  getGpuErrors: () => [],
+  getGPUErrors: () => [],
+  getGPUCapabilities: () => null,
   getNativeDevice: () => {
     return throwNotImplementedOnRNWeb<bigint>();
   },
@@ -165,7 +170,7 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
     isFallbackAdapter: false,
     featureLevel: "",
     error: null,
-    lost: new Promise<SkGpuLostInfo>(() => {}),
+    lost: new Promise<SkGPULostInfo>(() => {}),
     get foreground() {
       return (
         typeof document === "undefined" || document.visibilityState !== "hidden"

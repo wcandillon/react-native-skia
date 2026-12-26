@@ -11,7 +11,7 @@ Behind the scenes, it is using its own React renderer.
 | Name | Type     |  Description    |
 |:-----|:---------|:-----------------|
 | style?   | `ViewStyle` | View style |
-| ref?   | `Ref<CanvasRef>` | Reference to the canvas (see [size](#one-off-reads) and [snapshots](#getting-a-canvas-snapshot)) |
+| ref?   | `Ref<CanvasRef>` | Reference to the canvas (see [size](#one-off-reads), [frame statistics](#frame-statistics) and [snapshots](#getting-a-canvas-snapshot)) |
 | onLayout? | `(event: LayoutChangeEvent) => void` | Called with the layout of the canvas whenever it changes (see [canvas size](#canvas-size)) |
 | android? | `AndroidCanvasProps` | Android-only rendering options: the native view behind the canvas and its options, ignored on iOS and web (see [Android rendering options](#android-rendering-options)) |
 | highBitDepth? | `boolean` | Render into a surface with more than 8 bits per channel (see [high bit depth](#high-bit-depth)) |
@@ -132,12 +132,71 @@ On the Web, the drawing is recorded into a picture on the JS thread and painted 
 
 If you need to produce the frames yourself, from the thread of your choice, use the [Graphite View](/docs/canvas/graphite).
 
+## Frame statistics
+
+`ref.current.getStats()` returns a synchronous snapshot of one canvas.
+Reading it leaves the counters intact and requests no redraw.
+For example, a screen that expects to show a canvas immediately can check whether it has presented a frame after one second.
+
+```tsx twoslash
+import {useEffect} from "react";
+import {Canvas, Fill, useCanvasRef} from "react-native-skia";
+
+const Demo = () => {
+  const ref = useCanvasRef();
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const stats = ref.current?.getStats();
+      if (stats?.frames.timeToFirstFrame === null) {
+        console.warn("Still waiting for the first frame", stats);
+      }
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [ref]);
+  return (
+    <Canvas ref={ref} style={{ flex: 1 }}>
+      <Fill color="cyan" />
+    </Canvas>
+  );
+};
+```
+
+A presentation means Skia handed a frame to the window, or painted the canvas element on web.
+It cannot tell you whether the user saw the frame or its pixels were correct.
+A hidden or zero-sized canvas can legitimately be waiting for its first frame.
+
+`CanvasStats.timestamp` is the monotonic time of the read in milliseconds.
+The counters in `frames` accumulate for the lifetime of the mounted view, including across resizes.
+Subtract two readings to measure activity over an interval.
+
+| Field in `frames` | Meaning |
+| --- | --- |
+| `timeToFirstFrame` | Milliseconds from binding the view to its first presentation, or `null` until then |
+| `presented` | Frames handed to the window, including redraws |
+| `recordingsCompleted` | Frame recordings produced for this canvas, including any still waiting for presentation |
+| `missedDeadlines` | Frames ready too late to use an available display slot |
+| `deferredPresents` | Frames submitted for later presentation |
+| `totalRecordingTime` | Milliseconds spent recording completed frames |
+| `totalSubmissionTime` | Milliseconds spent submitting frames, including those presented later |
+
+The two totals measure elapsed time on the threads doing the work. GPU execution can continue after submission.
+On web the browser controls pacing, so `missedDeadlines` and `deferredPresents` are always zero.
+
+`surface` is `null` while the canvas has no sized drawing target.
+Otherwise it reports `pixelWidth`, `pixelHeight`, the granted `format` and `bytesPerBuffer`.
+For example, a 1024 × 1024 target takes 4 MiB per buffer in `rgba8unorm` or `rgb10a2unorm`, and 8 MiB in `rgba16float`.
+This is the size of one tightly packed color buffer. It excludes padding, additional swap chain buffers, temporary surfaces and shared resources.
+For cache usage across canvases, see `Skia.getGPUMemory()`.
+
 ## High refresh rate displays
 
 The view presents at the rate of the display it is on, 120 Hz on a ProMotion iPhone or iPad.
 Reanimated values and worklets run at the display's rate, so a canvas animated with them shows every frame the display can.
 
 An app created from an Expo or React Native template before React Native 0.82 may still carry iOS's 60 Hz cap for iPhone: [Reanimated's performance guide](https://docs.swmansion.com/react-native-reanimated/docs/guides/performance/#-enable-120-fps) covers the `Info.plist` opt-in.
+
+On Android, the canvas asks for the display's highest refresh rate while it animates, and lets the rate drop again once the animation stops: from Android 11 on a `SurfaceView`, from Android 12 on a `TextureView`.
+On a `TextureView`, a refresh rate the app sets on the window (`preferredRefreshRate` or `preferredDisplayModeId`) takes precedence.
 
 React Native's `requestAnimationFrame` on the JS thread runs at 60 Hz on iOS, so frames recorded from it, as in a [Graphite View](/docs/canvas/graphite) fed from the JS thread, are presented at that rate.
 
@@ -162,7 +221,6 @@ That routing costs an extra texture copy and typically a frame of latency, and i
 Each frame goes straight to the system compositor as its own layer, with no extra copy and no involvement of the React Native view hierarchy.
 The price is that it is not really view content: it punches a hole through the window, so parent transforms, clipping, rounded corners, and z-ordering with sibling views do not apply to it.
 Use it for a canvas that is a plain rectangle: a full-screen scene, a game, a video-like surface.
-On an adaptive display (Android 11 and later) the canvas asks for the display's highest refresh rate while it animates, as the window does for regular views, and lets the rate drop again once the animation stops.
 
 | | `TextureView` | `SurfaceView` |
 | --- | --- | --- |

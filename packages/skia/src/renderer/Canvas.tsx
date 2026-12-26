@@ -17,7 +17,11 @@ import type {
 import { SkiaViewApi } from "../views/api";
 import { androidNativeProps, useBackingViewWarning } from "../views/android";
 import { useAppleFormatWarning } from "../views/apple";
-import type { AndroidCanvasProps, CanvasColorSpace } from "../views/types";
+import type {
+  AndroidCanvasProps,
+  CanvasColorSpace,
+  CanvasStats,
+} from "../views/types";
 import SkiaViewNativeComponent from "../specs/SkiaViewNativeComponent";
 import { measureLayout } from "../views/measureLayout";
 import type { NativeView } from "../views/measureLayout";
@@ -27,8 +31,10 @@ import { Skia } from "../skia";
 
 export interface CanvasRef {
   makeImageSnapshot(rect?: SkRect): SkImage;
+  /** Read frame counters, timings and the current surface synchronously. */
+  getStats(): CanvasStats;
   redraw(): void;
-  getNativeId(): number;
+  getNativeID(): number;
   measure(callback: MeasureOnSuccessCallback): void;
   measureInWindow(callback: MeasureInWindowOnSuccessCallback): void;
   /**
@@ -115,14 +121,14 @@ const useCanvasRoot = ({
 }: Pick<CanvasProps, "children" | "deviceIndependentFonts" | "ref">) => {
   const viewRef = useRef<NativeView>(null);
   // Native ID
-  const nativeId = useMemo(() => SkiaViewApi.allocateNativeId(), []);
+  const nativeId = useMemo(() => SkiaViewApi.allocateNativeID(), []);
 
   // Root
   const root = useMemo(() => new SkiaSGRoot(Skia, nativeId), [nativeId]);
 
   // Before the content, so that the first frame is recorded with it.
   useLayoutEffect(() => {
-    SkiaViewApi.setJsiProperty(
+    SkiaViewApi.setJSIProperty(
       nativeId,
       "deviceIndependentFonts",
       deviceIndependentFonts
@@ -152,10 +158,11 @@ const useCanvasRoot = ({
         return SkiaViewApi.makeImageSnapshot(nativeId, rect);
       },
 
+      getStats: () => SkiaViewApi.getStats(nativeId),
       redraw: () => {
         SkiaViewApi.requestRedraw(nativeId);
       },
-      getNativeId: () => {
+      getNativeID: () => {
         return nativeId;
       },
       measure: (callback) => {

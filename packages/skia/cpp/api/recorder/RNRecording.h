@@ -4,8 +4,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -17,52 +17,71 @@
 #include "Command.h"
 #include "DrawingCtx.h"
 #include "ReplayCache.h"
+#include "ValueStore.h"
 #include "Values.h"
 
 namespace RNSkia {
 
 /**
- * A recorded scene, as two separate things: the commands, immutable once
- * recorded, and the values of their animated properties (a ValueBlock, see
- * Values.h). Replaying is a function of both; it needs no JS runtime.
+ * A recorded scene, what JS knows as a DisplayList: a tree of commands with a
+ * group per node, immutable. RecordingBuilder makes it. The values of its
+ * animated properties are not part of it: they are in the ValueStore of the
+ * canvas, which the next recording of the canvas goes on with. Replaying is a
+ * function of both; it needs no JS runtime.
  *
- * A read of the shared values never touches the block a replay draws with:
- * it fills a block of its own and publishes it in one step. A replay takes
- * the block published last and keeps it for its whole duration, so a frame
- * never sees half of a read, and no lock guards the commands or the values:
- * any number of threads can replay the recording at once.
+ * A replay takes the values published last and keeps them for its whole
+ * duration, so a frame never sees half of a read, and no lock guards the
+ * commands or the values: any number of threads can replay the recording at
+ * once.
  *
- * Recorder (RNRecorder.h) records into it from the JS props of the scene
- * graph and reads the shared values.
+ * It may share groups of commands with the recording before it (see
+ * NodeStore).
  */
 class Recording {
 public:
-  using CommandList = std::vector<std::unique_ptr<Command>>;
+  /** Destroys what it is passed where that is safe. */
+  using Release = std::function<void(std::shared_ptr<void>)>;
 
-  Recording() = default;
+  /** Empty, for a RecordingBuilder to record into. */
+  Recording(std::shared_ptr<ValueStore> store, uint64_t number, Release release)
+      : _number(number), _store(std::move(store)),
+        _readCount(_store->readCount()), _release(std::move(release)) {}
   Recording(const Recording &) = delete;
   Recording &operator=(const Recording &) = delete;
+
+  /**
+   * Runs on whichever thread drops the last reference: the UI thread when a
+   * mapper is the last to let go of a replaced recording, a render thread when
+   * a replay is. The commands and the values hold GPU backed resources
+   * (images, pictures, paragraphs): `release` takes them.
+   */
+  ~Recording() {
+    auto resources = detachResources();
+    if (resources != nullptr && _release) {
+      _release(std::move(resources));
+    }
+  }
 
   /** Replays the commands with the values of the last read. */
   void play(DrawingCtx *ctx) const {
     // Kept until the replay is over: a read published meanwhile is for the
     // next one.
-    const auto values = publishedValues();
-    CacheLease lease(*this);
+    const auto values = isAnimated() ? _store->values() : nullptr;
+    ReplayCache::Lease lease(_store->replayCache);
     // Unset before `values` and `lease` go, even when a command throws: the
     // context must not point into them past the replay.
     struct Unset {
       DrawingCtx *ctx;
       ~Unset() {
         ctx->values = nullptr;
-        ctx->cache = nullptr;
+        ctx->hasCache = false;
         ctx->statefulResources = nullptr;
       }
     } unset{ctx};
     ctx->values = values.get();
-    ctx->cache = lease.cache();
-    ctx->statefulResources = &_statefulResources;
-    for (const auto &cmd : _commands) {
+    ctx->hasCache = static_cast<bool>(lease);
+    ctx->statefulResources = &_store->replayCache.statefulResources;
+    for (const auto &cmd : _root->children) {
       playCommand(ctx, cmd.get());
     }
   }
@@ -82,216 +101,81 @@ public:
   }
 
   /** Whether a shared value drives any property of the recording. */
-  bool isAnimated() const { return layout.size() > 0; }
+  bool isAnimated() const { return !_cells.empty(); }
 
   /**
-   * Whether the recording holds a value for every shared value it reads.
-   * Recording registers the reads without performing them: until the first
-   * read of every value, the animated properties are unset and a replay would
-   * draw them wrong. A recording without shared values is complete as
-   * recorded.
+   * Whether there is a value for every shared value the recording reads.
+   * Recording registers the reads without performing them: until each value
+   * was read, or useCurrentValues() found them all in the store, a replay
+   * would draw the animated properties unset.
    */
   bool isReady() const {
-    return _readSize.load(std::memory_order_acquire) == layout.size();
+    if (_ready.load(std::memory_order_acquire)) {
+      return true;
+    }
+    const bool ready = _cells.empty() || _store->readSince(_cells, _readCount);
+    if (ready) {
+      _ready.store(true, std::memory_order_release);
+    }
+    return ready;
   }
+
+  /**
+   * To call before anything replays it. Whether the store holds a value for
+   * every shared value the recording reads, as of its last read, that goes
+   * with what is recorded (enough colors for the vertices, say). The
+   * recording is then ready at once. Otherwise it is once every shared value
+   * is read again.
+   */
+  bool useCurrentValues() {
+    const auto values = _store->currentValues(_cells);
+    if (values == nullptr) {
+      return false;
+    }
+    if (std::any_of(
+            _checks.begin(), _checks.end(),
+            [&values](const auto *check) { return !(*check)(values.get()); })) {
+      // Not the reads so far: they are what does not go with it.
+      _readCount = _store->readCount();
+      return false;
+    }
+    _ready.store(true, std::memory_order_release);
+    return true;
+  }
+
+  /** The shared values it reads, each one once. */
+  const std::vector<ValueStore::ValueID> &valueIDs() const { return _valueIDs; }
+
+  const std::shared_ptr<ValueStore> &store() const { return _store; }
+
+  /** Its number in the NodeStore of the canvas. */
+  uint64_t number() const { return _number; }
 
   /** The error of the last read, while a shared value cannot be read. */
-  std::optional<std::string> readError() const {
-    std::lock_guard<std::mutex> lock(_publishMutex);
-    return _readError;
-  }
+  std::optional<std::string> readError() const { return _store->readError(); }
 
-protected:
-  /**
-   * The cells of the animated properties, each holding its initial value.
-   * Recording adds to it; nothing writes to it afterwards.
-   */
-  ValueBlock layout;
-
-  void pushCommand(std::unique_ptr<Command> command) {
-    command->index = _commandCount++;
-    auto &commands =
-        _groupStack.empty() ? _commands : _groupStack.back()->children;
-    commands.push_back(std::move(command));
-  }
-
-  /** Records a group; the commands recorded next are its children. */
-  void pushGroup(std::unique_ptr<GroupCommand> group) {
-    auto *opened = group.get();
-    pushCommand(std::move(group));
-    _groupStack.push_back(opened);
-  }
+private:
+  friend class RecordingBuilder;
 
   /**
-   * Closes the group. Its child groups draw in the order of their z-index:
-   * they are put in that order here, once, unless a shared value drives the
-   * z-index of one of them, in which case each replay orders them.
-   */
-  void popGroup() {
-    if (_groupStack.empty()) {
-      return;
-    }
-    auto *group = _groupStack.back();
-    _groupStack.pop_back();
-    auto &children = group->children;
-    // Only the groups that follow one another are ordered: a command between
-    // two of them draws between them.
-    for (size_t start = 0; start < children.size();) {
-      if (children[start]->type != CommandType::Group) {
-        start++;
-        continue;
-      }
-      auto end = start;
-      bool ordered = true;
-      for (; end < children.size() && children[end]->type == CommandType::Group;
-           end++) {
-        const auto *child = static_cast<GroupCommand *>(children[end].get());
-        if (child->zIndex.isAnimated()) {
-          group->ordersAtReplay = true;
-          return;
-        }
-        ordered = ordered && zIndexOf(child, nullptr) == 0.0f;
-      }
-      if (!ordered) {
-        std::stable_sort(
-            children.begin() + start, children.begin() + end,
-            [](const std::unique_ptr<Command> &a,
-               const std::unique_ptr<Command> &b) {
-              return zIndexOf(static_cast<GroupCommand *>(a.get()), nullptr) <
-                     zIndexOf(static_cast<GroupCommand *>(b.get()), nullptr);
-            });
-      }
-      start = end;
-    }
-  }
-
-  /** A new value for the version of a command (see Command::versionCell). */
-  uint64_t nextVersion() {
-    return _versions.fetch_add(1, std::memory_order_relaxed) + 1;
-  }
-
-  /**
-   * Starts a read of the shared values: a block of its own to write the
-   * values read into, holding the values published last. Nothing else sees
-   * it until endRead(), so the caller converts without any lock (a
-   * conversion calls into the JS runtime, which nothing may wait for).
-   */
-  std::shared_ptr<ValueBlock> beginRead() const {
-    const auto published = publishedBlock();
-    auto next = published != nullptr ? std::make_shared<ValueBlock>(*published)
-                                     : std::make_shared<ValueBlock>();
-    next->extend(layout);
-    return next;
-  }
-
-  /**
-   * Publishes the values of a read, in one step, for the replays that start
-   * from here on. `error` is the first value that could not be read (invalid
-   * for its prop): it leaves that property as it was, and the recording is
-   * not ready before a read of every value (`everyValue`) succeeds. Returns
-   * the error to report: the same failure, read after read, is returned
-   * again only once a read has succeeded in between (the mapper reads at
-   * every change).
-   */
-  std::optional<std::string> endRead(std::shared_ptr<ValueBlock> next,
-                                     std::optional<std::string> error,
-                                     bool everyValue) {
-    const auto size = next->size();
-    // Released after the lock: it may be the last reference to the objects
-    // the previous values held.
-    std::shared_ptr<const ValueBlock> retired = std::move(next);
-    std::lock_guard<std::mutex> lock(_publishMutex);
-    _published.swap(retired);
-    if (error) {
-      _readError = std::move(error);
-      if (_readErrorReported) {
-        return std::nullopt;
-      }
-      _readErrorReported = true;
-      return _readError;
-    }
-    _readError.reset();
-    _readErrorReported = false;
-    if (everyValue) {
-      _readSize.store(size, std::memory_order_release);
-    }
-    return std::nullopt;
-  }
-
-  /**
-   * Takes what the recording holds resources through (the commands and the
-   * values), for the caller to destroy where that is safe; nullptr when it
-   * holds nothing.
+   * Takes what the recording holds resources through (the commands, and the
+   * values nothing else reads), for the caller to destroy where that is safe;
+   * nullptr when it holds nothing.
    */
   std::shared_ptr<void> detachResources() {
-    if (_commands.empty()) {
+    if (_root->children.empty() && _unused.empty()) {
       return nullptr;
     }
     struct Resources {
-      CommandList commands;
-      ValueBlock layout;
-      std::shared_ptr<const ValueBlock> published;
-      ReplayCache cache;
+      // The first member goes last.
+      ValueStore::ReleaseBatch batch;
+      std::shared_ptr<GroupCommand> root;
+      std::vector<std::shared_ptr<GroupCommand>> unused;
     };
-    std::lock_guard<std::mutex> lock(_publishMutex);
     return std::make_shared<Resources>(
-        Resources{std::move(_commands), std::move(layout),
-                  std::move(_published), std::move(_cache)});
+        Resources{ValueStore::ReleaseBatch(_store), std::move(_root),
+                  std::move(_unused)});
   }
-
-private:
-  /** The block published last, or nullptr before the first read. */
-  std::shared_ptr<const ValueBlock> publishedBlock() const {
-    std::lock_guard<std::mutex> lock(_publishMutex);
-    return _published;
-  }
-
-  /** The values to replay with, or nullptr when nothing is animated. */
-  std::shared_ptr<const ValueBlock> publishedValues() const {
-    if (!isAnimated()) {
-      return nullptr;
-    }
-    auto published = publishedBlock();
-    if (published != nullptr && published->covers(layout)) {
-      return published;
-    }
-    // Nothing was read yet, or the recording went on after the last read
-    // (makePicture() reads, and a recording can resume after it): the cells
-    // that were not read replay with their initial value.
-    auto values = published != nullptr
-                      ? std::make_shared<ValueBlock>(*published)
-                      : std::make_shared<ValueBlock>();
-    values->extend(layout);
-    return values;
-  }
-
-  /**
-   * The cache of the recording, for one replay at a time: a replay that
-   * finds it taken (a snapshot drawn while the render thread replays) goes
-   * without, and rebuilds what it needs. Never waits.
-   */
-  class CacheLease {
-  public:
-    explicit CacheLease(const Recording &recording) : _recording(recording) {
-      _taken = !recording._cacheTaken.test_and_set(std::memory_order_acquire);
-      if (_taken) {
-        recording._cache.reserve(recording._commandCount);
-      }
-    }
-    ~CacheLease() {
-      if (_taken) {
-        _recording._cacheTaken.clear(std::memory_order_release);
-      }
-    }
-    CacheLease(const CacheLease &) = delete;
-    CacheLease &operator=(const CacheLease &) = delete;
-
-    ReplayCache *cache() const { return _taken ? &_recording._cache : nullptr; }
-
-  private:
-    const Recording &_recording;
-    bool _taken;
-  };
 
   struct PendingGroup {
     const GroupCommand *group;
@@ -371,39 +255,23 @@ private:
     }
   }
 
-  CommandList _commands;
-  // The groups being recorded, innermost last.
-  std::vector<GroupCommand *> _groupStack;
-  uint32_t _commandCount = 0;
-  // Unique across the reads of the recording, whichever thread they run on:
-  // two reads that write different values never give a command the same
-  // version.
-  std::atomic<uint64_t> _versions{0};
+  // Everything recorded is in this group, which draws its children in order.
+  std::shared_ptr<GroupCommand> _root = std::make_shared<GroupCommand>();
+  // Groups looked up and not drawn (see RecordingBuilder::insert).
+  std::vector<std::shared_ptr<GroupCommand>> _unused;
+  const uint64_t _number;
 
-  // What the commands keep from one replay to the next (see ReplayCache),
-  // for the replay that holds the lease.
-  mutable ReplayCache _cache;
-  mutable std::atomic_flag _cacheTaken;
-
-  // For the commands that draw through an object that drawing changes (see
-  // DrawingCtx::statefulResources): held for the time of that one draw.
-  mutable std::mutex _statefulResources;
-
-  // Held for the time it takes to copy or swap a pointer, never across a
-  // conversion or a replay.
-  mutable std::mutex _publishMutex;
-  // The values of the last read. Immutable once published.
-  std::shared_ptr<const ValueBlock> _published;
-  // The error of the last read, when a shared value could not be read (a
-  // value invalid for its prop), until a read succeeds, and whether that
-  // read returned it to its caller. Under _publishMutex.
-  std::optional<std::string> _readError;
-  bool _readErrorReported = false;
-
-  // The size of the layout as of the last read of every shared value: set on
-  // whichever runtime performs it, and checked by the producer before it
-  // replays (another thread), hence atomic.
-  std::atomic<size_t> _readSize{0};
+  // The values, the cells that the groups read (each group holds its own) and
+  // the checks of the groups.
+  const std::shared_ptr<ValueStore> _store;
+  std::vector<const ValueStore::Cell *> _cells;
+  std::vector<const GroupCommand::Check *> _checks;
+  std::vector<ValueStore::ValueID> _valueIDs;
+  // The reads of the store the recording cannot rely on: those before it.
+  uint64_t _readCount;
+  // Set once isReady(), on any thread; the recording then stays ready.
+  mutable std::atomic<bool> _ready{false};
+  const Release _release;
 };
 
 } // namespace RNSkia

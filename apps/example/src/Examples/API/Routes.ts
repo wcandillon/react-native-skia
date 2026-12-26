@@ -28,6 +28,7 @@ export type Routes = {
   Paragraphs2: undefined;
   ParagraphPath: undefined;
   GlyphBounds: undefined;
+  ColorFont: undefined;
   Skottie: undefined;
   StressTest: undefined;
   StressTest2: undefined;

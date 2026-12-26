@@ -23,10 +23,10 @@ jest.mock("../api", () => {
   let nextNativeId = 1000;
   return {
     SkiaViewApi: {
-      allocateNativeId: () => nextNativeId++,
+      allocateNativeID: () => nextNativeId++,
       makeGraphiteContext: jest.fn(),
       destroyGraphiteContext: jest.fn(),
-      setJsiProperty: jest.fn(),
+      setJSIProperty: jest.fn(),
     },
   };
 });
@@ -35,7 +35,7 @@ const { SkiaViewApi } = jest.requireMock<{
   SkiaViewApi: {
     makeGraphiteContext: jest.Mock;
     destroyGraphiteContext: jest.Mock;
-    setJsiProperty: jest.Mock;
+    setJSIProperty: jest.Mock;
   };
 }>("../api");
 
@@ -76,7 +76,7 @@ beforeAll(() => {
 beforeEach(() => {
   SkiaViewApi.makeGraphiteContext.mockReset();
   SkiaViewApi.destroyGraphiteContext.mockReset();
-  SkiaViewApi.setJsiProperty.mockReset();
+  SkiaViewApi.setJSIProperty.mockReset();
 });
 
 // A host laid out at 200 × 100 points and drawn at half that size: measured
@@ -104,7 +104,7 @@ describe("SkiaGraphiteView on native", () => {
     const { view, unmount } = mountView();
     view.getContext();
     expect(SkiaViewApi.makeGraphiteContext).toHaveBeenCalledWith(
-      view.getNativeId(),
+      view.getNativeID(),
       200,
       100,
       false,
@@ -124,7 +124,7 @@ describe("SkiaGraphiteView on native", () => {
     await unmount();
     expect(SkiaViewApi.destroyGraphiteContext).toHaveBeenCalledTimes(1);
     expect(SkiaViewApi.destroyGraphiteContext).toHaveBeenCalledWith(
-      view.getNativeId()
+      view.getNativeID()
     );
   });
 
@@ -135,7 +135,7 @@ describe("SkiaGraphiteView on native", () => {
   it("retires the same id under StrictMode's simulated unmount", async () => {
     mockHost = createScaledHost();
     const { view, unmount } = mountView({ strict: true });
-    const nativeId = view.getNativeId();
+    const nativeId = view.getNativeID();
     view.getContext();
     expect(SkiaViewApi.makeGraphiteContext).toHaveBeenLastCalledWith(
       nativeId,
@@ -160,7 +160,7 @@ describe("SkiaGraphiteView on native", () => {
     const { view, render, unmount } = mountView({
       deviceIndependentFonts: true,
     });
-    const nativeId = view.getNativeId();
+    const nativeId = view.getNativeID();
     view.getContext();
     expect(SkiaViewApi.makeGraphiteContext).toHaveBeenCalledWith(
       nativeId,
@@ -170,13 +170,13 @@ describe("SkiaGraphiteView on native", () => {
       false,
       true
     );
-    expect(SkiaViewApi.setJsiProperty).toHaveBeenLastCalledWith(
+    expect(SkiaViewApi.setJSIProperty).toHaveBeenLastCalledWith(
       nativeId,
       "deviceIndependentFonts",
       true
     );
     render(false);
-    expect(SkiaViewApi.setJsiProperty).toHaveBeenLastCalledWith(
+    expect(SkiaViewApi.setJSIProperty).toHaveBeenLastCalledWith(
       nativeId,
       "deviceIndependentFonts",
       false

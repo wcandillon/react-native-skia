@@ -294,4 +294,64 @@ describe("SkiaSGRoot", () => {
     expect(redraw).toHaveBeenCalledTimes(2);
     await root.unmount();
   });
+
+  describe("props made again", () => {
+    // Renders twice, and tells whether the node and the scene were kept.
+    const rendersTwice = async (first: object, second: () => object) => {
+      const { Skia } = importSkia();
+      const root = new SkiaSGRoot(Skia);
+      const { container } = root as unknown as {
+        container: { redraw: () => void };
+      };
+      const redraw = jest.spyOn(container, "redraw");
+      let rerender: (props: object) => void = () => {};
+      const Scene = () => {
+        const [props, setProps] = React.useState(first);
+        rerender = setProps;
+        return <skGroup {...props} />;
+      };
+      await root.render(<Scene />);
+      const [node] = root.sg.children;
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+      await act(() => {
+        rerender(second());
+      });
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+      const kept = root.sg.children[0] === node;
+      expect(redraw).toHaveBeenCalledTimes(kept ? 1 : 2);
+      await root.unmount();
+      return kept;
+    };
+
+    it("keeps the node when they contain the same", async () => {
+      const { Skia } = importSkia();
+      const props = () => ({
+        transform: [{ translateX: 1 }, { rotate: 2 }],
+        origin: Skia.Point(1, 2),
+        clip: Skia.XYWHRect(0, 0, 10, 10),
+      });
+      expect(await rendersTwice(props(), props)).toBe(true);
+    });
+
+    it("clones the node when an array was changed in place, then copied", async () => {
+      const transform = [{ translateX: 1 }];
+      expect(
+        await rendersTwice({ transform }, () => {
+          transform[0].translateX = 5;
+          return { transform: [...transform] };
+        })
+      ).toBe(false);
+    });
+
+    it("clones the node when a rect was changed in place, then copied", async () => {
+      const { Skia } = importSkia();
+      const clip = Skia.XYWHRect(0, 0, 10, 10);
+      expect(
+        await rendersTwice({ clip }, () => {
+          clip.setXYWH(5, 0, 10, 10);
+          return { clip: Skia.XYWHRect(5, 0, 10, 10) };
+        })
+      ).toBe(false);
+    });
+  });
 });

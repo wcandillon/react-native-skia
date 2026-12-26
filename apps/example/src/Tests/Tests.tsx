@@ -1,11 +1,12 @@
 import type { ComponentRef, ReactElement } from "react";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Canvas, Group, Skia, useCanvasRef } from "react-native-skia";
+import type { CanvasRef } from "react-native-skia";
 import React, { useEffect, useRef, useState } from "react";
 import { PixelRatio, Text, View } from "react-native";
 
 import { parseNode, parseProps } from "./deserialize";
-import { forceGpuDeviceLoss, getSharedDevice } from "./GpuDevice";
+import { forceGPUDeviceLoss, getSharedDevice } from "./GpuDevice";
 import { ScreenDoneContext } from "./ScreenDone";
 import type { Screen } from "./Screens";
 import { Screens } from "./Screens";
@@ -26,7 +27,8 @@ const sleep = (ms: number) =>
 // Runs a snippet the host sent, with the app's Skia.
 const evaluate = (
   { code, ctx }: { code: string; ctx: any },
-  assets: TestsProps["assets"]
+  assets: TestsProps["assets"],
+  canvas: CanvasRef | null
 ) =>
   eval(
     `(function Main() {
@@ -37,12 +39,13 @@ const evaluate = (
   ).call({
     Skia,
     // The worklet serializer spec needs app-side worklets (see
-    // workletSerialization.ts), and the Gpu spec a way to lose the device;
+    // workletSerialization.ts), and the GPU spec a way to lose the device;
     // hand them over through the context.
     ctx: {
       ...parseProps(ctx, assets),
       workletSerialization,
-      forceGpuDeviceLoss,
+      forceGPUDeviceLoss,
+      getCanvasStats: () => canvas?.getStats(),
     },
     size: size * PixelRatio.get(),
     scale: s,
@@ -106,7 +109,7 @@ export const Tests = ({ assets }: TestsProps) => {
       return;
     }
     return serve(client, {
-      eval: (params) => evaluate(params, assets),
+      eval: (params) => evaluate(params, assets, ref.current),
       draw: async (tree) => {
         setDrawing(parseNode(tree, assets));
         await sleep(timeToDraw);

@@ -95,9 +95,8 @@ public:
     return std::string(s.c_str());
   }
 
-  bool equals(std::shared_ptr<SkPathBuilder> p1,
-              std::shared_ptr<SkPathBuilder> p2) {
-    return p1->snapshot() == p2->snapshot();
+  bool equals(std::shared_ptr<SkPathBuilder> other) {
+    return asPath() == other->snapshot();
   }
 
   std::shared_ptr<JsiSkPath> copy() {
@@ -138,6 +137,11 @@ public:
         break;
       }
       case SkPath::kLine_Verb: {
+        // The iterator draws the line of a close before the close itself: it
+        // is not a command of the path.
+        if (iter.isCloseLine()) {
+          break;
+        }
         cmds.push_back({static_cast<double>(LINE),
                         static_cast<double>(pts[1].x()),
                         static_cast<double>(pts[1].y())});

@@ -74,7 +74,7 @@ public:
     validateSize("MakeOffscreen", width, height);
     auto *dawn = DawnContext::tryGetInstance();
     if (dawn == nullptr) {
-      throw SkiaErrors::gpuUnavailable(DawnContext::getGpuInfo().error);
+      throw SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error);
     }
     if (DawnContext::isDeviceLost()) {
       return makeJsiObject(runtime,
@@ -129,7 +129,7 @@ public:
         gpuTextureFromValue(runtime, arguments[0], "MakeFromGPUTexture");
     auto *dawn = DawnContext::tryGetInstance();
     if (dawn == nullptr) {
-      throw SkiaErrors::gpuUnavailable(DawnContext::getGpuInfo().error);
+      throw SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error);
     }
     auto width = static_cast<int>(texture.GetWidth());
     auto height = static_cast<int>(texture.GetHeight());

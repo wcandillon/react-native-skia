@@ -5,8 +5,9 @@
 #include <utility>
 
 #include "api/JsiSkNativeObjects.h"
-#include "api/JsiSkPicture.h"
 
+#include "JSICanvasStore.h"
+#include "JSIDisplayList.h"
 #include "RNRecorder.h"
 
 #include <jsi/jsi.h>
@@ -16,28 +17,21 @@ namespace RNSkia {
 namespace jsi = facebook::jsi;
 
 /**
- * The JS handle on a recording. The scene graph visitor records through it
- * on the JS thread; the handle is then either passed to the view, which takes
- * ownership of the recording (SkiaViewApi.setJsiProperty), or played into a
- * picture (makePicture) for offscreen rendering.
+ * The JS handle on a recorder. The scene graph visitor records through it on
+ * the JS thread; finish() returns what it recorded, a DisplayList.
  */
-class JsiRecorder
-    : public JsiSkWrappingSharedPtrNativeObject<JsiRecorder, Recorder> {
+class JSIRecorder
+    : public JsiSkWrappingSharedPtrNativeObject<JSIRecorder, Recorder> {
 public:
   static constexpr const char *CLASS_NAME = "Recorder";
 
-  explicit JsiRecorder(std::shared_ptr<RNSkPlatformContext> context)
-      : JsiSkWrappingSharedPtrNativeObject<JsiRecorder, Recorder>(
-            std::move(context), std::make_shared<Recorder>()) {
-    getObject()->_context = getContext();
-  }
-
-  /**
-   * Runs on the JS thread, when the runtime finalizes the wrapper. A view may
-   * still own the recording and destroy it on another thread: the shared
-   * values, which are objects of this runtime, must go first.
-   */
-  ~JsiRecorder() override { releaseSharedValues(); }
+  explicit JSIRecorder(std::shared_ptr<RNSkPlatformContext> context,
+                       const std::shared_ptr<CanvasStore> &store = nullptr)
+      : JsiSkWrappingSharedPtrNativeObject<JSIRecorder, Recorder>(
+            context, store != nullptr
+                         ? std::make_shared<Recorder>(context, store->values,
+                                                      store->nodes)
+                         : std::make_shared<Recorder>(context)) {}
 
   JSI_HOST_FUNCTION(savePaint) {
     getObject()->savePaint(runtime, arguments[0].asObject(runtime),
@@ -65,50 +59,35 @@ public:
     return jsi::Value::undefined();
   }
 
-  /**
-   * Plays the recording into a picture, on the calling thread, with the
-   * current values of the shared values it still holds, read here on this
-   * runtime (see Recorder::readSharedValues). A value invalid for its prop
-   * throws, as recording it used to. Once getSharedValues() has taken the
-   * shared values, only applyUpdates can read them: until it has, the picture
-   * would draw the animated properties unset.
-   */
-  JSI_HOST_FUNCTION(makePicture) {
-    auto recorder = getObject();
-    recorder->readSharedValues(runtime);
-    if (auto error = recorder->readError()) {
-      throw std::runtime_error(*error);
-    }
-    if (!recorder->isReady()) {
-      throw std::runtime_error("Cannot play a recording whose shared values "
-                               "getSharedValues() took before they were read");
-    }
-    auto picture = recorder->makePicture();
-    return makeJsiObject(runtime, std::make_shared<JsiSkPicture>(
-                                      getContext(), std::move(picture)));
+  /** See Recorder::finish. */
+  JSI_HOST_FUNCTION(finish) {
+    auto [recording, sharedValues] = getObject()->finish();
+    return makeJsiObject(runtime, std::make_shared<JSIDisplayList>(
+                                      getContext(), std::move(recording),
+                                      std::move(sharedValues)));
   }
 
-  /**
-   * The shared values the recording reads, in the order
-   * SkiaViewApi.applyUpdates expects them. They are handed out once: the
-   * recording lets go of them here, so that it can outlive the runtime's
-   * interest in it (see Variables).
-   */
-  JSI_HOST_FUNCTION(getSharedValues) {
-    return getObject()->variables.takeSharedValues(runtime);
-  }
-
-  JSI_HOST_FUNCTION(getId) { return jsi::Value(getObject()->id); }
-
-  JSI_HOST_FUNCTION(saveGroup) {
+  JSI_HOST_FUNCTION(beginList) {
     const jsi::Value *value = count > 0 ? &arguments[0] : nullptr;
-    getObject()->saveGroup(runtime, value);
+    getObject()->beginList(runtime, value);
     return jsi::Value::undefined();
   }
 
-  JSI_HOST_FUNCTION(restoreGroup) {
-    getObject()->restoreGroup();
-    return jsi::Value::undefined();
+  JSI_HOST_FUNCTION(endList) { return jsi::Value(getObject()->endList()); }
+
+  /**
+   * (handles, count): the handles of nodes, as doubles in an ArrayBuffer. One
+   * call for many nodes: calls are what recording a large scene costs. See
+   * RecordingBuilder::insert.
+   */
+  JSI_HOST_FUNCTION(insert) {
+    auto buffer = arguments[0].asObject(runtime).getArrayBuffer(runtime);
+    const auto handles = static_cast<size_t>(arguments[1].asNumber());
+    if (handles > buffer.size(runtime) / sizeof(double)) {
+      throw std::runtime_error("insert(): the buffer has fewer handles");
+    }
+    return jsi::Value(getObject()->insert(
+        reinterpret_cast<double *>(buffer.data(runtime)), handles));
   }
 
   JSI_HOST_FUNCTION(restorePaintDeclaration) {
@@ -288,119 +267,111 @@ public:
 
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
     installCommon(runtime, prototype);
-    installHostMethod(runtime, prototype, "saveGroup", &JsiRecorder::saveGroup);
-    installHostMethod(runtime, prototype, "restoreGroup",
-                      &JsiRecorder::restoreGroup);
-    installHostMethod(runtime, prototype, "savePaint", &JsiRecorder::savePaint);
+    installHostMethod(runtime, prototype, "beginList", &JSIRecorder::beginList);
+    installHostMethod(runtime, prototype, "endList", &JSIRecorder::endList);
+    installHostMethod(runtime, prototype, "insert", &JSIRecorder::insert);
+    installHostMethod(runtime, prototype, "finish", &JSIRecorder::finish);
+    installHostMethod(runtime, prototype, "savePaint", &JSIRecorder::savePaint);
     installHostMethod(runtime, prototype, "restorePaint",
-                      &JsiRecorder::restorePaint);
+                      &JSIRecorder::restorePaint);
     installHostMethod(runtime, prototype, "restorePaintDeclaration",
-                      &JsiRecorder::restorePaintDeclaration);
+                      &JSIRecorder::restorePaintDeclaration);
     installHostMethod(runtime, prototype, "materializePaint",
-                      &JsiRecorder::materializePaint);
+                      &JSIRecorder::materializePaint);
     installHostMethod(runtime, prototype, "pushPathEffect",
-                      &JsiRecorder::pushPathEffect);
+                      &JSIRecorder::pushPathEffect);
     installHostMethod(runtime, prototype, "pushImageFilter",
-                      &JsiRecorder::pushImageFilter);
+                      &JSIRecorder::pushImageFilter);
     installHostMethod(runtime, prototype, "pushColorFilter",
-                      &JsiRecorder::pushColorFilter);
+                      &JSIRecorder::pushColorFilter);
     installHostMethod(runtime, prototype, "pushShader",
-                      &JsiRecorder::pushShader);
+                      &JSIRecorder::pushShader);
     installHostMethod(runtime, prototype, "pushBlurMaskFilter",
-                      &JsiRecorder::pushBlurMaskFilter);
+                      &JSIRecorder::pushBlurMaskFilter);
     installHostMethod(runtime, prototype, "composePathEffect",
-                      &JsiRecorder::composePathEffect);
+                      &JSIRecorder::composePathEffect);
     installHostMethod(runtime, prototype, "composeColorFilter",
-                      &JsiRecorder::composeColorFilter);
+                      &JSIRecorder::composeColorFilter);
     installHostMethod(runtime, prototype, "composeImageFilter",
-                      &JsiRecorder::composeImageFilter);
-    installHostMethod(runtime, prototype, "saveCTM", &JsiRecorder::saveCTM);
+                      &JSIRecorder::composeImageFilter);
+    installHostMethod(runtime, prototype, "saveCTM", &JSIRecorder::saveCTM);
     installHostMethod(runtime, prototype, "restoreCTM",
-                      &JsiRecorder::restoreCTM);
-    installHostMethod(runtime, prototype, "drawPaint", &JsiRecorder::drawPaint);
-    installHostMethod(runtime, prototype, "saveLayer", &JsiRecorder::saveLayer);
+                      &JSIRecorder::restoreCTM);
+    installHostMethod(runtime, prototype, "drawPaint", &JSIRecorder::drawPaint);
+    installHostMethod(runtime, prototype, "saveLayer", &JSIRecorder::saveLayer);
     installHostMethod(runtime, prototype, "saveBackdropFilter",
-                      &JsiRecorder::saveBackdropFilter);
-    installHostMethod(runtime, prototype, "drawBox", &JsiRecorder::drawBox);
-    installHostMethod(runtime, prototype, "drawImage", &JsiRecorder::drawImage);
+                      &JSIRecorder::saveBackdropFilter);
+    installHostMethod(runtime, prototype, "drawBox", &JSIRecorder::drawBox);
+    installHostMethod(runtime, prototype, "drawImage", &JSIRecorder::drawImage);
     installHostMethod(runtime, prototype, "drawCircle",
-                      &JsiRecorder::drawCircle);
+                      &JSIRecorder::drawCircle);
     installHostMethod(runtime, prototype, "drawPoints",
-                      &JsiRecorder::drawPoints);
-    installHostMethod(runtime, prototype, "drawPath", &JsiRecorder::drawPath);
-    installHostMethod(runtime, prototype, "drawRect", &JsiRecorder::drawRect);
-    installHostMethod(runtime, prototype, "drawRRect", &JsiRecorder::drawRRect);
-    installHostMethod(runtime, prototype, "drawOval", &JsiRecorder::drawOval);
-    installHostMethod(runtime, prototype, "drawLine", &JsiRecorder::drawLine);
-    installHostMethod(runtime, prototype, "drawPatch", &JsiRecorder::drawPatch);
+                      &JSIRecorder::drawPoints);
+    installHostMethod(runtime, prototype, "drawPath", &JSIRecorder::drawPath);
+    installHostMethod(runtime, prototype, "drawRect", &JSIRecorder::drawRect);
+    installHostMethod(runtime, prototype, "drawRRect", &JSIRecorder::drawRRect);
+    installHostMethod(runtime, prototype, "drawOval", &JSIRecorder::drawOval);
+    installHostMethod(runtime, prototype, "drawLine", &JSIRecorder::drawLine);
+    installHostMethod(runtime, prototype, "drawPatch", &JSIRecorder::drawPatch);
     installHostMethod(runtime, prototype, "drawVertices",
-                      &JsiRecorder::drawVertices);
+                      &JSIRecorder::drawVertices);
     installHostMethod(runtime, prototype, "drawDiffRect",
-                      &JsiRecorder::drawDiffRect);
-    installHostMethod(runtime, prototype, "drawText", &JsiRecorder::drawText);
+                      &JSIRecorder::drawDiffRect);
+    installHostMethod(runtime, prototype, "drawText", &JSIRecorder::drawText);
     installHostMethod(runtime, prototype, "drawTextPath",
-                      &JsiRecorder::drawTextPath);
+                      &JSIRecorder::drawTextPath);
     installHostMethod(runtime, prototype, "drawTextBlob",
-                      &JsiRecorder::drawTextBlob);
+                      &JSIRecorder::drawTextBlob);
     installHostMethod(runtime, prototype, "drawGlyphs",
-                      &JsiRecorder::drawGlyphs);
+                      &JSIRecorder::drawGlyphs);
     installHostMethod(runtime, prototype, "drawPicture",
-                      &JsiRecorder::drawPicture);
+                      &JSIRecorder::drawPicture);
     installHostMethod(runtime, prototype, "drawImageSVG",
-                      &JsiRecorder::drawImageSVG);
+                      &JSIRecorder::drawImageSVG);
     installHostMethod(runtime, prototype, "drawParagraph",
-                      &JsiRecorder::drawParagraph);
-    installHostMethod(runtime, prototype, "drawAtlas", &JsiRecorder::drawAtlas);
+                      &JSIRecorder::drawParagraph);
+    installHostMethod(runtime, prototype, "drawAtlas", &JSIRecorder::drawAtlas);
     installHostMethod(runtime, prototype, "drawSkottie",
-                      &JsiRecorder::drawSkottie);
-    installHostMethod(runtime, prototype, "makePicture",
-                      &JsiRecorder::makePicture);
-    installHostMethod(runtime, prototype, "getSharedValues",
-                      &JsiRecorder::getSharedValues);
-    installHostMethod(runtime, prototype, "getId", &JsiRecorder::getId);
+                      &JSIRecorder::drawSkottie);
   }
 
-  // The recorder itself is a small command list. The resources it references
-  // (images, pictures, paths) report their own size through their wrappers
-  // and the pictures produced by makePicture() report theirs. Do not put a
-  // made-up number here: a new recorder is created on every React commit, and
-  // the wrapper is disposed as soon as the view takes ownership of the
-  // recording (see Container.native.ts), so the charge would never drive a
-  // collection anyway.
+  // What it records reports its own size through its wrappers. Do not put a
+  // made-up number here: a new recorder is made on every React commit and
+  // disposed of right after (see Container.native.ts), so the charge would
+  // never drive a collection anyway.
   size_t getMemoryPressure() override { return kMinMemoryPressure; }
 
   static const jsi::HostFunctionType
   createCtor(std::shared_ptr<RNSkPlatformContext> context) {
     return JSI_HOST_FUNCTION_LAMBDA {
-      // Return the newly constructed object
-      auto recorder = std::make_shared<JsiRecorder>(std::move(context));
+      // (store?, ids?): the store of the canvas the recording is for,
+      // and the WeakMap its shared values get their IDs from. A recording
+      // played on its own needs neither.
+      std::shared_ptr<CanvasStore> store;
+      if (count > 0 && arguments[0].isObject()) {
+        store =
+            getJsiObject<JSICanvasStore>(runtime, arguments[0])->getObject();
+      }
+      auto recorder = std::make_shared<JSIRecorder>(context, store);
+      if (count > 1 && arguments[1].isObject()) {
+        recorder->getObject()->setIDs(
+            SharedValueIDs(runtime, arguments[1].asObject(runtime)));
+      }
       return makeJsiObject(runtime, std::move(recorder));
     };
   }
 
 protected:
   /**
-   * Runs on the JS thread (dispose() or the finalizer). The shared values the
-   * recording still holds are runtime objects: they must go here, before the
-   * recording is left to the view and the threads that replay it.
+   * JS thread (dispose() or the finalizer): a recording that failed still
+   * holds shared values, which are objects of this runtime.
    */
   void releaseResources() override {
-    releaseSharedValues();
-    JsiSkWrappingSharedPtrNativeObject<JsiRecorder,
-                                       Recorder>::releaseResources();
-  }
-
-private:
-  /**
-   * The shared values are objects of the recording runtime: both the
-   * containers take them (getSharedValues) right after recording, so this is
-   * normally a no-op by the time the wrapper goes, and the runtime that
-   * finalizes it is the one that recorded.
-   */
-  void releaseSharedValues() {
     if (auto recorder = getObjectUnchecked()) {
-      recorder->variables.releaseSharedValues();
+      recorder->releaseSharedValues();
     }
+    JsiSkWrappingSharedPtrNativeObject<JSIRecorder,
+                                       Recorder>::releaseResources();
   }
 };
 

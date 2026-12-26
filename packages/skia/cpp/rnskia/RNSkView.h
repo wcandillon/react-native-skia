@@ -44,7 +44,7 @@ namespace jsi = facebook::jsi;
 /**
  * The native side of a Skia view. Frames come from one of two producers: JS
  * records them itself through the view's target
- * (SkiaViewApi.makeGraphiteContext), or <Canvas> hands over a recorder (or a
+ * (SkiaViewApi.makeGraphiteContext), or <Canvas> hands over a recording (or a
  * picture) that the render thread pool records for the view. Either way the
  * recordings are queued on the target; the view presents them onto its window
  * surface when its frame scheduler says so (rnsurface::FrameScheduler, one
@@ -111,7 +111,7 @@ public:
    the view's surface, and frames recorded before the view existed are
    presented now.
    */
-  void setNativeId(size_t nativeId) {
+  void setNativeID(size_t nativeId) {
     _nativeId = nativeId;
     // The registry's entry, not the view's: after a reload a recycled view
     // still holds the target of the previous bundle.
@@ -147,15 +147,22 @@ public:
     }
   }
 
-  size_t getNativeId() { return _nativeId; }
+  size_t getNativeID() { return _nativeId; }
+
+  // Read the two snapshots under their own locks, before allocating any JS
+  // objects. The target is empty while the window is detached.
+  rnsurface::FrameScheduler::Stats getStats(RNSkGraphiteTargetInfo &target) {
+    _surface->getTargetInfo(&target);
+    return _producer->getStats();
+  }
 
   /**
-   Declarative content: the recorder of <Canvas>, or a picture; and the
+   Declarative content: the recording of <Canvas>, or a picture; and the
    deviceIndependentFonts option, set on the target (the view's recordings
    and those JS makes for it) before its content, so that a canvas mounting
-   with it records its first frame with it. Called after setNativeId.
+   with it records its first frame with it. Called after setNativeID.
    */
-  void setJsiProperties(
+  void setJSIProperties(
       std::unordered_map<std::string, RNJsi::ViewProperty> &props) {
     auto option = props.find("deviceIndependentFonts");
     if (option != props.end() && option->second.isBool()) {
@@ -167,9 +174,9 @@ public:
       }
     }
     for (auto &prop : props) {
-      if (prop.first == "recorder") {
-        _producer->setRecorder(
-            prop.second.isRecorder() ? prop.second.getRecorder() : nullptr);
+      if (prop.first == "recording") {
+        _producer->setRecording(
+            prop.second.isRecording() ? prop.second.getRecording() : nullptr);
       } else if (prop.first == "picture") {
         _producer->setPicture(prop.second.isPicture() ? prop.second.getPicture()
                                                       : nullptr);
@@ -180,11 +187,11 @@ public:
   /**
    Reads the shared values on the calling runtime into the recording the
    view owns and schedules a frame. Returns false when there is nothing to
-   update: no recording, or one other than recorderId (a stale mapper).
+   update: no recording, or a reader it does not know (a stale mapper).
    */
-  bool applyUpdates(jsi::Runtime &runtime, double recorderId,
+  bool applyUpdates(jsi::Runtime &runtime, double readerId,
                     const jsi::Array &values) {
-    return _producer->applyUpdates(runtime, recorderId, values);
+    return _producer->applyUpdates(runtime, readerId, values);
   }
 
   /**
@@ -595,6 +602,9 @@ private:
       submit = scheduler.submitEstimate();
       return Scheduler::Actions();
     });
+    if (stats.startedAt != _pacingLogged.startedAt) {
+      _pacingLogged = {};
+    }
     const auto &last = _pacingLogged;
     const auto since = [](std::uint64_t now, std::uint64_t before) {
       return static_cast<unsigned long long>(now - before);

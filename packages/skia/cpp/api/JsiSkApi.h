@@ -32,6 +32,7 @@
 #include "JsiSkFont.h"
 #include "JsiSkFontMgr.h"
 #include "JsiSkFontMgrFactory.h"
+#include "JsiSkGpuCapabilities.h"
 #include "JsiSkImage.h"
 #include "JsiSkImageFactory.h"
 #include "JsiSkImageFilter.h"
@@ -69,7 +70,7 @@
 #include "JsiSkTypefaceFontProviderFactory.h"
 #include "JsiSkVertices.h"
 #include "JsiSkottieFactory.h"
-#include "api/recorder/JsiRecorder.h"
+#include "api/recorder/JSIRecorder.h"
 
 namespace RNSkia {
 
@@ -175,16 +176,16 @@ public:
   JSI_HOST_FUNCTION(Color) {
     return JsiSkColor::createCtor()(runtime, thisValue, arguments, count);
   }
-  JSI_HOST_FUNCTION(purgeGpuResources) {
+  JSI_HOST_FUNCTION(purgeGPUResources) {
     // The recorders of this thread, which only it may touch, then Dawn.
     DawnContext::purgeThreadRecorders();
     RNSkGpuPurge::request();
     return jsi::Value::undefined();
   }
-  JSI_HOST_FUNCTION(setGpuBudgets) {
+  JSI_HOST_FUNCTION(setGPUBudgets) {
     if (count < 1 || !arguments[0].isObject()) {
       throw RNJsi::NamedError("TypeError",
-                              "setGpuBudgets expects an object of budgets.");
+                              "setGPUBudgets expects an object of budgets.");
     }
     auto budgets = arguments[0].asObject(runtime);
     // All are checked before any is applied.
@@ -212,7 +213,7 @@ public:
     }
     return jsi::Value::undefined();
   }
-  JSI_HOST_FUNCTION(getGpuMemory) {
+  JSI_HOST_FUNCTION(getGPUMemory) {
     // This thread's recorder is read as of now, the others as of their
     // latest use or trim (see RNSkGpuBudgets).
     DawnContext::updateThreadRecorderBudget();
@@ -237,7 +238,7 @@ public:
         usage(ImageProvider::bytesUsed(), ImageProvider::budget()));
     return result;
   }
-  JSI_HOST_FUNCTION(getGpuErrors) {
+  JSI_HOST_FUNCTION(getGPUErrors) {
     // A new array of plain objects per read, oldest first. Never starts the
     // GPU: before it is first used, there is nothing to report.
     const auto entries = RNSkGpuErrors::entries();
@@ -256,6 +257,14 @@ public:
     }
     return result;
   }
+  JSI_HOST_FUNCTION(getGPUCapabilities) {
+    auto *dawn = DawnContext::tryGetInstance();
+    auto capabilities = dawn ? dawn->getGPUCapabilities() : nullptr;
+    if (!capabilities) {
+      return jsi::Value::null();
+    }
+    return gpuCapabilitiesToJS(runtime, *capabilities);
+  }
   JSI_HOST_FUNCTION(getNativeDevice) {
     // Raw WGPUDevice pointer of the Graphite device, as a BigInt. Consumed by
     // react-native-webgpu's importDevice(), which AddRefs it; the pointer
@@ -267,16 +276,21 @@ public:
         runtime, reinterpret_cast<uint64_t>(dawnContext.getWGPUDevice().Get()));
   }
 
+  JSI_HOST_FUNCTION(CanvasStore) {
+    return JSICanvasStore::createCtor(getContext())(runtime, thisValue,
+                                                    arguments, count);
+  }
+
   JSI_HOST_FUNCTION(Recorder) {
-    return JsiRecorder::createCtor(getContext())(runtime, thisValue, arguments,
+    return JSIRecorder::createCtor(getContext())(runtime, thisValue, arguments,
                                                  count);
   }
 
   // The GPU Skia renders with, or why there is none (Skia.gpu, see
   // src/skia/types/Skia.ts). A fresh object per read, of plain values, and
   // the promise of the device's loss (see getLostPromise).
-  jsi::Value getGpu(jsi::Runtime &runtime) {
-    const auto &gpu = DawnContext::getGpuInfo();
+  jsi::Value getGPU(jsi::Runtime &runtime) {
+    const auto &gpu = DawnContext::getGPUInfo();
     auto string = [&runtime](const std::string &value) {
       return jsi::String::createFromUtf8(runtime, value);
     };
@@ -358,17 +372,19 @@ public:
   }
 
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
-    installHostMethod(runtime, prototype, "purgeGpuResources",
-                      &JsiSkApi::purgeGpuResources);
-    installHostMethod(runtime, prototype, "setGpuBudgets",
-                      &JsiSkApi::setGpuBudgets);
-    installHostMethod(runtime, prototype, "getGpuMemory",
-                      &JsiSkApi::getGpuMemory);
-    installHostMethod(runtime, prototype, "getGpuErrors",
-                      &JsiSkApi::getGpuErrors);
+    installHostMethod(runtime, prototype, "purgeGPUResources",
+                      &JsiSkApi::purgeGPUResources);
+    installHostMethod(runtime, prototype, "setGPUBudgets",
+                      &JsiSkApi::setGPUBudgets);
+    installHostMethod(runtime, prototype, "getGPUMemory",
+                      &JsiSkApi::getGPUMemory);
+    installHostMethod(runtime, prototype, "getGPUErrors",
+                      &JsiSkApi::getGPUErrors);
+    installHostMethod(runtime, prototype, "getGPUCapabilities",
+                      &JsiSkApi::getGPUCapabilities);
     installHostMethod(runtime, prototype, "getNativeDevice",
                       &JsiSkApi::getNativeDevice);
-    installGetterWithRuntime(runtime, prototype, "gpu", &JsiSkApi::getGpu);
+    installGetterWithRuntime(runtime, prototype, "gpu", &JsiSkApi::getGPU);
     installHostMethod(runtime, prototype, "Font", &JsiSkApi::Font);
     installHostMethod(runtime, prototype, "Paint", &JsiSkApi::Paint);
     installHostMethod(runtime, prototype, "RSXform", &JsiSkApi::RSXform);
@@ -388,6 +404,8 @@ public:
     installHostMethod(runtime, prototype, "PictureRecorder",
                       &JsiSkApi::PictureRecorder);
     installHostMethod(runtime, prototype, "Color", &JsiSkApi::Color);
+    installHostMethod(runtime, prototype, "CanvasStore",
+                      &JsiSkApi::CanvasStore);
     installHostMethod(runtime, prototype, "Recorder", &JsiSkApi::Recorder);
     installGetter(runtime, prototype, "SVG", &JsiSkApi::getSVGFactory);
     installGetter(runtime, prototype, "Image", &JsiSkApi::getImageFactory);
@@ -424,7 +442,7 @@ public:
 
 private:
   /**
-   A budget of Skia.setGpuBudgets(), in bytes: none when the property is
+   A budget of Skia.setGPUBudgets(), in bytes: none when the property is
    undefined, which leaves that budget as it is. Throws for anything but a
    number at least 0; one too large for size_t is capped.
    */
@@ -436,13 +454,13 @@ private:
       return std::nullopt;
     }
     if (!value.isNumber()) {
-      throw RNJsi::NamedError("TypeError", std::string("setGpuBudgets: ") +
+      throw RNJsi::NamedError("TypeError", std::string("setGPUBudgets: ") +
                                                name + " must be a number.");
     }
     const double bytes = value.asNumber();
     // Also false for NaN.
     if (!(bytes >= 0)) {
-      throw RNJsi::NamedError("RangeError", std::string("setGpuBudgets: ") +
+      throw RNJsi::NamedError("RangeError", std::string("setGPUBudgets: ") +
                                                 name + " must be at least 0.");
     }
     if (bytes >= static_cast<double>(std::numeric_limits<size_t>::max())) {

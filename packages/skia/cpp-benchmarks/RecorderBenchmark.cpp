@@ -3,9 +3,9 @@
 // the same JSI calls the scene graph visitor makes (src/sksg/Recorder/
 // Visitor.ts), then measures, per animated frame:
 //
-//   update: Recorder::readUpdates(), what the Reanimated mapper runs on the UI
+//   update: readUpdates(), what the Reanimated mapper runs on the UI
 //           thread when a shared value changes;
-//   replay: Recorder::play(), what the render thread runs for each frame, into
+//   replay: Recording::play(), what the render thread runs for each frame, into
 //           a canvas that draws nothing, so that the time is the recorder's
 //           own and not the rasterizer's;
 //   allocations: the heap allocations of each, counted through libmalloc's
@@ -35,7 +35,7 @@
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
 
-#include "api/recorder/JsiRecorder.h"
+#include "api/recorder/JSIRecorder.h"
 
 #include "include/core/SkPixmap.h"
 #include "include/core/SkSurface.h"
@@ -51,6 +51,9 @@ typedef void(malloc_logger_t)(uint32_t type, uintptr_t arg1, uintptr_t arg2,
                               uint32_t num_hot_frames_to_skip);
 extern malloc_logger_t *malloc_logger;
 }
+
+// JSICanvasStore::present() needs it; nothing is presented here.
+void RNSkia::presentRecording(size_t, std::shared_ptr<const Recording>) {}
 
 namespace {
 
@@ -137,7 +140,7 @@ const char *kScene = R"JS(
         return [{ translateX: x + (t % 10) }, { translateY: y }, { rotate: t / 100 }];
       });
     }
-    recorder.saveGroup();
+    recorder.beginList();
     recorder.saveCTM({ transform: transform });
     // The shape, with its paint props among its own.
     var shape = i % 4;
@@ -171,7 +174,7 @@ const char *kScene = R"JS(
       props.style = paint.style = "stroke";
       props.strokeWidth = paint.strokeWidth = 1;
     }
-    recorder.saveGroup();
+    recorder.beginList();
     recorder.savePaint(paint, false);
     if (hasBlur) {
       recorder.pushImageFilter("skBlurImageFilter", blur);
@@ -205,15 +208,14 @@ const char *kScene = R"JS(
       recorder.drawPath(props);
     }
     recorder.restorePaint();
-    recorder.restoreGroup();
+    recorder.endList();
     recorder.restoreCTM();
-    recorder.restoreGroup();
+    recorder.endList();
   };
   for (var i = 0; i < nodes; i++) {
     node(i);
   }
   return {
-    values: recorder.getSharedValues(),
     update: function (t) {
       for (var j = 0; j < updates.length; j++) {
         updates[j](t);
@@ -224,26 +226,28 @@ const char *kScene = R"JS(
 )JS";
 
 struct Scene {
-  std::shared_ptr<RNSkia::Recorder> recorder;
+  std::shared_ptr<RNSkia::Recording> recording;
   jsi::Array values;
   jsi::Function update;
   double recordMicros;
+  double reader;
 };
 
 Scene record(jsi::Runtime &runtime, const jsi::Function &builder, int nodes,
              int animated, int effects) {
-  auto wrapper = std::make_shared<RNSkia::JsiRecorder>(nullptr);
-  auto recorder = wrapper->getObject();
+  auto wrapper = std::make_shared<RNSkia::JSIRecorder>(nullptr);
   auto object = RNSkia::makeJsiObject(runtime, wrapper);
   const auto start = Clock::now();
   auto scene =
       builder.call(runtime, object, nodes, animated, effects).asObject(runtime);
+  auto [recording, sharedValues] = wrapper->getObject()->finish();
+  auto values = sharedValues.take(runtime, recording->valueIDs(), nullptr);
   const auto end = Clock::now();
-  return {
-      std::move(recorder),
-      scene.getProperty(runtime, "values").asObject(runtime).asArray(runtime),
-      scene.getPropertyAsFunction(runtime, "update"),
-      std::chrono::duration<double, std::micro>(end - start).count()};
+  const auto reader = recording->store()->openReader(recording->valueIDs());
+  return {std::move(recording), std::move(values),
+          scene.getPropertyAsFunction(runtime, "update"),
+          std::chrono::duration<double, std::micro>(end - start).count(),
+          reader};
 }
 
 struct Result {
@@ -261,18 +265,20 @@ Result animate(jsi::Runtime &runtime, Scene &scene, int frames) {
     auto &update = frame < warmup ? discarded : result.update;
     auto &replay = frame < warmup ? discarded : result.replay;
     update.run([&] {
-      if (auto error = scene.recorder->readUpdates(runtime, scene.values)) {
+      if (auto error = RNSkia::readUpdates(runtime, scene.recording->store(),
+                                           scene.reader, scene.values)
+                           .error) {
         std::fprintf(stderr, "readUpdates: %s\n", error->c_str());
         std::exit(1);
       }
     });
-    if (!scene.recorder->isReady()) {
+    if (!scene.recording->isReady()) {
       std::fprintf(stderr, "The recording is not ready after an update\n");
       std::exit(1);
     }
     replay.run([&] {
       RNSkia::DrawingCtx ctx(&canvas);
-      scene.recorder->play(&ctx);
+      scene.recording->play(&ctx);
     });
   }
   return result;
@@ -283,11 +289,12 @@ uint64_t checksum(jsi::Runtime &runtime, Scene &scene) {
   uint64_t hash = 1469598103934665603ull;
   for (int frame : {0, 7, 50}) {
     scene.update.call(runtime, frame);
-    scene.recorder->readUpdates(runtime, scene.values);
+    RNSkia::readUpdates(runtime, scene.recording->store(), scene.reader,
+                        scene.values);
     auto *canvas = surface->getCanvas();
     canvas->clear(SK_ColorWHITE);
     RNSkia::DrawingCtx ctx(canvas);
-    scene.recorder->play(&ctx);
+    scene.recording->play(&ctx);
     SkPixmap pixmap;
     surface->peekPixels(&pixmap);
     const auto *bytes = static_cast<const uint8_t *>(pixmap.addr());

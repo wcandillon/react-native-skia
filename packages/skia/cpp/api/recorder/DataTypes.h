@@ -19,6 +19,26 @@
 
 namespace RNSkia {
 
+/**
+ * Appends the numbers of an indexable object that is not an array to
+ * `result`: all of them for a typed array, the 4 channels of a color for an
+ * object without a length.
+ */
+inline void readIndexable(jsi::Runtime &runtime, const jsi::Object &object,
+                          std::vector<float> &result) {
+  auto length = object.getProperty(runtime, "length");
+  const auto size =
+      length.isNumber() ? static_cast<size_t>(length.getNumber()) : 4;
+  result.reserve(result.size() + size);
+  for (size_t i = 0; i < size; i++) {
+    const auto name = std::to_string(i);
+    if (object.hasProperty(runtime, name.c_str())) {
+      result.push_back(static_cast<float>(
+          object.getProperty(runtime, name.c_str()).asNumber()));
+    }
+  }
+}
+
 inline std::vector<float> processArray(jsi::Runtime &runtime,
                                        const jsi::Array &array) {
   std::vector<float> result;
@@ -35,16 +55,7 @@ inline std::vector<float> processArray(jsi::Runtime &runtime,
           processArray(runtime, element.asObject(runtime).asArray(runtime));
       result.insert(result.end(), subArray.begin(), subArray.end());
     } else if (element.isObject()) {
-      auto indexableObj = element.asObject(runtime);
-      std::vector<float> values;
-      values.reserve(4);
-      for (int i = 0; i < 4; i++) {
-        if (indexableObj.hasProperty(runtime, std::to_string(i).c_str())) {
-          result.push_back(static_cast<float>(
-              indexableObj.getProperty(runtime, std::to_string(i).c_str())
-                  .asNumber()));
-        }
-      }
+      readIndexable(runtime, element.asObject(runtime), result);
     }
   }
   return result;

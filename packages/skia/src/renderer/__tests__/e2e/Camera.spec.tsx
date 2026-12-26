@@ -3,8 +3,8 @@ import React from "react";
 import { checkImage } from "../../../__tests__/setup";
 import type { SkPathBuilder, SkRect, Vec3, Vec4 } from "../../../skia/types";
 import {
-  mapPoint3d,
-  processTransform3d,
+  mapPoint3D,
+  processTransform3D,
   Matrix4,
   setupCamera,
 } from "../../../skia/types";
@@ -75,25 +75,25 @@ export class Path3 {
     this.commands.forEach(([cmd, ...args]) => {
       switch (cmd) {
         case Path3Command.Move: {
-          const to = mapPoint3d(transform, pickPoint(args));
+          const to = mapPoint3D(transform, pickPoint(args));
           builder.moveTo(to[0], to[1]);
           break;
         }
         case Path3Command.Line: {
-          const to = mapPoint3d(transform, pickPoint(args));
+          const to = mapPoint3D(transform, pickPoint(args));
           builder.lineTo(to[0], to[1]);
           break;
         }
         case Path3Command.Quad: {
-          const control = mapPoint3d(transform, pickPoint(args));
-          const to = mapPoint3d(transform, pickPoint(args, 1));
+          const control = mapPoint3D(transform, pickPoint(args));
+          const to = mapPoint3D(transform, pickPoint(args, 1));
           builder.quadTo(control[0], control[1], to[0], to[1]);
           break;
         }
         case Path3Command.Cubic: {
-          const control1 = mapPoint3d(transform, pickPoint(args));
-          const control2 = mapPoint3d(transform, pickPoint(args, 1));
-          const to = mapPoint3d(transform, pickPoint(args, 2));
+          const control1 = mapPoint3D(transform, pickPoint(args));
+          const control2 = mapPoint3D(transform, pickPoint(args, 1));
+          const to = mapPoint3D(transform, pickPoint(args, 2));
           builder.cubicTo(
             control1[0],
             control1[1],
@@ -132,7 +132,7 @@ describe("Camera", () => {
     path3.addHRect(rct, 0);
     path3.project(
       builder,
-      processTransform3d([
+      processTransform3D([
         { translate: [width / 2, height / 2] },
         { perspective: 300 },
         { rotateX: 1 },

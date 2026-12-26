@@ -4,7 +4,7 @@ import { surface } from "../setup";
 
 // Whether memory goes back to the system cannot be seen from here: these check
 // that purging leaves what is alive usable.
-describe("purgeGpuResources", () => {
+describe("purgeGPUResources", () => {
   itRunsE2eOnly(
     "keeps a surface and its image while others are disposed and purged",
     async () => {
@@ -28,7 +28,7 @@ describe("purgeGpuResources", () => {
             scratch.getCanvas().drawCircle(128, 128, 64, paint);
             scratch.flush();
             scratch.dispose();
-            Skia.purgeGpuResources();
+            Skia.purgeGPUResources();
           }
           // Both the image and the surface are still drawn with.
           const target = Skia.Surface.MakeOffscreen(16, 16)!;

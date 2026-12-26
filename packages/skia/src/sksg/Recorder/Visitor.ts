@@ -5,7 +5,7 @@ import type {
   BoxShadowProps,
 } from "../../dom/types";
 import { NodeType } from "../../dom/types";
-import type { BaseRecorder } from "../../skia/types/Recorder";
+import type { BaseRecorder, JSIRecorder } from "../../skia/types/Recorder";
 import type { Node } from "../Node";
 import {
   isImageFilter,
@@ -227,12 +227,65 @@ const getStackingContextProps = (
   return { zIndex };
 };
 
-const visitNode = (recorder: BaseRecorder, node: Node<any>) => {
+type VisitedRecorder = BaseRecorder & Partial<Pick<JSIRecorder, "insert">>;
+
+const handles = new Float64Array(1024);
+
+/**
+ * Inserts the nodes from `start` to `end`, which all have a handle, in one call.
+ * A handle the recorder has no node for anymore is cleared; returns whether
+ * there was none, otherwise nothing was inserted.
+ */
+const insertNodes = (
+  recorder: VisitedRecorder,
+  nodes: Node<any>[],
+  start: number,
+  end: number
+) => {
+  for (let i = start; i < end; i++) {
+    handles[i - start] = nodes[i].handle!;
+  }
+  if (recorder.insert!(handles.buffer, end - start)) {
+    return true;
+  }
+  for (let i = start; i < end; i++) {
+    nodes[i].handle = handles[i - start];
+  }
+  return false;
+};
+
+/**
+ * Records sibling nodes. The ones the native recorder has from an earlier
+ * recording are not visited: their handles are passed on, a run at a time.
+ */
+const visitNodes = (recorder: VisitedRecorder, nodes: Node<any>[]) => {
+  let index = 0;
+  while (index < nodes.length) {
+    let end = index;
+    while (
+      recorder.insert !== undefined &&
+      end < nodes.length &&
+      end - index < handles.length &&
+      nodes[end].handle
+    ) {
+      end++;
+    }
+    if (end === index) {
+      visitNode(recorder, nodes[index]);
+      index++;
+    } else if (insertNodes(recorder, nodes, index, end)) {
+      index = end;
+    }
+    // Otherwise again from the same node, without the handles cleared.
+  }
+};
+
+const visitNode = (recorder: VisitedRecorder, node: Node<any>) => {
   const { props } = node;
   const stackingContextProps = getStackingContextProps(
     props as AnimatedProps<DrawingNodeProps>
   );
-  recorder.saveGroup(stackingContextProps);
+  recorder.beginList(stackingContextProps);
   const {
     colorFilters,
     maskFilters,
@@ -344,20 +397,19 @@ const visitNode = (recorder: BaseRecorder, node: Node<any>) => {
       recorder.drawAtlas(props);
       break;
   }
-  drawings.forEach((drawing) => {
-    visitNode(recorder, drawing);
-  });
+  visitNodes(recorder, drawings);
   if (shouldPushPaint) {
     recorder.restorePaint();
   }
   if (shouldRestore) {
     recorder.restoreCTM();
   }
-  recorder.restoreGroup();
+  const handle = recorder.endList();
+  if (handle) {
+    node.handle = handle;
+  }
 };
 
 export const visit = (recorder: BaseRecorder, root: Node[]) => {
-  root.forEach((node) => {
-    visitNode(recorder, node);
-  });
+  visitNodes(recorder, root);
 };

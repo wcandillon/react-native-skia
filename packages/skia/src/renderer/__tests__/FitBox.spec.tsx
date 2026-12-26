@@ -125,7 +125,7 @@ describe("FitBox", () => {
   });
 
   test("transform simple rectangle with fitbox fill", () => {
-    const { Skia, processTransform2d } = importSkia();
+    const { Skia, processTransform2D } = importSkia();
 
     const path = Skia.PathBuilder.Make()
       .moveTo(0, 0)
@@ -139,7 +139,7 @@ describe("FitBox", () => {
     const dst = Skia.XYWHRect(0, 0, 20, 20);
     const transform = fitbox("fill", src, dst);
     const c = Skia.PathBuilder.MakeFromPath(path.copy())
-      .transform(processTransform2d(transform))
+      .transform(processTransform2D(transform))
       .build();
     const newBounds = c.computeTightBounds();
     expect(newBounds.x).toBe(0);
@@ -149,7 +149,7 @@ describe("FitBox", () => {
   });
 
   test("transform simple rectangle with fitbox contain", () => {
-    const { Skia, processTransform2d } = importSkia();
+    const { Skia, processTransform2D } = importSkia();
 
     const path = Skia.PathBuilder.Make()
       .moveTo(0, 0)
@@ -165,7 +165,7 @@ describe("FitBox", () => {
     const matrix = fitbox("contain", src, dst);
 
     const transformedPath = Skia.PathBuilder.MakeFromPath(path)
-      .transform(processTransform2d(matrix))
+      .transform(processTransform2D(matrix))
       .build();
     const newBounds = transformedPath.computeTightBounds();
     expect(newBounds.x).toBe(0);
@@ -175,14 +175,14 @@ describe("FitBox", () => {
   });
 
   test("transform line with fitbox scale", () => {
-    const { Skia, processTransform2d } = importSkia();
+    const { Skia, processTransform2D } = importSkia();
     const path = Skia.PathBuilder.Make().moveTo(0, 0).lineTo(5, 5).build();
 
     const src = path.computeTightBounds();
     const dst = Skia.XYWHRect(0, 0, 10, 10);
     const matrix = fitbox("fill", src, dst);
     const transformedPath = Skia.PathBuilder.MakeFromPath(path)
-      .transform(processTransform2d(matrix))
+      .transform(processTransform2D(matrix))
       .build();
     const newBounds = transformedPath.computeTightBounds();
     expect(newBounds.x).toBe(0);
@@ -192,7 +192,7 @@ describe("FitBox", () => {
   });
 
   test("transform with offset destination", () => {
-    const { Skia, processTransform2d } = importSkia();
+    const { Skia, processTransform2D } = importSkia();
     const path = Skia.PathBuilder.Make()
       .moveTo(0, 0)
       .lineTo(4, 0)
@@ -205,7 +205,7 @@ describe("FitBox", () => {
     const dst = Skia.XYWHRect(10, 20, 8, 8);
     const matrix = fitbox("fill", src, dst);
     const transformedPath = Skia.PathBuilder.MakeFromPath(path)
-      .transform(processTransform2d(matrix))
+      .transform(processTransform2D(matrix))
       .build();
     const newBounds = transformedPath.computeTightBounds();
     expect(newBounds.x).toBe(10);
@@ -215,7 +215,7 @@ describe("FitBox", () => {
   });
 
   test("transform with cover fit mode", () => {
-    const { Skia, processTransform2d } = importSkia();
+    const { Skia, processTransform2D } = importSkia();
     const path = Skia.PathBuilder.Make()
       .moveTo(0, 0)
       .lineTo(10, 0)
@@ -228,7 +228,7 @@ describe("FitBox", () => {
     const dst = Skia.XYWHRect(0, 0, 10, 10);
     const matrix = fitbox("cover", src, dst);
     const transformedPath = Skia.PathBuilder.MakeFromPath(path)
-      .transform(processTransform2d(matrix))
+      .transform(processTransform2D(matrix))
       .build();
     const newBounds = transformedPath.computeTightBounds();
     expect(newBounds.x).toBe(-5);
@@ -692,12 +692,12 @@ describe("FitBox", () => {
   it.each([0, 90, 180, 270] as const)(
     "fits a rectangle that is not at the origin with a rotation of %i",
     (rotation) => {
-      const { Skia, processTransform2d } = importSkia();
+      const { Skia, processTransform2D } = importSkia();
       const src = Skia.XYWHRect(10, 20, 100, 50);
       const dst = Skia.XYWHRect(30, 40, 200, 200);
       const path = Skia.PathBuilder.Make()
         .addRect(src)
-        .transform(processTransform2d(fitbox("fill", src, dst, rotation)))
+        .transform(processTransform2D(fitbox("fill", src, dst, rotation)))
         .build();
       const { x, y, width: w, height: h } = path.computeTightBounds();
       expect(x).toBeCloseTo(30, 3);
