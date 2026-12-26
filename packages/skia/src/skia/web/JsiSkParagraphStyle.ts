@@ -1,78 +1,82 @@
-import type { CanvasKit, ParagraphStyle, TextStyle } from "canvaskit-wasm";
+import type { SkParagraphStyle, SkStrutStyle } from "../types";
 
-import { TextDirection } from "../types";
-import type { SkParagraphStyle } from "../types";
-
+import type { StyleEncoding } from "./JsiSkTextStyle";
 import { JsiSkTextStyle } from "./JsiSkTextStyle";
 
+const has = <T>(value: T | null | undefined): value is T =>
+  value !== undefined && value !== null;
+
 export class JsiSkParagraphStyle {
-  static toParagraphStyle(
-    ck: CanvasKit,
-    value: SkParagraphStyle
-  ): ParagraphStyle {
-    // Seems like we need to provide the textStyle.color value, otherwise
-    // the constructor crashes.
-    const textStyle: TextStyle = { color: ck.BLACK };
-    if (value.textStyle) {
-      // Only merge the properties that are set; toTextStyle() emits undefined
-      // for the others and the ParagraphStyle constructor requires a color.
-      Object.entries(JsiSkTextStyle.toTextStyle(value.textStyle)).forEach(
-        ([key, v]) => {
-          if (v !== undefined) {
-            (textStyle as Record<string, unknown>)[key] = v;
-          }
-        }
-      );
+  /**
+   * Appends the tags of a paragraph style (see paragraphStyleOf in C++), and
+   * 0.
+   */
+  static encode(style: SkParagraphStyle, out: StyleEncoding) {
+    const { values, strings } = out;
+    if (has(style.disableHinting)) {
+      values.push(1, style.disableHinting ? 1 : 0);
     }
-    const ps = new ck.ParagraphStyle({ textStyle });
+    if (has(style.ellipsis)) {
+      values.push(2);
+      strings.push(style.ellipsis);
+    }
+    if (has(style.heightMultiplier)) {
+      values.push(3, style.heightMultiplier);
+    }
+    if (has(style.maxLines)) {
+      values.push(4, style.maxLines);
+    }
+    if (has(style.replaceTabCharacters)) {
+      values.push(5, style.replaceTabCharacters ? 1 : 0);
+    }
+    if (has(style.textAlign)) {
+      values.push(6, style.textAlign);
+    }
+    if (has(style.textDirection)) {
+      values.push(7, style.textDirection);
+    }
+    if (has(style.textHeightBehavior)) {
+      values.push(8, style.textHeightBehavior);
+    }
+    if (has(style.strutStyle)) {
+      values.push(9);
+      JsiSkParagraphStyle.encodeStrut(style.strutStyle, out);
+    }
+    if (has(style.textStyle)) {
+      values.push(10);
+      JsiSkTextStyle.encode(style.textStyle, out);
+    }
+    values.push(0);
+  }
 
-    ps.disableHinting = value.disableHinting ?? ps.disableHinting;
-    ps.ellipsis = value.ellipsis ?? ps.ellipsis;
-    ps.heightMultiplier = value.heightMultiplier ?? ps.heightMultiplier;
-    ps.maxLines = value.maxLines ?? ps.maxLines;
-    ps.replaceTabCharacters =
-      value.replaceTabCharacters ?? ps.replaceTabCharacters;
-    ps.textAlign =
-      value.textAlign !== undefined ? { value: value.textAlign } : ps.textAlign;
-    ps.textDirection =
-      value.textDirection !== undefined
-        ? { value: value.textDirection === TextDirection.LTR ? 1 : 0 }
-        : ps.textDirection;
-    ps.textHeightBehavior =
-      value.textHeightBehavior !== undefined
-        ? { value: value.textHeightBehavior }
-        : ps.textHeightBehavior;
-
-    ps.strutStyle = ps.strutStyle ?? {};
-    ps.strutStyle.fontFamilies =
-      value.strutStyle?.fontFamilies ?? ps.strutStyle.fontFamilies;
-    ps.strutStyle.fontSize =
-      value.strutStyle?.fontSize ?? ps.strutStyle.fontSize;
-    ps.strutStyle.heightMultiplier =
-      value.strutStyle?.heightMultiplier ?? ps.strutStyle.heightMultiplier;
-    ps.strutStyle.leading = value.strutStyle?.leading ?? ps.strutStyle.leading;
-    ps.strutStyle.forceStrutHeight =
-      value.strutStyle?.forceStrutHeight ?? ps.strutStyle.forceStrutHeight;
-
-    ps.strutStyle.fontStyle = ps.strutStyle.fontStyle ?? {};
-
-    ps.strutStyle.fontStyle.slant =
-      value.strutStyle?.fontStyle?.slant !== undefined
-        ? { value: value.strutStyle.fontStyle.slant }
-        : ps.strutStyle.fontStyle.slant;
-    ps.strutStyle.fontStyle.width =
-      value.strutStyle?.fontStyle?.width !== undefined
-        ? { value: value.strutStyle.fontStyle.width }
-        : ps.strutStyle.fontStyle.width;
-    ps.strutStyle.fontStyle.weight =
-      value.strutStyle?.fontStyle?.weight !== undefined
-        ? { value: value.strutStyle.fontStyle.weight }
-        : ps.strutStyle.fontStyle.weight;
-    ps.strutStyle.halfLeading =
-      value.strutStyle?.halfLeading ?? ps.strutStyle.halfLeading;
-    ps.strutStyle.strutEnabled =
-      value.strutStyle?.strutEnabled ?? ps.strutStyle.strutEnabled;
-
-    return ps;
+  private static encodeStrut(strut: SkStrutStyle, out: StyleEncoding) {
+    const { values, strings } = out;
+    if (has(strut.strutEnabled)) {
+      values.push(1, strut.strutEnabled ? 1 : 0);
+    }
+    if (has(strut.fontFamilies)) {
+      values.push(2, strut.fontFamilies.length);
+      strings.push(...strut.fontFamilies);
+    }
+    if (has(strut.fontStyle)) {
+      values.push(3);
+      out.fontStyle(strut.fontStyle);
+    }
+    if (has(strut.fontSize)) {
+      values.push(4, strut.fontSize);
+    }
+    if (has(strut.heightMultiplier)) {
+      values.push(5, strut.heightMultiplier);
+    }
+    if (has(strut.halfLeading)) {
+      values.push(6, strut.halfLeading ? 1 : 0);
+    }
+    if (has(strut.leading)) {
+      values.push(7, strut.leading);
+    }
+    if (has(strut.forceStrutHeight)) {
+      values.push(8, strut.forceStrutHeight ? 1 : 0);
+    }
+    values.push(0);
   }
 }

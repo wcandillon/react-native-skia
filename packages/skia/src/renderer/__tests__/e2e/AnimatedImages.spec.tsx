@@ -4,8 +4,9 @@ import { checkImage, itRunsE2eOnly } from "../../../__tests__/setup";
 import { Image } from "../../components";
 import { BirdGIF, importSkia, surface } from "../setup";
 
+// Codecs: device only, the web does not decode nor encode images yet.
 describe("Animated Images", () => {
-  it("should decode gifs (1)", async () => {
+  itRunsE2eOnly("should decode gifs (1)", async () => {
     const result = await surface.eval((Skia) => {
       const data = Skia.Data.fromBase64(
         "R0lGODlhAQABAIAAAGGqHwAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw=="
@@ -45,7 +46,7 @@ describe("Animated Images", () => {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAA3NCSVQICAjb4U/gAAAAAXNSR0IArs4c6QAAAAxJREFUCJljSFwlDwACmgErMAA+hwAAAABJRU5ErkJggg=="
     );
   });
-  it("should decode the 3rd frame of the GIF", async () => {
+  itRunsE2eOnly("should decode the 3rd frame of the GIF", async () => {
     const result = await surface.eval(
       (Skia, { bird }) => {
         const data = Skia.Data.fromBase64(bird);

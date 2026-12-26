@@ -68,6 +68,12 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
+      # The web module (skia-wasm) runs in jest on Dawn's bindings for Node,
+      # which needs a GPU adapter. The runner has no GPU: lavapipe, Mesa's
+      # software Vulkan driver, provides one.
+      - name: Install a software Vulkan driver (lavapipe)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
       - name: Test
         run: yarn test
 

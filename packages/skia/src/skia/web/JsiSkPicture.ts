@@ -1,6 +1,3 @@
-// TODO: suggest to rename SkPicture to Picture for consistency
-import type { CanvasKit, SkPicture as Picture } from "canvaskit-wasm";
-
 import type {
   FilterMode,
   SkRect,
@@ -10,17 +7,17 @@ import type {
 } from "../types";
 import { SkiaInternalError } from "../types/Errors";
 
-import { HostObject, getEnum } from "./Host";
-import { JsiSkShader } from "./JsiSkShader";
+import type { WebContext } from "./Host";
+import { RefHostObject, HostObject } from "./Host";
 import { JsiSkMatrix } from "./JsiSkMatrix";
-import { JsiSkRect } from "./JsiSkRect";
+import { JsiSkShader } from "./JsiSkShader";
 
 export class JsiSkPicture
-  extends HostObject<Picture, "Picture">
+  extends RefHostObject<"Picture">
   implements SkPicture
 {
-  constructor(CanvasKit: CanvasKit, ref: Picture) {
-    super(CanvasKit, ref, "Picture");
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "Picture");
   }
 
   makeShader(
@@ -30,23 +27,43 @@ export class JsiSkPicture
     localMatrix?: SkMatrix,
     tileRect?: SkRect
   ) {
+    const { scratch, module } = this.ctx;
+    scratch.reset();
+    const matrix = localMatrix
+      ? scratch.floats(JsiSkMatrix.fromValue(localMatrix))
+      : 0;
+    // sk_picture_make_shader takes x, y, width and height.
+    const tile = tileRect
+      ? scratch.floats([
+          tileRect.x,
+          tileRect.y,
+          tileRect.width,
+          tileRect.height,
+        ])
+      : 0;
     return new JsiSkShader(
-      this.CanvasKit,
-      this.ref.makeShader(
-        getEnum(this.CanvasKit, "TileMode", tmx),
-        getEnum(this.CanvasKit, "TileMode", tmy),
-        getEnum(this.CanvasKit, "FilterMode", mode),
-        localMatrix ? JsiSkMatrix.fromValue(localMatrix) : undefined,
-        tileRect ? JsiSkRect.fromValue(this.CanvasKit, tileRect) : undefined
+      this.ctx,
+      module._sk_picture_make_shader(
+        HostObject.fromValue(this),
+        tmx,
+        tmy,
+        mode,
+        matrix,
+        tile
       )
     );
   }
 
-  serialize() {
-    const bytes = this.ref.serialize();
-    if (bytes === null) {
+  /** The picture as bytes, for Skia.Picture.Make(). Images are left out. */
+  serialize(): Uint8Array {
+    const { module } = this.ctx;
+    const data = module._sk_picture_serialize(HostObject.fromValue(this));
+    if (data === 0) {
       throw new SkiaInternalError("Picture.serialize: serialization failed");
     }
-    return bytes;
+    const bytes = module._sk_data_bytes(data);
+    const copy = module.HEAPU8.slice(bytes, bytes + module._sk_data_size(data));
+    module._sk_data_unref(data);
+    return copy;
   }
 }

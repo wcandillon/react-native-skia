@@ -24,14 +24,14 @@ import type {
   SkiaWebViewHandle,
 } from "../specs/NativeSkiaModule.web";
 
-import { useSkiaWebRenderer } from "./SkiaWebRenderer";
+import { getWebContext, useSkiaWebRenderer } from "./SkiaWebRenderer";
 import type { Renderer, WebFrame } from "./SkiaWebRenderer";
 import { WebCanvasStats } from "./WebCanvasStats";
 
-// The web has no Graphite: the view paints pictures through the WebGL
-// context the page shares (see SkiaWebRenderer). It shows one of two kinds
-// of content. The picture of a <Canvas> is a whole frame: the latest one
-// wins. The recordings submitted through the view's context
+// The view paints with Skia Graphite on the WebGPU context of its <canvas>
+// (see SkiaWebRenderer). It shows one of two kinds of content. The picture of
+// a <Canvas> is a whole frame: the latest one wins. The recordings submitted
+// through the view's context
 // (SkiaGraphiteView) keep their native semantics, presented in submission
 // order and never dropped, with one difference: the surface starts cleared on
 // every frame, so a recording draws the whole frame rather than a delta.
@@ -40,7 +40,7 @@ export type SkiaViewHandle = SkiaWebViewHandle;
 
 export interface SkiaViewProps extends ViewProps {
   ref?: React.Ref<SkiaViewHandle>;
-  /** @deprecated Does nothing: every view shares one WebGL context. */
+  /** @deprecated Does nothing: views draw with WebGPU. */
   __destroyWebGLContextAfterRender?: boolean;
 }
 
@@ -117,10 +117,7 @@ class WebGraphiteContext implements SkGraphiteContext {
     if (width <= 0 || height <= 0) {
       throw new Error("SkiaGraphiteView: the view has no size yet.");
     }
-    this.recorder = new JsiSkPictureRecorder(
-      CanvasKit,
-      new CanvasKit.PictureRecorder()
-    );
+    this.recorder = new JsiSkPictureRecorder(getWebContext());
     return this.recorder.beginRecording({ x: 0, y: 0, width, height });
   }
 
@@ -171,7 +168,7 @@ export const SkiaView = (props: SkiaViewProps) => {
   );
 
   // Presents the recordings submitted since the last frame. A frame that
-  // cannot be painted yet (unmeasured canvas, lost context) stays queued for
+  // cannot be painted yet (an unmeasured canvas) stays queued for
   // the next opportunity.
   const present = useCallback((renderer: Renderer) => {
     const frame = queueRef.current;
@@ -233,10 +230,15 @@ export const SkiaView = (props: SkiaViewProps) => {
     }
   }, [flush]);
 
+  // The view owns the picture (see SkiaViewApi.setJSIProperty).
   const setPicture = useCallback(
     (picture: SkPicture, recordingTime = 0) => {
       stats.record(recordingTime);
+      const previous = pictureRef.current;
       pictureRef.current = picture;
+      if (previous !== null && previous !== picture) {
+        previous.dispose();
+      }
       redraw();
     },
     [redraw, stats]
@@ -367,7 +369,12 @@ export const SkiaView = (props: SkiaViewProps) => {
     ]
   );
 
-  useEffect(() => {
+  // Registered in a layout effect: a <Canvas> records its scene in its own
+  // layout effect, which runs after the ones of its children, so the
+  // recording finds the view registered. That matters when an Activity is
+  // revealed: its view was unregistered when it was hidden, and a recording
+  // for an unregistered view is dropped (see SkiaViewApi.setJSIProperty).
+  useLayoutEffect(() => {
     const api = global.SkiaViewApi as ISkiaViewApiWeb;
     api.registerView(`${nativeId}`, {
       setPicture,
@@ -396,16 +403,27 @@ export const SkiaView = (props: SkiaViewProps) => {
     nativeId,
   ]);
 
-  // Let go of the recordings the view holds.
-  useEffect(
-    () => () => {
+  // Let go of what the view holds once it is gone. React also runs this
+  // cleanup on an element it keeps, when it hides an Activity and under
+  // StrictMode's double invoke: the content then stays, so that the view
+  // shows it again when revealed, as a native view keeps its last frame. A
+  // removed element is out of the document by the time passive effects are
+  // cleaned up. (A view unmounted while hidden leaves its content to the
+  // garbage collector.)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    return () => {
+      if (canvas?.isConnected) {
+        return;
+      }
       queueRef.current.forEach((recording) => recording.release());
       queueRef.current = [];
       shownRef.current.forEach((recording) => recording.release());
       shownRef.current = [];
-    },
-    []
-  );
+      pictureRef.current?.dispose();
+      pictureRef.current = null;
+    };
+  }, []);
 
   const {
     ref: _ref,

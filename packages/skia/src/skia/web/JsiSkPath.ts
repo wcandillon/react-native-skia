@@ -1,211 +1,124 @@
-import type { CanvasKit, PathBuilder as CKPathBuilder } from "canvaskit-wasm";
+import { readText } from "skia-wasm";
 
-import { PathVerb } from "../types";
-import type {
-  FillType,
-  PathCommand,
-  SkMatrix,
-  SkPath,
-  SkPoint,
-  SkRect,
-  InputMatrix,
-} from "../types";
+import type { FillType, PathCommand, SkPath, SkPoint, SkRect } from "../types";
 
+import type { WebContext } from "./Host";
 import { HostObject } from "./Host";
 import { JsiSkPoint } from "./JsiSkPoint";
 import { JsiSkRect } from "./JsiSkRect";
-import { JsiSkMatrix } from "./JsiSkMatrix";
 
-const CommandCount = {
-  [PathVerb.Move]: 3,
-  [PathVerb.Line]: 3,
-  [PathVerb.Quad]: 5,
-  [PathVerb.Conic]: 6,
-  [PathVerb.Cubic]: 7,
-  [PathVerb.Close]: 1,
+/** The numbers that follow each PathVerb in a command. */
+export const argumentCount = [2, 2, 4, 5, 6, 0];
+
+/** The bounds that sk_path_bounds left (x, y, width, height), as a rect. */
+export const readBounds = (ctx: WebContext, at: number): SkRect => {
+  const heap = ctx.module.HEAPF32;
+  const i = at >> 2;
+  return new JsiSkRect(ctx, heap[i], heap[i + 1], heap[i + 2], heap[i + 3]);
 };
 
-export const toMatrix3x3 = (m: InputMatrix): number[] => {
-  let matrix =
-    m instanceof JsiSkMatrix
-      ? Array.from(JsiSkMatrix.fromValue<Float32Array>(m))
-      : (m as Exclude<InputMatrix, SkMatrix>);
-  if (matrix.length === 16) {
-    matrix = [
-      matrix[0],
-      matrix[1],
-      matrix[3],
-      matrix[4],
-      matrix[5],
-      matrix[7],
-      matrix[12],
-      matrix[13],
-      matrix[15],
-    ];
-  } else if (matrix.length !== 9) {
-    throw new Error(`Invalid matrix length: ${matrix.length}`);
-  }
-  return matrix as number[];
+/** The x and y that an export left in its result. */
+export const readPoint = (ctx: WebContext, at: number) => {
+  const heap = ctx.module.HEAPF32;
+  return { x: heap[at >> 2], y: heap[(at >> 2) + 1] };
 };
 
 /**
- * SkPath wraps a CK PathBuilder internally, providing immutable query
- * methods. Use snapshot() internally to get
- * an immutable CK Path for read-only operations.
+ * A path: a skwasm::PathObject (a builder and its last snapshot). The API
+ * only reads it; a PathBuilder makes and edits them.
  */
-export class JsiSkPath
-  extends HostObject<CKPathBuilder, "Path">
-  implements SkPath
-{
-  constructor(CanvasKit: CanvasKit, ref: CKPathBuilder) {
-    super(CanvasKit, ref, "Path");
+export class JsiSkPath extends HostObject<"Path"> implements SkPath {
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "Path", (p) => ctx.module._sk_path_delete(p));
   }
 
-  /** Returns an immutable CK Path snapshot for read-only operations. */
-  private asPath() {
-    return this.ref.snapshot();
+  /** A path from an export that returns null when there is none. */
+  static orNull(ctx: WebContext, pointer: number): SkPath | null {
+    return pointer === 0 ? null : new JsiSkPath(ctx, pointer);
   }
 
-  /** Extract an immutable CK Path from a JsiSkPath value (for CK interop). */
-  static pathFromValue(value: SkPath) {
-    return JsiSkPath.fromValue<CKPathBuilder>(value).snapshot();
+  private get m() {
+    return this.ctx.module;
   }
 
-  // ---- Query methods (use snapshot for read-only) ----
+  private get p() {
+    return HostObject.fromValue(this);
+  }
 
   countPoints() {
-    return this.ref.countPoints();
+    return this.m._sk_path_count_points(this.p);
   }
 
   computeTightBounds(): SkRect {
-    const path = this.asPath();
-    const result = new JsiSkRect(this.CanvasKit, path.computeTightBounds());
-    path.delete();
-    return result;
+    return readBounds(this.ctx, this.m._sk_path_bounds(this.p, 1));
   }
 
   contains(x: number, y: number) {
-    const path = this.asPath();
-    const result = path.contains(x, y);
-    path.delete();
-    return result;
+    return this.m._sk_path_contains(this.p, x, y) !== 0;
   }
 
-  copy() {
-    const path = this.asPath();
-    const result = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(path)
-    );
-    path.delete();
-    return result;
+  copy(): SkPath {
+    return new JsiSkPath(this.ctx, this.m._sk_path_copy(this.p));
   }
 
   equals(other: SkPath) {
-    const p1 = this.asPath();
-    const p2 = JsiSkPath.fromValue<CKPathBuilder>(other).snapshot();
-    const result = p1.equals(p2);
-    p1.delete();
-    p2.delete();
-    return result;
+    return this.m._sk_path_equals(this.p, HostObject.fromValue(other)) !== 0;
   }
 
-  getBounds() {
-    return new JsiSkRect(this.CanvasKit, this.ref.getBounds());
+  getBounds(): SkRect {
+    return readBounds(this.ctx, this.m._sk_path_bounds(this.p, 0));
   }
 
   getFillType(): FillType {
-    const path = this.asPath();
-    const result = path.getFillType().value;
-    path.delete();
-    return result;
+    return this.m._sk_path_fill_type(this.p);
   }
 
   getPoint(index: number): SkPoint {
-    const path = this.asPath();
-    const result = new JsiSkPoint(this.CanvasKit, path.getPoint(index));
-    path.delete();
-    return result;
+    const { x, y } = readPoint(this.ctx, this.m._sk_path_point(this.p, index));
+    return new JsiSkPoint(this.ctx, x, y);
   }
 
   isEmpty() {
-    return this.ref.isEmpty();
+    return this.m._sk_path_is_empty(this.p) !== 0;
   }
 
   isVolatile() {
-    return false;
+    return this.m._sk_path_is_volatile(this.p) !== 0;
   }
 
   getLastPt() {
-    const count = this.ref.countPoints();
-    if (count === 0) {
-      return { x: 0, y: 0 };
-    }
-    const path = this.asPath();
-    const pt = path.getPoint(count - 1);
-    path.delete();
-    return { x: pt[0], y: pt[1] };
+    return readPoint(this.ctx, this.m._sk_path_last_point(this.p));
   }
 
   toSVGString() {
-    const path = this.asPath();
-    const result = path.toSVGString();
-    path.delete();
-    return result;
+    return readText(this.m, this.m._sk_path_to_svg(this.p));
   }
 
   isInterpolatable(path2: SkPath): boolean {
-    const p1 = this.asPath();
-    const p2 = JsiSkPath.fromValue<CKPathBuilder>(path2).snapshot();
-    const result = this.CanvasKit.Path.CanInterpolate(p1, p2);
-    p1.delete();
-    p2.delete();
-    return result;
+    const other = HostObject.fromValue(path2);
+    return this.m._sk_path_is_interpolatable(this.p, other) !== 0;
   }
 
+  // This path weighted by `weight`, `end` by 1 - weight.
   interpolate(end: SkPath, weight: number): SkPath | null {
-    const p1 = this.asPath();
-    const p2 = JsiSkPath.fromValue<CKPathBuilder>(end).snapshot();
-    const path = this.CanvasKit.Path.MakeFromPathInterpolation(p1, p2, weight);
-    p1.delete();
-    p2.delete();
-    if (path === null) {
-      return null;
-    }
-    const result = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(path)
+    const other = HostObject.fromValue(end);
+    return JsiSkPath.orNull(
+      this.ctx,
+      this.m._sk_path_weighted(this.p, other, weight)
     );
-    path.delete();
-    return result;
   }
 
-  toCmds() {
-    const path = this.asPath();
-    const cmds = path.toCmds();
-    path.delete();
-    const result = cmds.reduce<PathCommand[]>((acc, cmd, i) => {
-      if (i === 0) {
-        acc.push([]);
-      }
-      const current = acc[acc.length - 1];
-      if (current.length === 0) {
-        current.push(cmd);
-        const length = CommandCount[current[0] as PathVerb];
-        if (current.length === length && i !== cmds.length - 1) {
-          acc.push([]);
-        }
-      } else {
-        const length = CommandCount[current[0] as PathVerb];
-        if (current.length < length) {
-          current.push(cmd);
-        }
-        if (current.length === length && i !== cmds.length - 1) {
-          acc.push([]);
-        }
-      }
-      return acc;
-    }, []);
-    return result;
+  toCmds(): PathCommand[] {
+    const count = this.m._sk_path_commands(this.p);
+    const at = this.m._sk_path_commands_data() >> 2;
+    const data = this.m.HEAPF32.slice(at, at + count);
+    const cmds: PathCommand[] = [];
+    let i = 0;
+    while (i < data.length) {
+      const length = 1 + argumentCount[data[i]];
+      cmds.push(Array.from(data.subarray(i, i + length)));
+      i += length;
+    }
+    return cmds;
   }
 }

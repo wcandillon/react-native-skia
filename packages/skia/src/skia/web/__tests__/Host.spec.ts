@@ -28,7 +28,7 @@ const enumeratedViews = (
 };
 
 describe("Host", () => {
-  it("keeps the CanvasKit heap out of an enumeration of a Skia object", () => {
+  it("keeps the wasm heap out of an enumeration of a Skia object", () => {
     const { Skia } = importSkia();
     const objects = {
       path: Skia.Path.Make(),
@@ -39,7 +39,7 @@ describe("Host", () => {
       shader: Skia.Shader.MakeColor(Skia.Color("red")),
       picture: Skia.PictureRecorder().finishRecordingAsPicture(),
     };
-    const heap = Reflect.get(objects.path, "CanvasKit").HEAPU8.buffer;
+    const heap = Reflect.get(objects.path, "ctx").module.HEAPU8.buffer;
     expect(heap.byteLength).toBeGreaterThan(0);
     for (const [name, object] of Object.entries(objects)) {
       const views = enumeratedViews(object).filter(

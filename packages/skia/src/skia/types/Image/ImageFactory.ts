@@ -29,6 +29,8 @@ export interface ImageFactory {
    * CPU or on the GPU, depending on where the image is drawn.
    * Throws a `SkiaDecodeError` when the bytes are not an image format Skia
    * can decode.
+   * On the web, it is not available: images decode asynchronously there (see
+   * {@link MakeFromEncodedAsync}).
    * @param data - Data object with bytes of data
    */
   MakeFromEncoded: (encoded: SkData) => SkImage;
@@ -36,7 +38,8 @@ export interface ImageFactory {
   /**
    * Decodes the given bytes off the JS thread and resolves to the decoded
    * image (a raster image: drawing it uploads it to the GPU on the first
-   * frame that draws it). Rejects with a {@link SkiaDecodeError} (format
+   * frame that draws it; on the web, where the browser decodes it, an image
+   * on the GPU). Rejects with a {@link SkiaDecodeError} (format
    * "image") when the bytes are not an image Skia can decode.
    * @param encoded - Data object with the bytes of an image file
    */

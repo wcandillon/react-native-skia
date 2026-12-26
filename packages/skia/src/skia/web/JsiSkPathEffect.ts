@@ -1,14 +1,14 @@
-import type { CanvasKit, PathEffect } from "canvaskit-wasm";
-
 import type { SkPathEffect } from "../types/PathEffect";
 
-import { HostObject } from "./Host";
+import type { WebContext } from "./Host";
+import { RefHostObject } from "./Host";
 
+/** An SkPathEffect, one reference. */
 export class JsiSkPathEffect
-  extends HostObject<PathEffect, "PathEffect">
+  extends RefHostObject<"PathEffect">
   implements SkPathEffect
 {
-  constructor(CanvasKit: CanvasKit, ref: PathEffect) {
-    super(CanvasKit, ref, "PathEffect");
+  constructor(ctx: WebContext, pointer: number) {
+    super(ctx, pointer, "PathEffect");
   }
 }
