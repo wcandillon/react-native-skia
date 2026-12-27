@@ -338,6 +338,32 @@ void testSelector(jsi::Runtime &runtime) {
   }
 }
 
+// A wedge whose sweep is driven by a shared value. As on the web, x and y may
+// be undefined.
+void testArc(jsi::Runtime &runtime) {
+  Scene scene(runtime, R"JS(
+    var sweep = sv(0);
+    recorder.beginList();
+    recorder.savePaint({ color: "red" }, false);
+    recorder.materializePaint();
+    recorder.drawArc({ x: undefined, y: undefined, width: 40, height: 40,
+                       startAngle: 0, sweepAngle: sweep, useCenter: true });
+    recorder.restorePaint();
+    recorder.endList();
+    return { sweep: sweep };
+  )JS");
+  scene.read();
+  expect(scene.draw(25, 25) == SK_ColorWHITE, "no sweep draws nothing");
+  scene.set("sweep", "90");
+  scene.read();
+  expect(scene.draw(25, 25) == SK_ColorRED, "a positive sweep is clockwise");
+  expect(scene.draw(25, 15) == SK_ColorWHITE, "the wedge ends at its sweep");
+  scene.set("sweep", "-90");
+  scene.read();
+  expect(scene.draw(25, 15) == SK_ColorRED,
+         "a negative sweep is counterclockwise");
+}
+
 void testObjectValues(jsi::Runtime &runtime) {
   // A path and a transform held by shared values.
   Scene scene(runtime, R"JS(
@@ -973,6 +999,8 @@ void testCurrentDimensions(jsi::Runtime &runtime) {
       {"drawRect", "{width: 10, height: 10, rect: v}", "{rect: v}"},
       {"drawOval", "{width: 10, height: 10, rect: v}", "{rect: v}"},
       {"drawRRect", "{width: 10, height: 10, r: 0, rect: v}", "{rect: v}"},
+      {"drawArc", "{width: 10, height: 10, sweepAngle: 360, rect: v}",
+       "{sweepAngle: 360, rect: v}"},
   };
   for (const auto &[draw, before, after] : shapes) {
     const auto script = [&](const char *props) {
@@ -1241,6 +1269,7 @@ int main() {
   testErrors(runtime);
   testInvalidOptionalValue(runtime);
   testSelector(runtime);
+  testArc(runtime);
   testObjectValues(runtime);
   testPicture(runtime);
   testPresent(runtime);

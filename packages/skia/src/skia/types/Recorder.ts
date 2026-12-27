@@ -1,6 +1,7 @@
 import type { SharedValue } from "react-native-reanimated";
 
 import type {
+  ArcProps,
   TextProps,
   AtlasProps,
   BlurMaskFilterProps,
@@ -79,6 +80,7 @@ export interface BaseRecorder {
   drawRect(props: AnimatedProps<RectProps>): void;
   drawRRect(props: AnimatedProps<RoundedRectProps>): void;
   drawOval(props: AnimatedProps<OvalProps>): void;
+  drawArc(props: AnimatedProps<ArcProps>): void;
   drawLine(props: AnimatedProps<LineProps>): void;
   drawPatch(props: AnimatedProps<PatchProps>): void;
   drawVertices(props: AnimatedProps<VerticesProps>): void;

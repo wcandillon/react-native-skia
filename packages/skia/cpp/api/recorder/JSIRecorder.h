@@ -200,6 +200,11 @@ public:
     return jsi::Value::undefined();
   }
 
+  JSI_HOST_FUNCTION(drawArc) {
+    getObject()->drawArc(runtime, arguments[0].asObject(runtime));
+    return jsi::Value::undefined();
+  }
+
   JSI_HOST_FUNCTION(drawLine) {
     getObject()->drawLine(runtime, arguments[0].asObject(runtime));
     return jsi::Value::undefined();
@@ -311,6 +316,7 @@ public:
     installHostMethod(runtime, prototype, "drawRect", &JSIRecorder::drawRect);
     installHostMethod(runtime, prototype, "drawRRect", &JSIRecorder::drawRRect);
     installHostMethod(runtime, prototype, "drawOval", &JSIRecorder::drawOval);
+    installHostMethod(runtime, prototype, "drawArc", &JSIRecorder::drawArc);
     installHostMethod(runtime, prototype, "drawLine", &JSIRecorder::drawLine);
     installHostMethod(runtime, prototype, "drawPatch", &JSIRecorder::drawPatch);
     installHostMethod(runtime, prototype, "drawVertices",

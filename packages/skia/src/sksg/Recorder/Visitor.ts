@@ -357,6 +357,9 @@ const visitNode = (recorder: VisitedRecorder, node: Node<any>) => {
     case NodeType.Oval:
       recorder.drawOval(props);
       break;
+    case NodeType.Arc:
+      recorder.drawArc(props);
+      break;
     case NodeType.Line:
       recorder.drawLine(props);
       break;

@@ -5,6 +5,7 @@ export * from "./DiffRect";
 export * from "./Line";
 export * from "./Path";
 export * from "./Oval";
+export * from "./Arc";
 export * from "./Points";
 export * from "./Patch";
 export * from "./Vertices";

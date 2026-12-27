@@ -263,6 +263,10 @@ public:
     record<OvalCmd>(runtime, props);
   }
 
+  void drawArc(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<ArcCmd>(runtime, props);
+  }
+
   void drawPatch(jsi::Runtime &runtime, const jsi::Object &props) {
     record<PatchCmd>(runtime, props);
   }

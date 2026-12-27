@@ -4,6 +4,7 @@ import {
   drawCircle,
   drawImage,
   drawOval,
+  drawArc,
   drawPath,
   drawPoints,
   drawRect,
@@ -200,6 +201,8 @@ const draw = (ctx: DrawingContext, command: Command) => {
     drawRRect(ctx, command.props);
   } else if (isDrawCommand(command, CommandType.DrawOval)) {
     drawOval(ctx, command.props);
+  } else if (isDrawCommand(command, CommandType.DrawArc)) {
+    drawArc(ctx, command.props);
   } else if (isDrawCommand(command, CommandType.DrawLine)) {
     drawLine(ctx, command.props);
   } else if (isDrawCommand(command, CommandType.DrawPatch)) {
