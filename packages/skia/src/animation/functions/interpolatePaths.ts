@@ -3,7 +3,6 @@ import { exhaustiveCheck } from "../../renderer/typeddash";
 
 import type { ExtrapolationType } from "./interpolate";
 import { validateInterpolationOptions, Extrapolate } from "./interpolate";
-import { NOT_INTERPOLABLE_MESSAGE } from "./errors";
 
 const lerp = (
   value: number,
@@ -23,7 +22,10 @@ const lerp = (
   // interpolate returns a new path (immutable operation)
   const result = p2.interpolate(p1, t);
   if (result === null) {
-    throw new Error(NOT_INTERPOLABLE_MESSAGE);
+    throw new Error(
+      `Not all paths in the output range are interpolable.
+See: https://wcandillon.github.io/react-native-skia/docs/animations/hooks#usepathinterpolation`
+    );
   }
   return result;
 };
