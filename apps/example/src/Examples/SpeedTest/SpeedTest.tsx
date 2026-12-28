@@ -1,6 +1,6 @@
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 import React, { useMemo } from "react";
-import type { SkTextStyle } from "@shopify/react-native-skia";
+import type { SkTextStyle } from "react-native-skia";
 import {
   Canvas,
   Skia,
@@ -16,7 +16,7 @@ import {
   TextAlign,
   interpolate,
   usePathValue,
-} from "@shopify/react-native-skia";
+} from "react-native-skia";
 import { useDerivedValue, useSharedValue } from "react-native-reanimated";
 
 import { Header } from "./Header";
@@ -306,7 +306,7 @@ export const SpeedTest = () => {
         .pushStyle(textStyle)
         .addText(value.toString())
         .build();
-    }, [customFontMgr]);
+    });
 
     return <Paragraph x={x} y={y} width={40} paragraph={paragraph} />;
   };

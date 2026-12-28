@@ -1,0 +1,39 @@
+package com.reactnative.skia;
+
+import androidx.annotation.Nullable;
+
+/**
+ * The Android view a SkiaView draws into, see SkiaView.updateView(), and the
+ * rules the props resolve by. The JS side (views/android.ts) mirrors them to
+ * warn in development.
+ */
+enum BackingViewKind {
+    SURFACE_VIEW,
+    TEXTURE_VIEW;
+
+    /**
+     * The kind the androidBackingView prop names. The default is a
+     * TextureView.
+     */
+    static BackingViewKind fromBackingView(@Nullable String backingView) {
+        return "SurfaceView".equals(backingView) ? SURFACE_VIEW : TEXTURE_VIEW;
+    }
+
+    /**
+     * Whether a canvas gets the 10-bit format: only on a SurfaceView, whose
+     * layer the compositor shows as is. A TextureView composites through an
+     * 8-bit pass anyway.
+     */
+    static boolean resolveHighBitDepth(BackingViewKind kind, boolean highBitDepth) {
+        return highBitDepth && kind == SURFACE_VIEW;
+    }
+
+    /**
+     * Whether the canvas composites as opaque: what the prop asks for, except
+     * that the 10-bit format only has 2 bits of alpha, so a canvas that gets it
+     * is opaque.
+     */
+    static boolean resolveOpaque(boolean opaque, boolean surfaceHighBitDepth) {
+        return opaque || surfaceHighBitDepth;
+    }
+}

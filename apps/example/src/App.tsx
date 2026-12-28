@@ -1,14 +1,14 @@
 import type { LinkingOptions } from "@react-navigation/native";
 import { NavigationContainer, useNavigation } from "@react-navigation/native";
 import React from "react";
-import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { StatusBar } from "react-native";
+import { Platform, StatusBar } from "react-native";
 import type { HeaderBackButtonProps } from "@react-navigation/elements";
 import { HeaderBackButton } from "@react-navigation/elements";
 import { FiberProvider } from "its-fine";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { enableScreens } from "react-native-screens";
 
+import { createStackNavigator } from "./components/Navigation";
 import {
   ReanimatedExample,
   API,
@@ -22,6 +22,7 @@ import {
   Glassmorphism,
   Neumorphism,
   PerformanceDrawingTest,
+  TextBlobsBenchmark,
   Wallpaper,
   Vertices,
   Wallet,
@@ -30,12 +31,13 @@ import {
   Stickers,
   FrostedCard,
   SpeedTest,
-  Video,
-  Chat,
   LiquidGlass,
   Pictures,
   WebGPU,
   HighBitDepth,
+  Graphite,
+  GraphiteCanvasExample,
+  BackgroundGpu,
   AndroidViews,
 } from "./Examples";
 import { CI, Tests } from "./Tests";
@@ -44,7 +46,20 @@ import type { StackParamList } from "./types";
 import { useAssets } from "./Tests/useAssets";
 import { Chess } from "./Examples/Chess";
 import { apiScreenPaths } from "./Examples/API/linking";
+import { Benchmark } from "./Examples/Benchmark";
+import { BAKED_PLAN } from "./Examples/Benchmark/plan";
 import "./resolveAssetSourcePolyfill";
+// The two lines below are needed by three.js
+import "fast-text-encoding";
+window.parent = window;
+
+// A benchmark build (benchmarks/run.mjs) opens straight on its screen.
+const initialRoute = (() => {
+  if (BAKED_PLAN.autostart) {
+    return "Benchmark";
+  }
+  return CI ? "Tests" : "Home";
+})();
 
 const linking: LinkingOptions<StackParamList> = {
   config: {
@@ -72,20 +87,33 @@ const linking: LinkingOptions<StackParamList> = {
       Animation: "animation",
       Reanimated: "reanimated",
       Performance: "performance",
+      TextBlobs: "text-blobs",
+      Benchmark: "benchmark",
       Tests: "test",
       Transitions: "transitions",
       Stickers: "stickers",
       FrostedCard: "frosted-card",
       SpeedTest: "speedtest",
-      Video: "video",
-      Chat: "chat",
       Pictures: "pictures",
       WebGPU: "webgpu",
       HighBitDepth: "high-bit-depth",
+      Graphite: "graphite",
+      GraphiteCanvas: "graphite-canvas",
       AndroidViews: "android-views",
+      BackgroundGpu: "background-gpu",
     },
   },
-  prefixes: ["rnskia://"],
+  // react-native-test-app registers its bundle id as the iOS URL scheme:
+  // accept it next to rnskia://. Prefixes match case-sensitively, so both
+  // spellings are listed.
+  prefixes: [
+    "rnskia://",
+    "com.microsoft.ReactTestApp://",
+    "com.microsoft.reacttestapp://",
+    // Device builds signed with another bundle id register that id instead.
+    "com.microsoft.ReactTestAppSkia42://",
+    "com.microsoft.reacttestappskia42://",
+  ],
 };
 
 const HeaderLeft = (props: HeaderBackButtonProps) => {
@@ -103,10 +131,11 @@ const HeaderLeft = (props: HeaderBackButtonProps) => {
   );
 };
 
-enableScreens(true);
+// The desktop stack renders React Native views without native Screens support.
+enableScreens(Platform.OS !== "macos");
 
 const App = () => {
-  const Stack = createNativeStackNavigator<StackParamList>();
+  const Stack = createStackNavigator<StackParamList>();
   const assets = useAssets();
   if (assets === null) {
     return null;
@@ -120,7 +149,7 @@ const App = () => {
             screenOptions={{
               headerLeft: HeaderLeft,
             }}
-            initialRouteName={CI ? "Tests" : "Home"}
+            initialRouteName={initialRoute}
           >
             <Stack.Screen
               name="Home"
@@ -227,22 +256,18 @@ const App = () => {
               }}
             />
             <Stack.Screen
-              name="Video"
-              component={Video}
-              options={{
-                header: () => null,
-              }}
-            />
-            <Stack.Screen
-              name="Chat"
-              component={Chat}
-              options={{
-                headerShown: false,
-              }}
-            />
-            <Stack.Screen
               name="Performance"
               component={PerformanceDrawingTest}
+            />
+            <Stack.Screen
+              name="TextBlobs"
+              component={TextBlobsBenchmark}
+              options={{ title: "🔤 Text Blobs" }}
+            />
+            <Stack.Screen
+              name="Benchmark"
+              component={Benchmark}
+              options={{ headerShown: !BAKED_PLAN.autostart }}
             />
             <Stack.Screen name="Pictures" component={Pictures} />
             <Stack.Screen
@@ -253,7 +278,17 @@ const App = () => {
               }}
             />
             <Stack.Screen name="HighBitDepth" component={HighBitDepth} />
+            <Stack.Screen name="Graphite" component={Graphite} />
+            <Stack.Screen
+              name="GraphiteCanvas"
+              component={GraphiteCanvasExample}
+            />
             <Stack.Screen name="AndroidViews" component={AndroidViews} />
+            <Stack.Screen
+              name="BackgroundGpu"
+              component={BackgroundGpu}
+              options={{ title: "🌙 Background GPU" }}
+            />
           </Stack.Navigator>
         </NavigationContainer>
       </GestureHandlerRootView>

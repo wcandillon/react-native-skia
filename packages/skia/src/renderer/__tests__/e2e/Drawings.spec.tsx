@@ -11,6 +11,7 @@ import {
   Rect,
   Image,
   BlurMask,
+  Paint,
 } from "../../components";
 import { images, importSkia, surface } from "../setup";
 
@@ -25,7 +26,7 @@ describe("Drawings", () => {
         <Circle cx={width / 2} cy={height - r} r={r} color="yellow" />
       </Group>
     );
-    checkImage(image, "snapshots/drawings/blend-mode-multiply.png");
+    await checkImage(image, "snapshots/drawings/blend-mode-multiply.png");
   });
 
   it("Should use a blur image filter", async () => {
@@ -39,7 +40,7 @@ describe("Drawings", () => {
         <Circle cx={width / 2} cy={height - r} r={r} color="yellow" />
       </Group>
     );
-    checkImage(image, "snapshots/drawings/blur2.png");
+    await checkImage(image, "snapshots/drawings/blur2.png");
   });
 
   it("Should render a transform with the correct origin", async () => {
@@ -62,7 +63,7 @@ describe("Drawings", () => {
         />
       </Group>
     );
-    checkImage(image, "snapshots/drawings/transform-origin.png");
+    await checkImage(image, "snapshots/drawings/transform-origin.png");
   });
 
   it("Should do rect marshalling properly", async () => {
@@ -112,7 +113,7 @@ describe("Drawings", () => {
         </Group>
       </FitBox>
     );
-    checkImage(image, "snapshots/paths/skia.png");
+    await checkImage(image, "snapshots/paths/skia.png");
   });
 
   it("Should trim a path properly", async () => {
@@ -137,7 +138,7 @@ describe("Drawings", () => {
         </Group>
       </FitBox>
     );
-    checkImage(image, "snapshots/paths/skia-trimmed.png");
+    await checkImage(image, "snapshots/paths/skia-trimmed.png");
   });
 
   it("Should clamp the trim values automatically (1)", async () => {
@@ -180,7 +181,7 @@ describe("Drawings", () => {
         </Group>
       </FitBox>
     );
-    checkImage(image, "snapshots/paths/skia.png");
+    await checkImage(image, "snapshots/paths/skia.png");
   });
 
   it("Should clamp the trim values automatically (2)", async () => {
@@ -228,7 +229,7 @@ describe("Drawings", () => {
         </Group>
       </FitBox>
     );
-    checkImage(image, "snapshots/paths/skia.png");
+    await checkImage(image, "snapshots/paths/skia.png");
   });
 
   it("should use default props (1)", async () => {
@@ -238,7 +239,7 @@ describe("Drawings", () => {
         <Circle r={128} color="rgba(100, 200, 300, 0.5)" />
       </Group>
     );
-    checkImage(image, "snapshots/drawings/default-props.png");
+    await checkImage(image, "snapshots/drawings/default-props.png");
   });
 
   it("should use default props for Images (2)", async () => {
@@ -249,7 +250,7 @@ describe("Drawings", () => {
         <Image image={oslo} x={0} y={0} width={width} height={height} />
       </Group>
     );
-    checkImage(image, "snapshots/drawings/image-default-props.png");
+    await checkImage(image, "snapshots/drawings/image-default-props.png");
   });
   it("Should use the zIndex (1)", async () => {
     const { width, height } = surface;
@@ -268,7 +269,7 @@ describe("Drawings", () => {
         />
       </Group>
     );
-    checkImage(image, "snapshots/drawings/zIndex.png");
+    await checkImage(image, "snapshots/drawings/zIndex.png");
   });
 
   it("Should use the zIndex (2)", async () => {
@@ -284,7 +285,7 @@ describe("Drawings", () => {
         <Circle cx={width / 2} cy={height - r} r={r} color="yellow" />
       </Group>
     );
-    checkImage(image, "snapshots/drawings/zIndex2.png");
+    await checkImage(image, "snapshots/drawings/zIndex2.png");
   });
   it("Should use negative zIndex", async () => {
     const { width, height } = surface;
@@ -302,7 +303,7 @@ describe("Drawings", () => {
         />
       </Group>
     );
-    checkImage(image, "snapshots/drawings/zIndex-negative.png");
+    await checkImage(image, "snapshots/drawings/zIndex-negative.png");
   });
   it("Should use mixed zIndex", async () => {
     const { width, height } = surface;
@@ -321,7 +322,29 @@ describe("Drawings", () => {
         <Circle cx={width / 2} cy={r} r={r} color="red" zIndex={5} />
       </Group>
     );
-    checkImage(image, "snapshots/drawings/zIndex-mixed.png");
+    await checkImage(image, "snapshots/drawings/zIndex-mixed.png");
+  });
+  it("Should use the zIndex of a group with a layer", async () => {
+    const r = surface.width / 4;
+    const circle = <Circle cx={2.5 * r} cy={2 * r} r={r} color="magenta" />;
+    const layer = <Paint opacity={0.5} />;
+    const content = <Circle cx={1.5 * r} cy={2 * r} r={r} color="cyan" />;
+    let image = await surface.draw(
+      <Group>
+        {circle}
+        <Group layer={layer}>{content}</Group>
+      </Group>
+    );
+    await checkImage(image, "snapshots/drawings/zIndex-layer.png");
+    image = await surface.draw(
+      <Group>
+        <Group layer={layer} zIndex={1}>
+          {content}
+        </Group>
+        {circle}
+      </Group>
+    );
+    await checkImage(image, "snapshots/drawings/zIndex-layer.png");
   });
   it("Should preserve Paint context when zIndex is applied", async () => {
     const { width, height } = surface;
@@ -335,7 +358,7 @@ describe("Drawings", () => {
         <Rect x={half} y={0} width={half} height={height} zIndex={0} />
       </Group>
     );
-    checkImage(image, "snapshots/drawings/zIndex-paint.png");
+    await checkImage(image, "snapshots/drawings/zIndex-paint.png");
   });
   it("Should respect zIndex scoping in sibling Groups", async () => {
     const { width, height } = surface;
@@ -362,7 +385,7 @@ describe("Drawings", () => {
         </Group>
       </>
     );
-    checkImage(image, "snapshots/drawings/zIndex-nested.png");
+    await checkImage(image, "snapshots/drawings/zIndex-nested.png");
   });
 
   it("Should respect zIndex on sibling Groups", async () => {
@@ -380,7 +403,7 @@ describe("Drawings", () => {
         </Group>
       </>
     );
-    checkImage(image, "snapshots/drawings/zIndex-groups.png");
+    await checkImage(image, "snapshots/drawings/zIndex-groups.png");
   });
 
   it("Should respect zIndex scoping with internal zIndex in sibling Groups", async () => {
@@ -414,7 +437,7 @@ describe("Drawings", () => {
         </Group>
       </>
     );
-    checkImage(image, "snapshots/drawings/zIndex-groups-internal.png");
+    await checkImage(image, "snapshots/drawings/zIndex-groups-internal.png");
   });
 
   it("Should respect zIndex in deeply nested Groups", async () => {
@@ -462,6 +485,6 @@ describe("Drawings", () => {
         </Group>
       </>
     );
-    checkImage(image, "snapshots/drawings/zIndex-nested-deep.png");
+    await checkImage(image, "snapshots/drawings/zIndex-nested-deep.png");
   });
 });

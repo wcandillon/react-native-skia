@@ -11,10 +11,18 @@ void JsiPromises::Promise::resolve(const jsi::Value &result) {
 }
 
 void JsiPromises::Promise::reject(const std::string &message) {
-  jsi::Object error(runtime_);
-  error.setProperty(runtime_, "message",
-                    jsi::String::createFromUtf8(runtime_, message));
-  reject_.call(runtime_, error);
+  // A real Error, like a rejection thrown from JS: `instanceof Error` holds
+  // and String(error) carries the message (see the encode rejections in the
+  // ImageEncoding spec).
+  reject_.call(runtime_, jsi::JSError(runtime_, message).value());
+}
+
+void JsiPromises::Promise::reject(const jsi::JSError &error) {
+  reject_.call(runtime_, error.value());
+}
+
+void JsiPromises::Promise::reject(const NamedError &error) {
+  reject_.call(runtime_, error.toValue(runtime_));
 }
 
 jsi::Value
@@ -29,8 +37,13 @@ JsiPromises::createPromiseAsJSIValue(jsi::Runtime &rt,
         jsi::Function reject = args[1].getObject(rt2).getFunction(rt2);
         auto wrapper = std::make_shared<Promise>(rt2, std::move(resolve),
                                                  std::move(reject));
-        func(rt2, wrapper);
-        return jsi::Value::undefined();
+        // A NamedError thrown before the work started rejects the promise
+        // with the error of its name (the Promise constructor turns the
+        // executor's exception into the rejection).
+        return guardNamedErrors(rt2, [&]() -> jsi::Value {
+          func(rt2, wrapper);
+          return jsi::Value::undefined();
+        });
       });
 
   return JSPromise.callAsConstructor(rt, fn);

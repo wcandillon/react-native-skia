@@ -1,19 +1,28 @@
 import type { CanvasKit, Image } from "canvaskit-wasm";
 
-import { CanvasKitWebGLBuffer, isNativeBufferWeb } from "../types";
 import type {
   SkData,
   ImageInfo,
   SkImage,
-  NativeBuffer,
   ImageFactory,
+  GPUTextureHandle,
 } from "../types";
+import { SkiaDecodeError, SkiaValidationError } from "../types/Errors";
 
 import { Host, getEnum, throwNotImplementedOnRNWeb } from "./Host";
 import { JsiSkImage } from "./JsiSkImage";
 import { JsiSkData } from "./JsiSkData";
 import type { JsiSkSurface } from "./JsiSkSurface";
-import type { CanvasKitWebGLBufferImpl } from "./CanvasKitWebGLBufferImpl";
+
+// The video element of a playing video, an ImageBitmap, a canvas...
+const isCanvasImageSource = (buffer: unknown): buffer is CanvasImageSource =>
+  buffer instanceof HTMLVideoElement ||
+  buffer instanceof HTMLCanvasElement ||
+  buffer instanceof ImageBitmap ||
+  buffer instanceof OffscreenCanvas ||
+  (typeof VideoFrame !== "undefined" && buffer instanceof VideoFrame) ||
+  buffer instanceof HTMLImageElement ||
+  buffer instanceof SVGImageElement;
 
 export class JsiSkImageFactory extends Host implements ImageFactory {
   constructor(CanvasKit: CanvasKit) {
@@ -24,20 +33,13 @@ export class JsiSkImageFactory extends Host implements ImageFactory {
     return new JsiSkImage(this.CanvasKit, null as unknown as Image);
   }
 
-  MakeImageFromViewTag(viewTag: number): Promise<SkImage | null> {
-    const view = viewTag as unknown as HTMLElement;
-    // TODO: Implement screenshot from view in React JS
-    console.log(view);
-    return Promise.resolve(null);
-  }
-
-  MakeImageFromNativeBuffer(
-    buffer: NativeBuffer,
+  MakeFromNativeBuffer(
+    buffer: CanvasImageSource,
     surface?: JsiSkSurface,
     image?: JsiSkImage
   ) {
-    if (!isNativeBufferWeb(buffer)) {
-      throw new Error("Invalid NativeBuffer");
+    if (!isCanvasImageSource(buffer)) {
+      throw new Error("MakeFromNativeBuffer expects a CanvasImageSource");
     }
     if (!surface) {
       let img: Image;
@@ -47,10 +49,6 @@ export class JsiSkImageFactory extends Host implements ImageFactory {
         buffer instanceof ImageBitmap
       ) {
         img = this.CanvasKit.MakeLazyImageFromTextureSource(buffer);
-      } else if (buffer instanceof CanvasKitWebGLBuffer) {
-        img = (
-          buffer as CanvasKitWebGLBuffer as CanvasKitWebGLBufferImpl
-        ).toImage();
       } else {
         img = this.CanvasKit.MakeImageFromCanvasImageSource(buffer);
       }
@@ -69,21 +67,35 @@ export class JsiSkImageFactory extends Host implements ImageFactory {
     }
   }
 
-  MakeImageFromEncoded(encoded: SkData) {
+  MakeFromEncoded(encoded: SkData) {
     const image = this.CanvasKit.MakeImageFromEncoded(
       JsiSkData.fromValue(encoded)
     );
     if (image === null) {
-      return null;
+      throw new SkiaDecodeError(
+        "Image.MakeFromEncoded: the data is not an image format Skia can decode",
+        "image"
+      );
     }
     return new JsiSkImage(this.CanvasKit, image);
   }
 
-  MakeImageFromNativeTextureUnstable() {
-    return throwNotImplementedOnRNWeb<SkImage>();
+  // CanvasKit decodes on the calling thread: the promise is settled with
+  // what it decodes, and rejects with the error the native backend uses.
+  MakeFromEncodedAsync(encoded: SkData) {
+    return new Promise<SkImage>((resolve, reject) => {
+      const image = this.CanvasKit.MakeImageFromEncoded(
+        JsiSkData.fromValue(encoded)
+      );
+      if (image === null) {
+        reject(new SkiaDecodeError("Could not decode the image", "image"));
+      } else {
+        resolve(new JsiSkImage(this.CanvasKit, image));
+      }
+    });
   }
 
-  MakeImage(info: ImageInfo, data: SkData, bytesPerRow: number) {
+  MakeRaster(info: ImageInfo, data: SkData, bytesPerRow: number) {
     // see toSkImageInfo() from canvaskit
     const image = this.CanvasKit.MakeImage(
       {
@@ -97,16 +109,18 @@ export class JsiSkImageFactory extends Host implements ImageFactory {
       bytesPerRow
     );
     if (image === null) {
-      return null;
+      throw new SkiaValidationError(
+        "Image.MakeRaster: the image info is invalid, or bytesPerRow is less than a row of pixels, or the data is shorter than bytesPerRow * height"
+      );
     }
     return new JsiSkImage(this.CanvasKit, image);
   }
 
-  MakeImageFromNativeTexture(_pointer: bigint): SkImage {
+  MakeFromGPUTexture(_texture: GPUTextureHandle): SkImage {
     return throwNotImplementedOnRNWeb<SkImage>();
   }
 
-  MakeNativeTextureFromImage(_image: SkImage): bigint {
+  MakeGPUTextureFromImage(_image: SkImage): bigint {
     return throwNotImplementedOnRNWeb<bigint>();
   }
 }

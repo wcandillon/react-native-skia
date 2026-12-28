@@ -42,6 +42,22 @@ describe("Skia.Color", () => {
     expect(result[3]).toBeCloseTo(0.5, 1); // ~128/255
   });
 
+  it("should read the alpha of a #rgba color", async () => {
+    const result = await surface.eval((Skia) =>
+      ["#f00f", "#1a2b", "#0f08"].map((color) => Array.from(Skia.Color(color)))
+    );
+    const expected = [
+      [0xff, 0x00, 0x00, 0xff],
+      [0x11, 0xaa, 0x22, 0xbb],
+      [0x00, 0xff, 0x00, 0x88],
+    ];
+    result.forEach((color, i) => {
+      color.forEach((component, j) => {
+        expect(component).toBeCloseTo(expected[i][j] / 255, 5);
+      });
+    });
+  });
+
   it("should work with paint.setColor using array", async () => {
     // This should not throw
     const result = await surface.eval((Skia) => {
@@ -138,5 +154,15 @@ describe("Skia.Color", () => {
     expect(result[1]).toBeCloseTo(0.5);
     expect(result[2]).toBeCloseTo(0.5);
     expect(result[3]).toBeCloseTo(1);
+  });
+
+  it("should read a color from a view in a larger buffer", async () => {
+    const result = await surface.eval((Skia) => {
+      const colors = new Float32Array([1, 0, 0, 1, 0, 0, 1, 1]);
+      const paint = Skia.Paint();
+      paint.setColor(colors.subarray(4, 8));
+      return Array.from(paint.getColor());
+    });
+    expect(result).toEqual([0, 0, 1, 1]);
   });
 });

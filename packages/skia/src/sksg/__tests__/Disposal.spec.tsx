@@ -1,19 +1,16 @@
 import React from "react";
 
+import { isDeleted } from "../../__tests__/setup";
 import { importSkia } from "../../renderer/__tests__/setup";
 import { SkiaSGRoot } from "../Reconciler";
 import { createDrawingContext } from "../Recorder/DrawingContext";
 import type { SkPaint } from "../../skia/types";
 import { TileMode } from "../../skia/types";
 
-// CanvasKit (emscripten) objects expose isDeleted() on their WASM handle.
-const isDeleted = (obj: unknown) =>
-  (obj as { ref: { isDeleted: () => boolean } }).ref.isDeleted();
-
 describe("Disposal", () => {
   it("deletes renderer-created objects at the end of the frame", () => {
     const { Skia } = importSkia();
-    const surface = Skia.Surface.Make(64, 64)!;
+    const surface = Skia.Surface.MakeRaster(64, 64)!;
     const canvas = surface.getCanvas();
     const paintPool: SkPaint[] = [];
     const ctx = createDrawingContext(Skia, paintPool, canvas);
@@ -30,7 +27,7 @@ describe("Disposal", () => {
 
   it("never deletes user-owned objects", () => {
     const { Skia } = importSkia();
-    const surface = Skia.Surface.Make(64, 64)!;
+    const surface = Skia.Surface.MakeRaster(64, 64)!;
     const canvas = surface.getCanvas();
     const paintPool: SkPaint[] = [];
     const ctx = createDrawingContext(Skia, paintPool, canvas);
@@ -52,7 +49,7 @@ describe("Disposal", () => {
         </skCircle>
       </skGroup>
     );
-    const surface = Skia.Surface.Make(64, 64)!;
+    const surface = Skia.Surface.MakeRaster(64, 64)!;
     const canvas = surface.getCanvas();
     // Drawing twice exercises pool reuse after a frame has been disposed.
     root.drawOnCanvas(canvas);

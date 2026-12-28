@@ -55,10 +55,13 @@ packages/skia/libs
 packages/skia/cpp/skia
 packages/skia/cpp/dawn
 
-# Remotion
-apps/remotion/stills
-
 # BUCK
 buck-out/
 \.buckd/
 *.keystore
+
+# Per-machine editor state (the launch configuration is shared).
+.vscode/settings.json
+
+# Copied from the root before packing (see prepack)
+packages/skia/README.md

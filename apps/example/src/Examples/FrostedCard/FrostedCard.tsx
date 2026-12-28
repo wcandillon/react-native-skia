@@ -1,13 +1,13 @@
 import {
   Canvas,
   Skia,
-  processTransform3d,
+  processTransform3D,
   useImage,
   Image,
   BackdropFilter,
   Fill,
   usePathValue,
-} from "@shopify/react-native-skia";
+} from "react-native-skia";
 import React from "react";
 import { Dimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -61,7 +61,7 @@ export const FrostedCard = () => {
     });
 
   const matrix = useDerivedValue(() => {
-    return processTransform3d([
+    return processTransform3D([
       { translate: [width / 2, height / 2] },
       { perspective: 300 },
       { rotateX: rotateX.value },
@@ -77,7 +77,9 @@ export const FrostedCard = () => {
     roundedRectPath,
     (path) => {
       "worklet";
-      return path.transform(matrix.value);
+      return Skia.PathBuilder.MakeFromPath(path)
+        .transform(matrix.value)
+        .build();
     }
   );
 

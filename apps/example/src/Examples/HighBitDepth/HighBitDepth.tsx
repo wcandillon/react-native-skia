@@ -1,12 +1,6 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
-import {
-  Canvas,
-  Fill,
-  LinearGradient,
-  vec,
-  useClock,
-} from "@shopify/react-native-skia";
+import { Canvas, Fill, LinearGradient, vec, useClock } from "react-native-skia";
 import type { SharedValue } from "react-native-reanimated";
 import { useDerivedValue, useSharedValue } from "react-native-reanimated";
 
@@ -44,9 +38,12 @@ const GradientCanvas = ({
     <View style={styles.column}>
       <Canvas
         style={styles.canvas}
-        opaque
         highBitDepth={highBitDepth}
-        onSize={size}
+        android={{ backingView: "SurfaceView" }}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          size.value = { width, height };
+        }}
       >
         <Fill>
           <LinearGradient start={start} end={end} colors={[colorA, colorB]} />

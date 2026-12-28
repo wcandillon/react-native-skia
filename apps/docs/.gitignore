@@ -2,21 +2,18 @@
 /node_modules
 
 # Production
-/build
+/out
 
 # Generated files
-.docusaurus
-.cache-loader
+/.next
+/.source
+next-env.d.ts
+tsconfig.tsbuildinfo
 
 # Misc
 .DS_Store
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env*.local
 
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-
-.cache

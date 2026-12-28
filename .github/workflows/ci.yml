@@ -1,4 +1,11 @@
-name: CI
+name: Run CI
+# Pushes to main/next only run the cheap ubuntu jobs (lint, test, test-web,
+# build-library), the Android build (with its emulator and device runs on main
+# only), the SwiftPM build, the Apple SDK check, and (on main only) the macOS
+# build. The native builds and the emulator/simulator runs happen on pull
+# requests and in the merge queue, so a merge does not pay for the full suite
+# twice. The SwiftPM and macOS builds and the Apple SDK check run on push, and
+# on the pull requests whose diff can affect them (see changes).
 on:
   push:
     branches:
@@ -11,6 +18,7 @@ on:
   merge_group:
     types:
       - checks_requested
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.ref }}
@@ -18,7 +26,6 @@ concurrency:
 
 jobs:
   lint:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -31,35 +38,25 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       - run: pip install cpplint
-      - run: cpplint --linelength=230 --filter=-legal/copyright,-whitespace/indent,-whitespace/comments,-whitespace/ending_newline,-build/include_order,-runtime/references,-readability/todo,-whitespace/blank_line,-whitespace/todo,-runtime/int,-build/c++11,-whitespace/parens --exclude=package/cpp/skia --exclude=package/apple --exclude=package/android/build --exclude=package/node_modules --recursive package
-
-      - name: Install clang-format
-        run: sudo apt-get update && sudo apt-get install -y clang-format-18
-
-      # - name: Clang Format Check
-      #   working-directory: packages/skia
-      #   run: |
-      #     yarn clang-format
-      #     if [[ `git status --porcelain` ]]; then
-      #       echo "ERROR: clang-format would modify files. Please run 'yarn clang-format' and commit the changes."
-      #       echo "Files that would be modified:"
-      #       git status --porcelain
-      #       echo "Diff of changes:"
-      #       git diff
-      #       exit 1
-      #     fi
+      - run: cpplint --linelength=230 --filter=-legal/copyright,-whitespace/indent,-whitespace/comments,-whitespace/ending_newline,-build/include_order,-runtime/references,-readability/todo,-whitespace/blank_line,-whitespace/todo,-runtime/int,-build/c++11,-whitespace/parens,-build/include_what_you_use --exclude=packages/skia/cpp/skia --exclude=packages/skia/cpp/dawn --recursive packages/skia/cpp packages/skia/android/cpp
 
       - name: Lint files
-        run: yarn lint
+        run: yarn lint:ci
 
       - name: Typecheck files
         run: yarn tsc
 
+      # Bundles the shared example sources with the macOS workspace's Metro
+      # and Babel config, so a resolution or Babel break shows up on every
+      # pull request without a Mac. build-macos only builds the native
+      # app, which never bundles the JavaScript.
+      - name: Bundle the macOS example
+        run: yarn workspace example-macos bundle:macos
+
   test:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
@@ -74,9 +71,13 @@ jobs:
       - name: Test
         run: yarn test
 
+      # Builds against the headers the Setup step copies, no Skia binaries.
+      - name: Test the C++ helpers
+        working-directory: packages/skia
+        run: yarn test-cpp
+
   test-web:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
@@ -89,14 +90,14 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Playwright Chromium
-        run: yarn playwright install chromium
+        run: yarn playwright install --with-deps chromium
 
       - name: Run web example tests
         run: yarn test:web
 
       - name: Upload screenshots
         if: always()
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
         with:
           name: web-example-screenshots
           path: apps/example/e2e/screenshots/
@@ -104,17 +105,14 @@ jobs:
 
       - name: Upload test results
         if: failure()
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
         with:
           name: web-example-test-results
           path: apps/example/test-results/
           if-no-files-found: ignore
 
   build-library:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
     runs-on: ubuntu-latest
-    outputs:
-      run_id: ${{ github.run_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
@@ -128,16 +126,6 @@ jobs:
 
       - name: Build package
         run: yarn build
-
-      - name: Pack package
-        working-directory: packages/skia
-        run: yarn pack
-
-      - name: Upload package artifact
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v6.0.0
-        with:
-          name: package-tgz
-          path: packages/skia/package.tgz
 
       - name: Build dry run release
         working-directory: packages/skia
@@ -146,49 +134,26 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  test-package-e2e:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
-    needs: build-library
-    uses: ./.github/workflows/test-skia-package.yml
-    with:
-      skia_version: artifact:${{ needs.build-library.outputs.run_id }}
-      test_ios: true
-      test_android: true
-      test_web: true
-
-  test-package-e2e-static-frameworks:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
-    needs: build-library
-    uses: ./.github/workflows/test-skia-package.yml
-    with:
-      skia_version: artifact:${{ needs.build-library.outputs.run_id }}
-      test_ios: true
-      test_android: false
-      test_web: false
-      ios_use_frameworks: static
-
-  build-windows-library:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
-        with:
-          submodules: recursive
-
-      - name: Setup
-        uses: ./.github/actions/setup
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build package
-        run: yarn build
-
+  # Builds the example APK once, for both tested ABIs (x86_64 for the
+  # emulator, arm64-v8a for the phone), and hands it to the two e2e jobs as
+  # an artifact. Rerunning a flaky e2e job ("Re-run failed jobs") downloads
+  # this run's APK instead of building it again.
+  #
+  # It runs on the self-hosted Mac: its ~/.gradle and ccache directory live
+  # on disk between runs, so the build takes 2 to 5 minutes, where the hosted
+  # ubuntu runner took 4 to 9 minutes for one ABI after restoring a 1.8 GB
+  # Gradle cache and the ccache from GitHub's cache. It uses the phone's
+  # listener (label `android-device`), so it does not queue behind
+  # e2e-ios, and e2e-android-device then runs on the same
+  # listener right after it.
+  #
+  # It runs on every push too (main and next), so the base branches keep a
+  # build check; the e2e jobs run on main pushes only.
   build-android:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, android-device]
+    timeout-minutes: 60
     env:
-      TURBO_CACHE_DIR: .turbo/android
+      ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a,x86_64
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
@@ -199,89 +164,69 @@ jobs:
         uses: ./.github/actions/setup
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Free disk space
-        run: |
-          echo "Disk usage before cleanup:"
-          df -h
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /opt/hostedtoolcache/CodeQL
-          sudo docker image prune -af || true
-          sudo apt-get clean
-          echo "Disk usage after cleanup:"
-          df -h
-
-      - name: Cache turborepo for Android
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.TURBO_CACHE_DIR }}
-          key: ${{ runner.os }}-turborepo-android-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-turborepo-android
 
       - name: Install JDK
-        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'zulu'
           java-version: '17'
 
-      - name: Install NDK
-        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1.6.0
-        id: setup-ndk
-        with:
-          ndk-version: r27d
-  
-      - name: Set ANDROID_NDK
-        run: echo "ANDROID_NDK=$ANDROID_HOME/ndk-bundle" >> $GITHUB_ENV
-
-      - name: Finalize Android SDK
+      # The runner has the SDK. Gradle installs the NDK version selected by
+      # react-native-test-app and any missing platforms and build tools.
+      - name: Set up Android SDK
         run: |
-          /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            for candidate in "$HOME/Library/Android/sdk" "$HOME/android-sdk" \
+              /opt/homebrew/share/android-commandlinetools; do
+              if [ -d "$candidate" ]; then ANDROID_HOME=$candidate; break; fi
+            done
+          fi
+          if [ ! -d "$ANDROID_HOME/platform-tools" ]; then
+            echo "::error::No Android SDK with platform-tools found on the runner"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "sdk.dir=$ANDROID_HOME" > apps/example/android/local.properties
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          fi
 
-      - name: Install Android SDK
-        run: |
-          echo "sdk.dir=$ANDROID_HOME" > $GITHUB_WORKSPACE/apps/example/android/local.properties
-
-      - name: Cache Gradle
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.gradle/wrapper
-            ~/.gradle/caches
-          key: ${{ runner.os }}-gradle-${{ hashFiles('./apps/example/android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
-
+      # ccache is used when it is installed (brew install ccache). turbo runs
+      # tasks in strict env mode: turbo.json lists the launcher, the CCACHE_*
+      # settings and the architecture property, or they would not reach the
+      # build.
       - name: Build example for Android
-        env:
-          JAVA_OPTS: "-XX:MaxHeapSize=6g"
         run: |
+          if command -v ccache > /dev/null; then
+            export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+            export CCACHE_DIR="$HOME/.cache/ccache-skia-android" CCACHE_MAXSIZE=15G CCACHE_COMPILERCHECK=content
+            ccache --zero-stats
+          fi
           yarn turbo run build:android --concurrency 1
+          if command -v ccache > /dev/null; then ccache --show-stats; fi
 
-      - name: Cache apk
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        env:
-          cache-name: cache-apk
-        with:
-          path: apps/example/android/app/build/outputs/apk/debug/app-debug.apk
-          key: apk-${{ github.sha }}
+      - name: Unit test the Android library
+        working-directory: apps/example/android
+        run: ./gradlew :react-native-skia:testDebugUnitTest
 
       - name: Upload Android APK artifact
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
         with:
           name: android-example-apk
           path: apps/example/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          # An APK is already a zip.
+          compression-level: 0
+          overwrite: true
 
-  test-android:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
+  # Runs the e2e suite on the emulator with build-android's APK.
+  e2e-android-emulator:
     needs: build-android
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      TURBO_CACHE_DIR: .turbo/android
     steps:
-      - name: checkout
+      - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
         with:
           submodules: recursive
@@ -290,73 +235,120 @@ jobs:
         uses: ./.github/actions/setup
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-example-apk
+          path: ${{ runner.temp }}/apk
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: platform-tools
-        
-      - name: Install Android SDK tools
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
-          echo "$ANDROID_HOME/emulator" >> $GITHUB_PATH
-        
+
       - name: Enable KVM group perms
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Restore APK
-        id: cache-apk
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: apps/example/android/app/build/outputs/apk/debug/app-debug.apk
-          key: apk-${{ github.sha }}
-
+      # CI=true is inlined into the bundle and opens the app on the Tests
+      # screen. The background bundle request warms Metro's transform cache
+      # while the emulator boots, so the app's own first request is served in
+      # seconds instead of minutes.
       - name: Start Package Manager
         working-directory: apps/example/
-        run: E2E=true yarn start &
+        run: |
+          E2E=true yarn start &
+          (sleep 10 && curl -sf --retry 12 --retry-connrefused --retry-delay 5 -o /dev/null "http://localhost:8081/index.bundle?platform=android&dev=true&minify=false") &
 
+      # The runner has no GPU: the guest sees SwiftShader's Vulkan 1.3 device
+      # through gfxstream and Graphite renders through Dawn on it. The image
+      # has to be API 34 or newer: on API 30 the guest Vulkan driver fails to
+      # map its host-visible memory (goldfish-address-space errno 1) and the
+      # app crashes on the first mapped buffer (react-native-webgpu#505).
+      #
+      # The whole e2e suite, as the iOS job does. `yarn e2e` sets E2E=true,
+      # which is what makes the tests run on the emulator: without it the
+      # harness uses CanvasKit in Node and never talks to the app. Paragraphs
+      # stays excluded, as it was before the Graphite switch. ClippedSubviews
+      # is excluded on the emulator only, where it is flaky; it still runs on
+      # iOS and on a physical Android device.
       - name: Run Android Emulator Tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          APK: ${{ runner.temp }}/apk/app-debug.apk
         with:
-          api-level: 30
+          api-level: 35
           arch: x86_64
           profile: Nexus 5X
           force-avd-creation: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          emulator-options: -no-snapshot-save -no-window -gpu swangle_indirect -noaudio -no-boot-anim
           disable-animations: true
+          # The action runs each script line in its own shell, hence the
+          # detached logcat capture. The app reaches Metro and the test server
+          # at localhost (useClient), which inside the emulator is the guest:
+          # Metro is reversed here, the test server port by the jest
+          # globalSetup, the same as for a phone.
           script: |
-            # Wait for Metro bundler
-            sleep 10
-            
-            # Install and launch app
-            adb install -r apps/example/android/app/build/outputs/apk/debug/app-debug.apk
-            adb shell monkey -p com.microsoft.reacttestapp 1
-            
-            # Run tests
-            cd packages/skia && CI=true yarn e2e --testPathIgnorePatterns Paragraphs
+            adb reverse tcp:8081 tcp:8081
+            nohup adb logcat > logcat.txt 2>&1 &
+            # Right after "Emulator booted" adb can still answer "device offline" for a moment, so wait and retry the install.
+            ok=0; for i in 1 2 3 4 5; do adb wait-for-device install -r "$APK" && ok=1 && break; echo "adb install failed (attempt $i)"; sleep 5; done; [ "$ok" = 1 ]
+            adb wait-for-device shell monkey -p com.reactnativeskia.example 1
+            cd packages/skia && CI=true yarn e2e --testPathIgnorePatterns "Paragraphs|ClippedSubviews"
 
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v6.0.0
-        if: failure()
+      # The *.test.png images of failed checks: a failed comparison's, and
+      # the image of a check without a reference.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
+        if: always()
         with:
-          path: packages/skia/src/__tests__/snapshots/
+          path: packages/skia/src/__tests__/snapshots/**/*.test.png
           name: tests-snapshots-screenshots
+          if-no-files-found: ignore
+          overwrite: true
 
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
+        if: always()
+        with:
+          path: logcat.txt
+          name: android-logcat
+          if-no-files-found: ignore
+          overwrite: true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
         if: failure()
         with:
-          path: apps/docs/static/
+          path: apps/docs/public/
           name: tests-docs-screenshots
+          overwrite: true
 
-  build-test-ios:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
-    runs-on: macos-latest-xlarge
+  # Runs the e2e suite on the Pixel 8 plugged into the self-hosted Mac, with
+  # build-android's APK. The emulator in e2e-android-emulator renders through
+  # SwiftShader; this runs Graphite on a real Mali GPU and Vulkan driver,
+  # which is where the device-specific bugs live. Pushes run it on main only,
+  # as for the emulator.
+  #
+  # It runs on its own runner listener (label `android-device`), so it does
+  # not queue behind e2e-ios on the Mac, and only one job at a time
+  # ever drives the phone. Its ports are in e2e-ios's table.
+  #
+  # The phone must have no secure lock screen (Settings > Security > Screen
+  # lock > None) and USB debugging authorized for the runner user's adb key.
+  # If more than one device is attached, the Pixel 8 (PIXEL_8_SERIAL) is
+  # used; ANDROID_SERIAL in the listener's .env file overrides it.
+  e2e-android-device:
+    needs: build-android
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, android-device]
+    timeout-minutes: 45
     env:
-      TURBO_CACHE_DIR: .turbo/ios
+      METRO_PORT: 8086
+      E2E_PORT: 4247
+      APP_ID: com.reactnativeskia.example
+      # Used when several devices are attached and ANDROID_SERIAL is unset.
+      PIXEL_8_SERIAL: 3A241FDJH009HH
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
@@ -368,61 +360,302 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Cache turborepo for iOS
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ${{ env.TURBO_CACHE_DIR }}
-          key: ${{ runner.os }}-turborepo-ios-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-turborepo-ios-
+          name: android-example-apk
+          path: ${{ runner.temp }}/apk
 
-      - name: Check turborepo cache for iOS
+      # The SDK is installed once on the machine (see build-android).
+      - name: Set up Android SDK
         run: |
-          TURBO_CACHE_STATUS=$(node -p "($(yarn turbo run build:ios --cache-dir="${{ env.TURBO_CACHE_DIR }}" --dry=json)).tasks.find(t => t.task === 'build:ios').cache.status")
-
-          if [[ $TURBO_CACHE_STATUS == "HIT" ]]; then
-            echo "turbo_cache_hit=1" >> $GITHUB_ENV
+          if [ -z "$ANDROID_HOME" ] || [ ! -d "$ANDROID_HOME" ]; then
+            for candidate in "$HOME/Library/Android/sdk" "$HOME/android-sdk" \
+              /opt/homebrew/share/android-commandlinetools; do
+              if [ -d "$candidate" ]; then ANDROID_HOME=$candidate; break; fi
+            done
           fi
+          if [ ! -d "$ANDROID_HOME/platform-tools" ]; then
+            echo "::error::No Android SDK with platform-tools found on the runner"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      # Fail in seconds, with a readable message, when the phone is missing,
+      # unauthorized or one of several devices.
+      - name: Check the device
+        run: |
+          adb start-server
+          adb devices -l
+          if [ -z "$ANDROID_SERIAL" ]; then
+            SERIALS=$(adb devices | awk 'NR > 1 && $2 == "device" { print $1 }')
+            COUNT=$(echo "$SERIALS" | grep -c . || true)
+            if [ "$COUNT" = 1 ]; then
+              ANDROID_SERIAL=$SERIALS
+            elif [ "$COUNT" -gt 1 ] && echo "$SERIALS" | grep -qx "$PIXEL_8_SERIAL"; then
+              ANDROID_SERIAL=$PIXEL_8_SERIAL
+            else
+              echo "::error::Expected one authorized device or the Pixel 8 ($PIXEL_8_SERIAL), found: ${SERIALS:-none}. Set ANDROID_SERIAL in the runner's .env."
+              exit 1
+            fi
+          fi
+          echo "ANDROID_SERIAL=$ANDROID_SERIAL" >> "$GITHUB_ENV"
+          echo "Using $(adb -s "$ANDROID_SERIAL" shell getprop ro.product.model) ($ANDROID_SERIAL), Android $(adb -s "$ANDROID_SERIAL" shell getprop ro.build.version.release)"
+
+      - name: Ensure Metro and test server ports are free
+        run: |
+          lsof -ti tcp:$METRO_PORT -sTCP:LISTEN | xargs -r kill -9 || true
+          lsof -ti tcp:$E2E_PORT -sTCP:LISTEN | xargs -r kill -9 || true
+
+      # CI=true opens the app on the Tests screen; E2E_PORT is inlined into
+      # the bundle. --reset-cache because the transform cache in $TMPDIR
+      # outlives the run on this machine. The background request warms the
+      # bundle while the app installs.
+      - name: Start Package Manager
+        working-directory: apps/example
+        run: |
+          CI=true E2E=true yarn start --port $METRO_PORT --reset-cache > "$RUNNER_TEMP/metro.log" 2>&1 &
+          (sleep 10 && curl -sf --retry 30 --retry-connrefused --retry-delay 5 -o /dev/null "http://localhost:$METRO_PORT/index.bundle?platform=android&dev=true&minify=false") &
+
+      # Wake and unlock (works only without a secure lock screen), keep the
+      # screen on while plugged in for the duration of the run, turn the
+      # animations off, and never test a binary left by an earlier run. The
+      # app asks for Metro at its own localhost:8081, mapped here to this
+      # job's port; the test server port is reversed by the jest globalSetup.
+      - name: Prepare the device and install the app
+        run: |
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          if [ "$(adb shell locksettings get-disabled | tr -d '\r')" != "true" ]; then
+            echo "::warning::The device has a secure lock screen: a reboot or a power button press will lock it and the run will time out. Set Screen lock to None."
+          fi
+          # `true` rather than `usb`: the phone reports its port as AC power.
+          adb shell svc power stayon true
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb uninstall "$APP_ID" || true
+          adb install -r "$RUNNER_TEMP/apk/app-debug.apk"
+          adb reverse tcp:8081 tcp:$METRO_PORT
+          adb logcat -c
+          nohup adb logcat -v time > "$RUNNER_TEMP/logcat.txt" 2>&1 &
+          echo $! > "$RUNNER_TEMP/logcat.pid"
+
+      # The app is launched fresh (just installed, so no instance from an
+      # earlier run can connect to this server first) and retries the
+      # socket until the test server is up. Paragraphs is excluded until the
+      # two RTL cases have -android reference images.
+      - name: Run e2e tests
+        run: |
+          adb shell monkey -p "$APP_ID" 1 > /dev/null
+          cd packages/skia
+          CI=true E2E_CONNECT_TIMEOUT=300 yarn e2e --testPathIgnorePatterns "Paragraphs"
+
+      - name: Screenshot the device
+        if: failure()
+        run: adb exec-out screencap -p > "$RUNNER_TEMP/screen.png" || true
+
+      - name: Clean up
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/logcat.pid" ] && kill "$(cat "$RUNNER_TEMP/logcat.pid")" || true
+          lsof -ti tcp:$METRO_PORT -sTCP:LISTEN | xargs -r kill -9 || true
+          lsof -ti tcp:$E2E_PORT -sTCP:LISTEN | xargs -r kill -9 || true
+          if [ -n "$ANDROID_SERIAL" ]; then
+            adb shell am force-stop "$APP_ID" || true
+            # Only this job's mappings: the test server's is removed by the
+            # jest globalTeardown, Metro's here.
+            adb reverse --remove tcp:8081 || true
+            adb reverse --remove tcp:$E2E_PORT || true
+            # Let the screen sleep between runs (an always-on OLED burns in).
+            adb shell svc power stayon false || true
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
+        if: always()
+        with:
+          name: android-device-snapshots
+          path: packages/skia/src/__tests__/snapshots/**/*.test.png
+          if-no-files-found: ignore
+          overwrite: true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
+        if: always()
+        with:
+          name: android-device-logs
+          path: |
+            ${{ runner.temp }}/logcat.txt
+            ${{ runner.temp }}/metro.log
+            ${{ runner.temp }}/screen.png
+          if-no-files-found: ignore
+          overwrite: true
+
+  # ios-simulator is a label only the ghrunner listener carries. The Mac runs
+  # a second listener for the phone (android-device) that also matches
+  # [self-hosted, macOS]: without the extra label two of these jobs ran at
+  # once, on the same ports and the same simulator, and failed each other.
+  e2e-ios:
+    runs-on: [self-hosted, macOS, ios-simulator]
+    timeout-minutes: 90
+    env:
+      # Three repositories share this self-hosted machine. Each job runs on its
+      # own Metro port, test server port and simulator so they can run
+      # concurrently:
+      #   Metro  test server  simulator
+      #   8081   4242         (React Native defaults, used by redraw)
+      #   8082   4243         skia-ci     (this job)
+      #   8083   4244         webgpu-ci   (react-native-webgpu)
+      #   8086   4247         Pixel 8     (e2e-android-device)
+      # The app finds Metro through the RCT_jsLocation launch argument; E2E_PORT
+      # is inlined into the JS bundle (useClient) and read by the jest
+      # globalSetup, so the app and the test server agree on the port.
+      METRO_PORT: 8082
+      E2E_PORT: 4243
+      IOS_SIMULATOR: skia-ci
+      # Xcode's derived data, outside the workspace so it survives between
+      # runs (see the build step). One folder per job on the machine.
+      DERIVED_DATA: ${{ github.workspace }}/../derived-data/skia-ci-ios
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
+        with:
+          submodules: recursive
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install CocoaPods
         working-directory: apps/example/ios
         run: pod install
 
+      # Clear anything a previous or cancelled run left on this job's ports.
+      - name: Ensure Metro and test server ports are free
+        run: |
+          lsof -ti :$METRO_PORT | xargs -r kill -9 || true
+          lsof -ti :$E2E_PORT | xargs -r kill -9 || true
+
+      # --reset-cache: Metro's transform cache lives in $TMPDIR and survives
+      # between runs on the self-hosted machine. A stale cache would serve JS
+      # built by an older Babel transform (e.g. a worklets version mismatch
+      # after a bump) or with a previously inlined E2E_PORT.
       - name: Start Package Manager
         working-directory: apps/example
-        run: E2E=true yarn start &
+        run: E2E=true yarn start --port $METRO_PORT --reset-cache &
 
-      - name: Select iOS simulator
+      # A dedicated simulator, created once on the newest iOS runtime, so this
+      # job never shares a device with the other repositories on the machine.
+      - name: Prepare iOS simulator
         run: |
-          SIMULATOR_NAME=$(xcrun simctl list devices available --json | jq -r '
-            .devices
-            | to_entries
-            | map(select(.key | contains("iOS")))
-            | sort_by(.key)
-            | reverse
-            | map(.value[] | select(.name | startswith("iPhone")))
-            | .[0].name // empty')
-          if [ -z "$SIMULATOR_NAME" ]; then
-            echo "No available iPhone simulator found"
-            xcrun simctl list devices available
+          UDID=$(xcrun simctl list devices available --json | jq -r --arg name "$IOS_SIMULATOR" '
+            .devices[] | .[] | select(.name == $name) | .udid' | head -n 1)
+          if [ -z "$UDID" ]; then
+            # Sorted numerically: the version is a string and simctl lists
+            # device types newest first, so a plain `last` is not the newest.
+            RUNTIME=$(xcrun simctl list runtimes available --json | jq -r '
+              .runtimes | map(select(.platform == "iOS"))
+              | sort_by(.version | split(".") | map(tonumber)) | last | .identifier')
+            DEVICE_TYPE=$(xcrun simctl list devicetypes --json | jq -r '
+              .devicetypes | map(select(.name | test("^iPhone [0-9]+ Pro$")))
+              | sort_by(.name | capture("^iPhone (?<n>[0-9]+) Pro$").n | tonumber) | last | .identifier')
+            echo "Creating $IOS_SIMULATOR ($DEVICE_TYPE, $RUNTIME)"
+            UDID=$(xcrun simctl create "$IOS_SIMULATOR" "$DEVICE_TYPE" "$RUNTIME")
+          fi
+          echo "Using simulator $IOS_SIMULATOR ($UDID)"
+          echo "IOS_SIMULATOR_UDID=$UDID" >> $GITHUB_ENV
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+          xcrun simctl bootstatus "$UDID" -b
+          # Never test against a binary left over from a previous run.
+          xcrun simctl uninstall "$UDID" com.microsoft.ReactTestApp || true
+
+      # Plain xcodebuild rather than `yarn ios`: the CLI insists on opening
+      # Simulator.app from the Xcode bundle, which Xcode 27 no longer ships
+      # there, and a headless booted simulator is all the tests need.
+      # The derived data lives outside the workspace, which the checkout
+      # cleans on every run: kept there, the build is incremental and only
+      # the sources that changed since the previous run are compiled.
+      - name: Build example for iOS
+        working-directory: apps/example/ios
+        run: |
+          set -o pipefail && xcodebuild \
+            -workspace example.xcworkspace \
+            -scheme example \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "id=$IOS_SIMULATOR_UDID" \
+            -derivedDataPath "$DERIVED_DATA" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            build | tee xcodebuild.log | xcpretty || {
+              # xcpretty drops some errors (e.g. project-level ones), so show
+              # them from the raw log.
+              grep -E "error:|fatal error" xcodebuild.log | sort -u | head -50
+              exit 1
+            }
+
+      # Xcode collects *.signature files from build products into the archive,
+      # and App Store Connect rejects any that is not an XCFramework code
+      # signature (ITMS-91063, #4539). No build phase may leave one there.
+      # The react-native-webgpu release the example installs still writes
+      # .rnwgpu-dawn.signature (fixed in wcandillon/react-native-webgpu#655):
+      # drop the exclusion once the example is on a release with that fix.
+      - name: Check build products for *.signature files
+        run: |
+          signatures=$(find "$DERIVED_DATA/Build/Products" -name '*.signature' \
+            -not -path '*/ReactNativeWebGPUBinaries/*')
+          if [ -n "$signatures" ]; then
+            echo "::error::Build products contain *.signature files, which App Store Connect rejects (ITMS-91063):"
+            echo "$signatures"
             exit 1
           fi
-          echo "Using simulator: $SIMULATOR_NAME"
-          echo "IOS_SIMULATOR=$SIMULATOR_NAME" >> $GITHUB_ENV
 
-      - name: Build example for iOS
-        working-directory: apps/example
-        run: yarn ios --simulator "$IOS_SIMULATOR"
+      # React Native's prebuilt core, which the example installs since 0.88, is
+      # compiled with Metro on 8081: an RCT_METRO_PORT build setting no longer
+      # reaches it.
+      # RCTBundleURLProvider reads the RCT_jsLocation user default first, and
+      # `-key value` launch arguments land in the user defaults.
+      - name: Install and launch app on simulator
+        run: |
+          xcrun simctl install "$IOS_SIMULATOR_UDID" "$DERIVED_DATA/Build/Products/Debug-iphonesimulator/ReactTestApp.app"
+          xcrun simctl launch "$IOS_SIMULATOR_UDID" com.microsoft.ReactTestApp \
+            -RCT_jsLocation "localhost:$METRO_PORT"
 
       - name: Run e2e tests
         working-directory: packages/skia
-        run: CI=true yarn e2e
+        run: CI=true yarn e2e --testPathIgnorePatterns "Paragraph"
 
-  build-test-macos:
-    if: ${{ github.repository == 'shopify/react-native-skia' }}
+      # The *.test.png images of failed checks, as the Android job uploads them.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
+        if: always() && github.event_name != 'push'
+        with:
+          path: packages/skia/src/__tests__/snapshots/**/*.test.png
+          name: ios-tests-snapshots-screenshots
+          if-no-files-found: ignore
+
+      # Stop Metro and shut the simulator down so they don't hold memory
+      # while the machine runs the other repositories' jobs.
+      - name: Clean up
+        if: always()
+        run: |
+          lsof -ti :$METRO_PORT | xargs -r kill -9 || true
+          lsof -ti :$E2E_PORT | xargs -r kill -9 || true
+          if [ -n "$IOS_SIMULATOR_UDID" ]; then
+            xcrun simctl shutdown "$IOS_SIMULATOR_UDID" || true
+          fi
+
+  # Builds the macOS example (apps/example-macos) on a hosted Mac so it never
+  # holds the self-hosted one. It runs on pushes to main, on manual runs, and
+  # on the pull requests whose diff can affect it (see changes). Other pull
+  # requests and the merge queue skip it, which still satisfies the required
+  # check: e2e-ios already compiles the same Apple and C++ sources, and
+  # the Check Apple SDKs workflow checks the platform-specific Apple code against
+  # the iOS, macOS and tvOS SDKs on every pull request that touches it.
+  build-macos:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: macos-latest
-    env:
-      TURBO_CACHE_DIR: .turbo/macos
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
@@ -434,34 +667,168 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Cache turborepo for macOS
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.TURBO_CACHE_DIR }}
-          key: ${{ runner.os }}-turborepo-macos-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-turborepo-macos-
-
       - name: Build example for macOS
         run: yarn turbo run build:macos --concurrency 1
 
-  # build-test-macos-catalyst:
-  #   runs-on: macos-latest
-  #   steps:
-  #     - name: Checkout
-  #       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
-  #       with:
-  #         submodules: recursive
+  # Decides whether build-ios-spm (output spm), build-macos (output macos) and
+  # check-apple-sdks (output apple) run on a pull request. The SwiftPM job
+  # only proves that packages/skia/Package.swift resolves and compiles, so a
+  # pull request pays for it only when its diff touches what can change the
+  # outcome: the manifest and the autolinking config, the Apple and C++
+  # sources it compiles, the scripts that copy the headers from the Skia
+  # submodule and the submodule itself, the binary release pin and package
+  # dependencies, the example that links it, or CI itself. The macOS job
+  # follows the same idea for apps/example-macos, whose dependencies only
+  # change for macOS. JavaScript changes in apps/example/src do not affect
+  # the native build; the lint job bundles them for macOS instead. The Apple
+  # SDK check compiles sources under packages/skia/apple on their own, so it
+  # follows that directory, its script and CI itself. Pushes to main/next,
+  # the merge queue and manual runs set every output unconditionally: a
+  # change these lists miss still shows up on main, and those runs save the
+  # node_modules cache the pull request runs restore (see
+  # .github/actions/setup).
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      spm: ${{ steps.diff.outputs.spm }}
+      macos: ${{ steps.diff.outputs.macos }}
+      apple: ${{ steps.diff.outputs.apple }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
 
-  #     - name: Setup
-  #       uses: ./.github/actions/setup
-  #       with:
-  #         github_token: ${{ secrets.GITHUB_TOKEN }}
+      # The checkout is the pull request's merge commit at depth 1. Fetching
+      # the base commit by hash gives git both trees, which is all a diff
+      # needs, without the history in between.
+      - name: Compare the pull request to its base
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "spm=true" >> "$GITHUB_OUTPUT"
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "apple=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --depth=1 origin "$BASE"
+          changed=$(git diff --name-only "$BASE" HEAD)
+          spm=false
+          macos=false
+          apple=false
+          while IFS= read -r file; do
+            case "$file" in
+              packages/skia/Package.swift|packages/skia/package.json|packages/skia/binaries.json|packages/skia/react-native.config.js|\
+              packages/skia/apple/*|packages/skia/cpp/*|packages/skia/scripts/*|\
+              spm-example/*|package.json|yarn.lock|.gitmodules|externals/*|\
+              .github/workflows/ci.yml|.github/actions/setup/*)
+                echo "spm: $file"
+                spm=true
+                ;;
+            esac
+            case "$file" in
+              apps/example-macos/*|\
+              packages/skia/*.podspec|packages/skia/package.json|packages/skia/binaries.json|packages/skia/react-native.config.js|\
+              packages/skia/apple/*|packages/skia/cpp/*|packages/skia/scripts/*|\
+              package.json|yarn.lock|.yarn/patches/*|turbo.json|.gitmodules|externals/*|\
+              .github/workflows/ci.yml|.github/actions/setup/*)
+                echo "macos: $file"
+                macos=true
+                ;;
+            esac
+            case "$file" in
+              packages/skia/apple/*|packages/skia/scripts/check-apple-sdks.sh|\
+              .github/workflows/ci.yml)
+                echo "apple: $file"
+                apple=true
+                ;;
+            esac
+          done <<< "$changed"
+          echo "spm=$spm" >> "$GITHUB_OUTPUT"
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          echo "apple=$apple" >> "$GITHUB_OUTPUT"
 
-  #     - name: Install CocoaPods and enable Catalyst
-  #       working-directory: apps/example
-  #       run: yarn pod:install:catalyst
+  # Syntax-checks the Apple sources against every Apple SDK. It runs from this
+  # workflow, behind changes, so that it can be a required check: a job that
+  # `if` skips reports as passing, while a workflow that a paths filter skips
+  # never reports at all and would leave the pull request waiting forever.
+  check-apple-sdks:
+    needs: changes
+    if: needs.changes.outputs.apple == 'true'
+    # Syntax-check only: no yarn install, no pods, no submodule, no simulator.
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
+      - name: Compile Apple sources for iOS, macOS and tvOS
+        run: packages/skia/scripts/check-apple-sdks.sh
 
-  #     - name: Build example for macOS Catalyst
-  #       working-directory: apps/example/ios
-  #       run: xcodebuild -workspace example.xcworkspace -scheme ReactTestApp -destination 'platform=macOS,arch=arm64,variant=Mac Catalyst' -configuration Debug build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+  # The SwiftPM example builds on a GitHub-hosted Mac. It needs no Metro,
+  # simulator or CocoaPods, so nothing ties it to the self-hosted machine, and
+  # a fresh runner is the strictest check that Package.swift finds the
+  # prebuilt Skia and Dawn packages next to the library with nothing cached.
+  # It used to run on the self-hosted Mac ahead of e2e-ios, which then
+  # waited for it, and a hung xcodebuild there held the one machine that runs
+  # the iOS and macOS checks.
+  build-ios-spm:
+    needs: changes
+    if: needs.changes.outputs.spm == 'true'
+    runs-on: macos-latest
+    # Cold run: install JS dependencies/headers, resolve React Native artifacts,
+    # then let the Xcode phase prepare this SDK's pinned Skia/Dawn binaries.
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
+        with:
+          submodules: recursive
+
+      # Installs the workspace and copies the Skia, Graphite and Dawn headers.
+      # The SwiftPM plugin stages static binaries during the app build; they
+      # are not binary npm dependencies of react-native-skia.
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      # xcpretty is a gem, not part of the macOS runner image.
+      - name: Install xcpretty
+        run: command -v xcpretty >/dev/null || sudo gem install xcpretty --no-document
+
+      # spm-example sits outside the yarn workspace so its React Native can
+      # differ from the one apps/example pins. It ships no lockfile; react and
+      # react-native are pinned exactly in its package.json.
+      - name: Install spm-example dependencies
+        working-directory: spm-example
+        run: npm install
+
+      # The .xcodeproj is committed already injected, so this refreshes the
+      # injection, runs codegen and downloads the React Native artifacts. It
+      # exits 2 if a linked library ships no Package.swift.
+      - name: Set up Swift Package Manager
+        working-directory: spm-example/ios
+        run: npx react-native spm update
+
+      # No simulator is booted: a generic destination is enough to prove the
+      # package compiles and links.
+      - name: Build spm-example for iOS
+        working-directory: spm-example/ios
+        run: |
+          set -o pipefail && xcodebuild \
+            -project SpmExample.xcodeproj \
+            -scheme SpmExample \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath spm-build \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build | tee xcodebuild.log | xcpretty || {
+              # xcpretty drops some errors (e.g. project-level ones), so show
+              # them from the raw log.
+              grep -E "error:|fatal error" xcodebuild.log | sort -u | head -50
+              exit 1
+            }

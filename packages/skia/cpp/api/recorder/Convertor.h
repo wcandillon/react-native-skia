@@ -1,8 +1,16 @@
 #pragma once
 
+#include <algorithm>
+#include <concepts>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -10,37 +18,386 @@
 #include <include/core/SkPaint.h>
 #include <include/core/SkPathEffect.h>
 #include <include/core/SkPoint.h>
+#include <include/effects/Sk1DPathEffect.h>
 #include <include/effects/SkRuntimeEffect.h>
 #include <modules/skparagraph/include/Paragraph.h>
 #include <modules/skparagraph/include/ParagraphBuilder.h>
 #include <modules/skparagraph/include/ParagraphStyle.h>
 
 #include "../CustomBlendModes.h"
+#include "api/JsiSkFont.h"
+#include "api/JsiSkImage.h"
+#include "api/JsiSkImageFilter.h"
+#include "api/JsiSkMatrix.h"
+#include "api/JsiSkPaint.h"
+#include "api/JsiSkParagraph.h"
+#include "api/JsiSkPicture.h"
+#include "api/JsiSkPoint.h"
+#include "api/JsiSkRSXform.h"
+#include "api/JsiSkRuntimeEffect.h"
+#include "api/JsiSkSVG.h"
+#include "api/JsiSkSkottie.h"
+#include "api/JsiSkTextBlob.h"
 #include "api/third_party/CSSColorParser.h"
 
 #include "DataTypes.h"
+#include "PropTypes.h"
+#include "RNRecordingBuilder.h"
+#include "ValueStore.h"
+#include "Values.h"
 
 #include <jsi/jsi.h>
 
 namespace RNSkia {
 
-struct Radius {
-  float rX;
-  float rY;
+// Property value getter declarations
+template <typename T>
+T getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value);
+
+/**
+ * Converts the value read from a shared value and writes it into the cell of
+ * a value block: the words of a numeric value, a new object bound to the slot
+ * otherwise. A plain function per value type, so that binding a property
+ * takes a table entry and an update creates no closure.
+ */
+using ValueWriter = bool (*)(jsi::Runtime &runtime, const jsi::Value &value,
+                             ValueBlock &values, int32_t cell, bool isWritten);
+
+/**
+ * Whether two values of a type can be compared: with ==, where the type and,
+ * for a container, its elements have one (the == of a container is declared
+ * whatever its elements are).
+ */
+template <typename T>
+concept HasEquality = requires(const T &a, const T &b) {
+  { a == b } -> std::convertible_to<bool>;
+};
+template <typename T>
+struct IsComparable : std::bool_constant<HasEquality<T>> {};
+template <typename T> struct IsComparable<std::vector<T>> : IsComparable<T> {};
+template <typename T>
+struct IsComparable<std::optional<T>> : IsComparable<T> {};
+template <typename... T>
+struct IsComparable<std::variant<T...>> : std::conjunction<IsComparable<T>...> {
 };
 
-using ConversionFunction =
-    std::function<void(jsi::Runtime &runtime, const jsi::Object &object)>;
-using Variables = std::map<std::string, std::vector<ConversionFunction>>;
+/** Whether a value changed; true for the types that cannot tell. */
+template <typename T> bool differs(const T &previous, const T &next) {
+  if constexpr (IsComparable<T>::value) {
+    return !(previous == next);
+  } else {
+    return true;
+  }
+}
 
-using Patch = std::array<SkPoint, 12>;
-
-struct GlyphData {
-  std::vector<SkGlyphID> glyphIds;
-  std::vector<SkPoint> positions;
+template <typename T> struct OptionalOf {
+  static constexpr bool value = false;
+};
+template <typename T> struct OptionalOf<std::optional<T>> {
+  static constexpr bool value = true;
+  using Inner = T;
 };
 
-bool isSharedValue(jsi::Runtime &runtime, const jsi::Value &value) {
+/**
+ * The value of a shared value for a property of type T. A property that may
+ * be unset is unset by null or undefined, and any other value must be valid:
+ * a recorded prop that cannot be read is dropped (makeOptionalPropertyValue),
+ * but an update that cannot be read must fail, so that the property keeps
+ * its last valid value (see readSharedValue).
+ */
+template <typename T>
+T readAnimatedValue(jsi::Runtime &runtime, const jsi::Value &value) {
+  if constexpr (OptionalOf<T>::value) {
+    if (value.isNull() || value.isUndefined()) {
+      return std::nullopt;
+    }
+    return getPropertyValue<typename OptionalOf<T>::Inner>(runtime, value);
+  } else {
+    return getPropertyValue<T>(runtime, value);
+  }
+}
+
+/**
+ * Returns whether the value written differs from the one the cell held, for
+ * what a command derived from the previous one (see Command::derive).
+ * `isWritten` tells whether it held one.
+ */
+template <typename T>
+bool writeValue(jsi::Runtime &runtime, const jsi::Value &value,
+                ValueBlock &values, int32_t cell, bool isWritten) {
+  if constexpr (Prop<T>::kNumeric) {
+    const T converted = readAnimatedValue<T>(runtime, value);
+    const bool changed =
+        !isWritten || differs(values.template read<T>(cell), converted);
+    values.write(cell, converted);
+    return changed;
+  } else {
+    auto converted =
+        std::make_shared<const T>(readAnimatedValue<T>(runtime, value));
+    const T *previous = values.template object<T>(cell);
+    const bool changed = previous == nullptr || differs(*previous, *converted);
+    values.bind(cell, std::move(converted));
+    return changed;
+  }
+}
+
+/**
+ * The IDs a value store knows shared values by. A shared value is told by
+ * its identity, for which JSI has no hash: a WeakMap of the runtime, which
+ * JS makes and passes to each recorder (see Container.native.ts), holds the
+ * ID of every shared value seen, for as long as the shared value lives.
+ */
+class SharedValueIDs {
+public:
+  explicit SharedValueIDs(jsi::Runtime &runtime)
+      : SharedValueIDs(runtime, runtime.global()
+                                    .getPropertyAsFunction(runtime, "WeakMap")
+                                    .callAsConstructor(runtime)
+                                    .asObject(runtime)) {}
+
+  SharedValueIDs(jsi::Runtime &runtime, jsi::Object map)
+      : _map(std::move(map)), _get(_map.getPropertyAsFunction(runtime, "get")),
+        _set(_map.getPropertyAsFunction(runtime, "set")) {}
+
+  ValueStore::ValueID idOf(jsi::Runtime &runtime,
+                           const jsi::Object &sharedValue) {
+    const auto known = _get.callWithThis(runtime, _map, sharedValue);
+    if (known.isNumber()) {
+      return static_cast<ValueStore::ValueID>(known.asNumber());
+    }
+    const auto id = ValueStore::nextValueID();
+    _set.callWithThis(runtime, _map, sharedValue, static_cast<double>(id));
+    return id;
+  }
+
+private:
+  jsi::Object _map;
+  jsi::Function _get;
+  jsi::Function _set;
+};
+
+/**
+ * The shared values a recording reads, in the order they are first seen while
+ * recording.
+ *
+ * They are objects of the recording runtime, which the recording itself does
+ * not hold: it lives on in the view, on other threads, without them. They go
+ * with the JS handle on the recorder, then with the one on the display list,
+ * and only until the display list is presented or played (see
+ * JSICanvasStore::present). JS thread only.
+ */
+class SharedValues {
+public:
+  /** The IDs shared by the recordings of a canvas. Before recording. */
+  void setIDs(SharedValueIDs ids) { _ids.emplace(std::move(ids)); }
+
+  ValueStore::ValueID add(jsi::Runtime &runtime,
+                          const jsi::Object &sharedValue) {
+    if (!_ids) {
+      _ids.emplace(runtime);
+    }
+    const auto id = _ids->idOf(runtime, sharedValue);
+    if (_seen.insert(id).second) {
+      _values.push_back(jsi::Value(runtime, sharedValue).getObject(runtime));
+      _valueIDs.push_back(id);
+    }
+    return id;
+  }
+
+  /**
+   * The shared values with these IDs, in this order; this lets go of them.
+   * Those that only nodes of the last recording read are among `known`, the
+   * shared values of that one.
+   */
+  jsi::Array take(jsi::Runtime &runtime,
+                  const std::vector<ValueStore::ValueID> &order,
+                  const jsi::Array *known) {
+    std::unordered_map<ValueStore::ValueID, jsi::Value> values;
+    for (size_t i = 0; i < _values.size(); i++) {
+      values.emplace(_valueIDs[i], jsi::Value(runtime, _values[i]));
+    }
+    if (values.size() < order.size() && known != nullptr && _ids) {
+      const auto size = known->size(runtime);
+      for (size_t i = 0; i < size; i++) {
+        auto value = known->getValueAtIndex(runtime, i);
+        const auto id = _ids->idOf(runtime, value.asObject(runtime));
+        values.emplace(id, std::move(value));
+      }
+    }
+    auto array = jsi::Array(runtime, order.size());
+    for (size_t i = 0; i < order.size(); i++) {
+      const auto found = values.find(order[i]);
+      if (found == values.end()) {
+        throw std::runtime_error(
+            "A shared value of an inserted node is not known");
+      }
+      array.setValueAtIndex(runtime, i, found->second);
+    }
+    release();
+    return array;
+  }
+
+  /** Lets go of the shared values without reading them. */
+  void release() {
+    _values.clear();
+    _valueIDs.clear();
+    _seen.clear();
+    _ids.reset();
+  }
+
+  /** Those held, and their IDs, in the same order. */
+  const std::vector<jsi::Object> &values() const { return _values; }
+  const std::vector<ValueStore::ValueID> &valueIDs() const { return _valueIDs; }
+
+private:
+  std::optional<SharedValueIDs> _ids;
+  std::vector<jsi::Object> _values;
+  std::vector<ValueStore::ValueID> _valueIDs;
+  std::unordered_set<ValueStore::ValueID> _seen;
+};
+
+/**
+ * Binds properties to the shared values that drive them while recording.
+ *
+ * It only takes cells in the value store; no value is read. On the recording
+ * (JS) runtime, reading a Reanimated 4 shared value is a blocking round trip
+ * to the UI thread, and reading a picture held by one wraps it for this
+ * runtime: the values are read where they live, by the mapper (see
+ * Container.native.ts), or once on the JS thread for a recording played there
+ * (see readSharedValues).
+ */
+class Variables {
+public:
+  explicit Variables(RecordingBuilder &builder) : _builder(builder) {}
+
+  /**
+   * Makes `sharedValue` (or the key of it a selector reads) drive `prop`.
+   * Adds where its version is to `versions` (see Command::versionCells).
+   */
+  template <typename T>
+  void bind(jsi::Runtime &runtime, const jsi::Object &sharedValue,
+            Prop<T> &prop, std::vector<int32_t> &versions,
+            const std::string *key = nullptr) {
+    const auto id = sharedValues.add(runtime, sharedValue);
+    const ValueWriter writer = &writeValue<T>;
+    const auto &cell = _builder.animate(
+        prop, id, reinterpret_cast<ValueStore::CellType>(writer), key);
+    versions.push_back(cell.version);
+  }
+
+  RecordingBuilder &builder() { return _builder; }
+
+  SharedValues sharedValues;
+
+private:
+  RecordingBuilder &_builder;
+};
+
+/**
+ * Reads one shared value, once, and writes it to its cells, those of the
+ * value at `index` in `read`. A cell the value is not valid for is left as it
+ * was; the others are still written.
+ */
+inline void readSharedValue(jsi::Runtime &runtime,
+                            const jsi::Object &sharedValue,
+                            ValueStore::Read &read, size_t index) {
+  auto entries = read.entries(index);
+  jsi::Value value;
+  try {
+    value = sharedValue.getProperty(runtime, "value");
+  } catch (const std::exception &failure) {
+    for (auto &entry : entries) {
+      read.onFailed(entry, failure.what());
+    }
+    return;
+  }
+  for (auto &entry : entries) {
+    const auto &cell = *entry.cell;
+    const auto write = [&](const jsi::Value &written) {
+      const auto writer = reinterpret_cast<ValueWriter>(cell.type);
+      read.onRead(entry, writer(runtime, written, read.block(), cell.cell,
+                                read.isWritten(entry)));
+    };
+    try {
+      if (!cell.key) {
+        write(value);
+        continue;
+      }
+      // A selector reads one key of the object the shared value holds, and
+      // writes nothing while the object does not have a value for it.
+      if (!value.isObject()) {
+        read.onMissing(entry);
+        continue;
+      }
+      auto object = value.asObject(runtime);
+      if (!object.hasProperty(runtime, cell.key->c_str())) {
+        read.onMissing(entry);
+        continue;
+      }
+      auto selected = object.getProperty(runtime, cell.key->c_str());
+      if (selected.isUndefined() || selected.isNull() ||
+          (selected.isObject() &&
+           selected.asObject(runtime).isFunction(runtime))) {
+        read.onMissing(entry);
+        continue;
+      }
+      write(selected);
+    } catch (const std::exception &failure) {
+      read.onFailed(entry, failure.what());
+    }
+  }
+}
+
+struct UpdateResult {
+  /** Whether the reader is one of the store. */
+  bool isKnown;
+  /** The error to report, once (see ValueStore::Read::publish). */
+  std::optional<std::string> error;
+};
+
+/**
+ * Reads the current value of each shared value of a reader, passed in its
+ * order, on the calling runtime, and publishes them in one step. The replays
+ * that start from there on (on whichever thread replays) draw with them: the
+ * caller never waits for a replay.
+ */
+inline UpdateResult readUpdates(jsi::Runtime &runtime,
+                                const std::shared_ptr<ValueStore> &store,
+                                double readerId, const jsi::Array &values) {
+  ValueStore::Read read(store, readerId);
+  if (!read.isKnown()) {
+    return {false, std::nullopt};
+  }
+  const auto count = std::min(read.size(), values.size(runtime));
+  for (size_t i = 0; i < count; i++) {
+    readSharedValue(
+        runtime, values.getValueAtIndex(runtime, i).asObject(runtime), read, i);
+  }
+  return {true, read.publish()};
+}
+
+/**
+ * Reads the shared values still held, on the recording runtime. For a
+ * recording played on the JS thread, which no mapper updates: on Reanimated 4,
+ * each read is a blocking round trip to the UI thread, so a view's recording
+ * gets its values from the mapper instead. Errors as readUpdates().
+ */
+inline std::optional<std::string>
+readSharedValues(jsi::Runtime &runtime,
+                 const std::shared_ptr<ValueStore> &store,
+                 const SharedValues &sharedValues) {
+  const auto &values = sharedValues.values();
+  if (values.empty()) {
+    return std::nullopt;
+  }
+  ValueStore::Read read(store, sharedValues.valueIDs());
+  for (size_t i = 0; i < values.size(); i++) {
+    readSharedValue(runtime, values[i], read, i);
+  }
+  return read.publish();
+}
+
+inline bool isSharedValue(jsi::Runtime &runtime, const jsi::Value &value) {
   return value.isObject() &&
          value.asObject(runtime).hasProperty(runtime,
                                              "_isReanimatedSharedValue") &&
@@ -52,26 +409,13 @@ bool isSharedValue(jsi::Runtime &runtime, const jsi::Value &value) {
                  .asBool() == true;
 }
 
-// Helper type traits
-template <typename T> struct is_optional : std::false_type {};
-
-template <typename T> struct is_optional<std::optional<T>> : std::true_type {};
-
-template <typename T> struct unwrap_optional {
-  using type = T;
-};
-
-template <typename T> struct unwrap_optional<std::optional<T>> {
-  using type = T;
-};
-
-// Property value getter declarations
-template <typename T>
-T getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value);
-
-template <typename T, typename Target>
-bool convertSelectorProperty(jsi::Runtime &runtime, const jsi::Value &prop,
-                             Target &target, Variables &variables) {
+/**
+ * Whether a property is a selector ({__sv, __key}): one key of a shared value
+ * that holds an object. Fills in the shared value and the key when it is.
+ */
+inline bool isSelector(jsi::Runtime &runtime, const jsi::Value &prop,
+                       std::optional<jsi::Object> &sharedValue,
+                       std::string &key) {
   if (!prop.isObject()) {
     return false;
   }
@@ -85,77 +429,146 @@ bool convertSelectorProperty(jsi::Runtime &runtime, const jsi::Value &prop,
   if (!isSharedValue(runtime, svVal) || !keyVal.isString()) {
     return false;
   }
-  auto sharedValue = svVal.asObject(runtime);
-  auto key = keyVal.asString(runtime).utf8(runtime);
-  auto name =
-      sharedValue.getProperty(runtime, "name").asString(runtime).utf8(runtime);
-
-  auto conv = [target = &target, key](jsi::Runtime &runtime,
-                                      const jsi::Object &val) {
-    auto value = val.getProperty(runtime, "value");
-    if (!value.isObject()) {
-      return;
-    }
-    auto values = value.asObject(runtime);
-    if (!values.hasProperty(runtime, key.c_str())) {
-      return;
-    }
-
-    auto selected = values.getProperty(runtime, key.c_str());
-    if (selected.isUndefined() || selected.isNull() ||
-        (selected.isObject() && selected.asObject(runtime).isFunction(runtime))) {
-      return;
-    }
-    *target = getPropertyValue<T>(runtime, selected);
-  };
-
-  variables[name].push_back(conv);
-  conv(runtime, sharedValue);
+  sharedValue = svVal.asObject(runtime);
+  key = keyVal.asString(runtime).utf8(runtime);
   return true;
 }
 
-template <typename T, typename Target>
-void convertPropertyImpl(jsi::Runtime &runtime, const jsi::Object &object,
-                         const std::string &propertyName, Target &target,
-                         Variables &variables) {
-  if (!object.hasProperty(runtime, propertyName.c_str())) {
-    return;
+/** The Skia objects that JS can change, which recording copies. */
+template <typename Wrapper>
+bool addSourceOf(jsi::Runtime &runtime, const jsi::Value &value,
+                 RecordingBuilder &builder) {
+  const auto wrapper = tryGetJsiObject<Wrapper>(runtime, value);
+  if (wrapper == nullptr) {
+    return false;
   }
-
-  auto prop = object.getProperty(runtime, propertyName.c_str());
-
-  if (convertSelectorProperty<T>(runtime, prop, target, variables)) {
-    return;
-  }
-
-  if (isSharedValue(runtime, prop)) {
-    auto sharedValue = prop.asObject(runtime);
-    auto name =
-        sharedValue.getProperty(runtime, "name").asString(runtime).utf8(runtime);
-    auto conv = [target = &target](jsi::Runtime &runtime,
-                                   const jsi::Object &val) {
-      auto value = val.getProperty(runtime, "value");
-      *target = getPropertyValue<T>(runtime, value);
-    };
-    variables[name].push_back(conv);
-    conv(runtime, sharedValue);
-    return;
-  }
-
-  target = getPropertyValue<T>(runtime, prop);
+  const auto object = wrapper->getObject();
+  // Once JS let go of the object nothing can change it.
+  builder.addSource([source = std::weak_ptr(object), recorded = *object]() {
+    const auto current = source.lock();
+    if (current == nullptr) {
+      return true;
+    }
+    if constexpr (requires { recorded == *current; }) {
+      return recorded == *current;
+    } else {
+      static_assert(
+          std::is_same_v<std::decay_t<decltype(recorded)>, SkRSXform>);
+      return recorded.fSCos == current->fSCos &&
+             recorded.fSSin == current->fSSin && recorded.fTx == current->fTx &&
+             recorded.fTy == current->fTy;
+    }
+  });
+  return true;
 }
 
-// Main convertProperty template
+template <typename T, typename... Types>
+concept IsOneOf = (std::same_as<T, Types> || ...);
+
+/** The types of properties that take a rect, or something made of one. */
+template <typename T>
+concept TakesRect =
+    IsOneOf<T, SkRect, SkRRect, std::variant<SkRect, SkRRect>, ClipDef>;
+
+/** The types of the properties of an atlas, one object per sprite. */
+template <typename T>
+concept TakesSprites = IsOneOf<T, std::vector<SkRSXform>, std::vector<SkRect>>;
+
+/**
+ * Adds what the value of a property was copied from, when JS can change it
+ * later: the node is then recorded again, although its props are the same
+ * (see NodeStore::find). By the type of the property, so that the others cost
+ * nothing.
+ */
+template <typename T>
+void addSources(jsi::Runtime &runtime, const jsi::Value &value,
+                RecordingBuilder &builder) {
+  if constexpr (OptionalOf<T>::value) {
+    addSources<typename OptionalOf<T>::Inner>(runtime, value, builder);
+  } else if constexpr (IsOneOf<T, SkPaint, Layer>) {
+    addSourceOf<JsiSkPaint>(runtime, value, builder);
+  } else if constexpr (std::is_same_v<T, SkFont>) {
+    addSourceOf<JsiSkFont>(runtime, value, builder);
+  } else if constexpr (std::is_same_v<T, SkMatrix>) {
+    addSourceOf<JsiSkMatrix>(runtime, value, builder);
+  } else if constexpr (std::is_same_v<T, SkRSXform>) {
+    addSourceOf<JsiSkRSXform>(runtime, value, builder);
+  } else if constexpr (TakesRect<T>) {
+    if (!addSourceOf<JsiSkRect>(runtime, value, builder) && value.isObject()) {
+      // A rounded rect made in JS: {rect, rx, ry}.
+      const auto object = value.asObject(runtime);
+      if (object.hasProperty(runtime, "rect")) {
+        addSourceOf<JsiSkRect>(runtime, object.getProperty(runtime, "rect"),
+                               builder);
+      }
+    }
+  } else if constexpr (TakesSprites<T>) {
+    if (value.isObject() && value.asObject(runtime).isArray(runtime)) {
+      const auto array = value.asObject(runtime).asArray(runtime);
+      const auto size = array.size(runtime);
+      for (size_t i = 0; i < size; i++) {
+        addSources<typename T::value_type>(
+            runtime, array.getValueAtIndex(runtime, i), builder);
+      }
+    }
+  }
+}
+
+/**
+ * Records a property: its value, converted here, or, for a shared value (or
+ * a selector of one), the cell of the value store that its value is read
+ * from at replay. No shared value is read here (see Variables).
+ */
 template <typename T>
 void convertProperty(jsi::Runtime &runtime, const jsi::Object &object,
-                     const std::string &propertyName, T &target,
-                     Variables &variables) {
-  convertPropertyImpl<T>(runtime, object, propertyName, target, variables);
+                     const char *propertyName, Prop<T> &target,
+                     Variables &variables, std::vector<int32_t> &versions) {
+  if (!object.hasProperty(runtime, propertyName)) {
+    return;
+  }
+  auto prop = object.getProperty(runtime, propertyName);
+  std::optional<jsi::Object> selected;
+  std::string key;
+  if (isSelector(runtime, prop, selected, key)) {
+    variables.bind(runtime, *selected, target, versions, &key);
+    return;
+  }
+  if (isSharedValue(runtime, prop)) {
+    variables.bind(runtime, prop.asObject(runtime), target, versions);
+    return;
+  }
+  target = getPropertyValue<T>(runtime, prop);
+  addSources<T>(runtime, prop, variables.builder());
 }
+
+/**
+ * Reads the properties of a command from the props object of its node: what
+ * a command's props call for each of their properties (see read() in the
+ * props of the commands).
+ */
+class JsiPropsReader {
+public:
+  JsiPropsReader(jsi::Runtime &runtime, const jsi::Object &props,
+                 Variables &variables)
+      : _runtime(runtime), _props(props), _variables(variables) {}
+
+  template <typename T> void operator()(const char *name, Prop<T> &prop) {
+    convertProperty(_runtime, _props, name, prop, _variables, _versions);
+  }
+
+  /** The versions of the properties read (see Command::versionCells). */
+  std::vector<int32_t> takeVersions() { return std::move(_versions); }
+
+private:
+  jsi::Runtime &_runtime;
+  const jsi::Object &_props;
+  Variables &_variables;
+  std::vector<int32_t> _versions;
+};
 
 // Base property value getter implementations
 template <>
-float getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline float getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   if (value.isNumber()) {
     return static_cast<float>(value.asNumber());
   }
@@ -163,7 +576,7 @@ float getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-int getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline int getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   if (value.isNumber()) {
     return static_cast<int>(value.asNumber());
   }
@@ -171,7 +584,8 @@ int getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-std::string getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline std::string getPropertyValue(jsi::Runtime &runtime,
+                                    const jsi::Value &value) {
   if (value.isString()) {
     return value.asString(runtime).utf8(runtime);
   }
@@ -179,7 +593,8 @@ std::string getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-SkPoint getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkPoint getPropertyValue(jsi::Runtime &runtime,
+                                const jsi::Value &value) {
   if (value.isObject()) {
     auto x = value.asObject(runtime).getProperty(runtime, "x").asNumber();
     auto y = value.asObject(runtime).getProperty(runtime, "y").asNumber();
@@ -189,7 +604,8 @@ SkPoint getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-SkColor getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkColor getPropertyValue(jsi::Runtime &runtime,
+                                const jsi::Value &value) {
   if (value.isNumber()) {
     return static_cast<SkColor>(value.asNumber());
   } else if (value.isString()) {
@@ -241,8 +657,8 @@ SkColor getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-std::vector<SkColor> getPropertyValue(jsi::Runtime &runtime,
-                                      const jsi::Value &value) {
+inline std::vector<SkColor> getPropertyValue(jsi::Runtime &runtime,
+                                             const jsi::Value &value) {
   std::vector<SkColor> result;
   if (value.isObject() && value.asObject(runtime).isArray(runtime)) {
     auto array = value.asObject(runtime).asArray(runtime);
@@ -258,7 +674,8 @@ std::vector<SkColor> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-SkTileMode getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
+inline SkTileMode getPropertyValue(jsi::Runtime &runtime,
+                                   const jsi::Value &val) {
   if (val.isString()) {
     auto value = val.asString(runtime).utf8(runtime);
     if (value == "clamp") {
@@ -275,7 +692,8 @@ SkTileMode getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
 }
 
 template <>
-SkColorChannel getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
+inline SkColorChannel getPropertyValue(jsi::Runtime &runtime,
+                                       const jsi::Value &val) {
   if (val.isString()) {
     auto value = val.asString(runtime).utf8(runtime);
     if (value == "r") {
@@ -292,8 +710,8 @@ SkColorChannel getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
 }
 
 template <>
-SkVertices::VertexMode getPropertyValue(jsi::Runtime &runtime,
-                                        const jsi::Value &val) {
+inline SkVertices::VertexMode getPropertyValue(jsi::Runtime &runtime,
+                                               const jsi::Value &val) {
   if (val.isString()) {
     auto value = val.asString(runtime).utf8(runtime);
     if (value == "triangles") {
@@ -308,7 +726,7 @@ SkVertices::VertexMode getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-SkM44 getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkM44 getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   if (value.isObject()) {
     auto object = value.asObject(runtime);
     // Get array of property names
@@ -416,8 +834,8 @@ SkM44 getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-SkSamplingOptions getPropertyValue(jsi::Runtime &runtime,
-                                   const jsi::Value &value) {
+inline SkSamplingOptions getPropertyValue(jsi::Runtime &runtime,
+                                          const jsi::Value &value) {
   if (value.isObject()) {
     SkSamplingOptions samplingOptions(SkFilterMode::kLinear);
     auto object = value.asObject(runtime);
@@ -443,7 +861,7 @@ SkSamplingOptions getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-SkFont getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkFont getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   if (value.isObject()) {
     auto font = getJsiObject<JsiSkFont>(runtime, value)->getObject();
     return SkFont(*font);
@@ -452,7 +870,8 @@ SkFont getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-GlyphData getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline GlyphData getPropertyValue(jsi::Runtime &runtime,
+                                  const jsi::Value &value) {
   GlyphData result;
   if (value.isObject() && value.asObject(runtime).isArray(runtime)) {
     auto array = value.asObject(runtime).asArray(runtime);
@@ -475,7 +894,8 @@ GlyphData getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-SkRSXform getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkRSXform getPropertyValue(jsi::Runtime &runtime,
+                                  const jsi::Value &value) {
   if (value.isObject()) {
     auto form = getJsiObject<JsiSkRSXform>(runtime, value)->getObject();
     return SkRSXform::Make(form->fSCos, form->fSSin, form->fTx, form->fTy);
@@ -484,8 +904,8 @@ SkRSXform getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-sk_sp<SkSVGDOM> getPropertyValue(jsi::Runtime &runtime,
-                                 const jsi::Value &value) {
+inline sk_sp<SkSVGDOM> getPropertyValue(jsi::Runtime &runtime,
+                                        const jsi::Value &value) {
   auto ptr = tryGetJsiObject<JsiSkSVG>(runtime, value);
   if (ptr != nullptr) {
     return ptr->getObject();
@@ -498,8 +918,8 @@ sk_sp<SkSVGDOM> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-sk_sp<skottie::Animation> getPropertyValue(jsi::Runtime &runtime,
-                                           const jsi::Value &value) {
+inline sk_sp<skottie::Animation> getPropertyValue(jsi::Runtime &runtime,
+                                                  const jsi::Value &value) {
   auto ptr = tryGetJsiObject<JsiSkSkottie>(runtime, value);
   if (ptr != nullptr) {
     return ptr->getObject()->_animation;
@@ -512,8 +932,8 @@ sk_sp<skottie::Animation> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-sk_sp<SkImageFilter> getPropertyValue(jsi::Runtime &runtime,
-                                      const jsi::Value &value) {
+inline sk_sp<SkImageFilter> getPropertyValue(jsi::Runtime &runtime,
+                                             const jsi::Value &value) {
   auto ptr = tryGetJsiObject<JsiSkImageFilter>(runtime, value);
   if (ptr != nullptr) {
     return ptr->getObject();
@@ -526,8 +946,8 @@ sk_sp<SkImageFilter> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-sk_sp<SkPicture> getPropertyValue(jsi::Runtime &runtime,
-                                  const jsi::Value &value) {
+inline sk_sp<SkPicture> getPropertyValue(jsi::Runtime &runtime,
+                                         const jsi::Value &value) {
   if (value.isObject()) {
     auto picture = getJsiObject<JsiSkPicture>(runtime, value)->getObject();
     return picture;
@@ -536,7 +956,8 @@ sk_sp<SkPicture> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-SkPaint getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkPaint getPropertyValue(jsi::Runtime &runtime,
+                                const jsi::Value &value) {
   if (value.isObject()) {
     auto paint = getJsiObject<JsiSkPaint>(runtime, value)->getObject();
     return SkPaint(*paint);
@@ -545,15 +966,18 @@ SkPaint getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-std::shared_ptr<JsiSkParagraph> getPropertyValue(jsi::Runtime &runtime,
-                                                 const jsi::Value &value) {
-  // Return a shared_ptr instead of raw pointer
-  return tryGetJsiObject<JsiSkParagraph>(runtime, value);
+inline std::shared_ptr<para::Paragraph>
+getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+  // The paragraph itself rather than its JS wrapper: the recording keeps it
+  // alive like any other resource, whatever becomes of the wrapper. Nothing
+  // to draw for a value that is not a paragraph.
+  auto wrapper = tryGetJsiObject<JsiSkParagraph>(runtime, value);
+  return wrapper != nullptr ? wrapper->getObject() : nullptr;
 }
 
 template <>
-sk_sp<SkTextBlob> getPropertyValue(jsi::Runtime &runtime,
-                                   const jsi::Value &value) {
+inline sk_sp<SkTextBlob> getPropertyValue(jsi::Runtime &runtime,
+                                          const jsi::Value &value) {
   if (value.isObject()) {
     auto blob = getJsiObject<JsiSkTextBlob>(runtime, value)->getObject();
     return blob;
@@ -562,8 +986,8 @@ sk_sp<SkTextBlob> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-sk_sp<SkRuntimeEffect> getPropertyValue(jsi::Runtime &runtime,
-                                        const jsi::Value &value) {
+inline sk_sp<SkRuntimeEffect> getPropertyValue(jsi::Runtime &runtime,
+                                               const jsi::Value &value) {
   if (value.isObject()) {
     auto effect = getJsiObject<JsiSkRuntimeEffect>(runtime, value)->getObject();
     return effect;
@@ -572,8 +996,8 @@ sk_sp<SkRuntimeEffect> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-sk_sp<SkImage> getPropertyValue(jsi::Runtime &runtime,
-                                const jsi::Value &value) {
+inline sk_sp<SkImage> getPropertyValue(jsi::Runtime &runtime,
+                                       const jsi::Value &value) {
 
   if (value.isObject()) {
     auto effect = getJsiObject<JsiSkImage>(runtime, value)->getObject();
@@ -585,7 +1009,8 @@ sk_sp<SkImage> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-SkMatrix getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkMatrix getPropertyValue(jsi::Runtime &runtime,
+                                 const jsi::Value &value) {
   if (value.isObject()) {
     auto ptr = tryGetJsiObject<JsiSkMatrix>(runtime, value);
     if (ptr != nullptr) {
@@ -599,7 +1024,7 @@ SkMatrix getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-Radius getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline Radius getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   if (value.isObject()) {
     auto object = value.asObject(runtime);
     auto rX = static_cast<float>(object.getProperty(runtime, "x").asNumber());
@@ -613,8 +1038,8 @@ Radius getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-SkCanvas::PointMode getPropertyValue(jsi::Runtime &runtime,
-                                     const jsi::Value &val) {
+inline SkCanvas::PointMode getPropertyValue(jsi::Runtime &runtime,
+                                            const jsi::Value &val) {
   if (val.isString()) {
     auto value = val.asString(runtime).utf8(runtime);
     if (value == "points") {
@@ -630,7 +1055,8 @@ SkCanvas::PointMode getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-SkPaint::Style getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
+inline SkPaint::Style getPropertyValue(jsi::Runtime &runtime,
+                                       const jsi::Value &val) {
   if (val.isString()) {
     auto value = val.asString(runtime).utf8(runtime);
     if (value == "fill") {
@@ -643,7 +1069,8 @@ SkPaint::Style getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
 }
 
 template <>
-SkPaint::Join getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
+inline SkPaint::Join getPropertyValue(jsi::Runtime &runtime,
+                                      const jsi::Value &val) {
   if (val.isString()) {
     auto value = val.asString(runtime).utf8(runtime);
     if (value == "miter") {
@@ -658,7 +1085,8 @@ SkPaint::Join getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
 }
 
 template <>
-SkPaint::Cap getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
+inline SkPaint::Cap getPropertyValue(jsi::Runtime &runtime,
+                                     const jsi::Value &val) {
   if (val.isString()) {
     auto value = val.asString(runtime).utf8(runtime);
     if (value == "butt") {
@@ -673,8 +1101,8 @@ SkPaint::Cap getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
 }
 
 template <>
-SkPath1DPathEffect::Style getPropertyValue(jsi::Runtime &runtime,
-                                           const jsi::Value &val) {
+inline SkPath1DPathEffect::Style getPropertyValue(jsi::Runtime &runtime,
+                                                  const jsi::Value &val) {
   if (val.isString()) {
     auto value = val.asString(runtime).utf8(runtime);
     if (value == "translate") {
@@ -688,16 +1116,9 @@ SkPath1DPathEffect::Style getPropertyValue(jsi::Runtime &runtime,
   throw std::runtime_error("Invalid prop value for Path1DEffectStyle received");
 }
 
-// Wrapper type for blend mode to avoid conflict with int template
-// specialization
-struct BlendModeValue {
-  int value;
-  BlendModeValue(int v = 0) : value(v) {}
-  operator int() const { return value; }
-};
-
 template <>
-BlendModeValue getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
+inline BlendModeValue getPropertyValue(jsi::Runtime &runtime,
+                                       const jsi::Value &val) {
   if (val.isString()) {
     auto value = val.asString(runtime).utf8(runtime);
     if (value == "clear") {
@@ -770,7 +1191,8 @@ BlendModeValue getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
 // Keep SkBlendMode specialization for other usages (Shaders, ImageFilters,
 // ColorFilters, Drawings)
 template <>
-SkBlendMode getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
+inline SkBlendMode getPropertyValue(jsi::Runtime &runtime,
+                                    const jsi::Value &val) {
   if (val.isString()) {
     auto value = val.asString(runtime).utf8(runtime);
     if (value == "clear") {
@@ -836,11 +1258,9 @@ SkBlendMode getPropertyValue(jsi::Runtime &runtime, const jsi::Value &val) {
   throw std::runtime_error("Invalid prop value for SkBlendMode received");
 }
 
-using ClipDef = std::variant<SkPath, SkRRect, SkRect, std::string>;
-using Layer = std::variant<SkPaint, bool>;
-
 template <>
-Uniforms getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline Uniforms getPropertyValue(jsi::Runtime &runtime,
+                                 const jsi::Value &value) {
   if (value.isObject()) {
     Uniforms result;
     auto obj = value.asObject(runtime);
@@ -866,17 +1286,9 @@ Uniforms getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
                                                    .getProperty(runtime, "y")
                                                    .asNumber())};
       } else if (propValue.isObject() && isIndexable(runtime, propValue)) {
-        auto indexableObj = propValue.asObject(runtime);
         std::vector<float> values;
-        values.reserve(4);
-        for (int i = 0; i < 4; i++) {
-          if (indexableObj.hasProperty(runtime, std::to_string(i).c_str())) {
-            values.push_back(static_cast<float>(
-                indexableObj.getProperty(runtime, std::to_string(i).c_str())
-                    .asNumber()));
-          }
-        }
-        result[propName] = values;
+        readIndexable(runtime, propValue.asObject(runtime), values);
+        result[propName] = std::move(values);
       }
     }
     return result;
@@ -886,7 +1298,8 @@ Uniforms getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-SkBlurStyle getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkBlurStyle getPropertyValue(jsi::Runtime &runtime,
+                                    const jsi::Value &value) {
   if (value.isString()) {
     auto valueStr = value.asString(runtime).utf8(runtime);
     if (valueStr == "normal") {
@@ -903,8 +1316,8 @@ SkBlurStyle getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-SkPathFillType getPropertyValue(jsi::Runtime &runtime,
-                                const jsi::Value &value) {
+inline SkPathFillType getPropertyValue(jsi::Runtime &runtime,
+                                       const jsi::Value &value) {
   if (value.isString()) {
     auto valueStr = value.asString(runtime).utf8(runtime);
     if (valueStr == "winding") {
@@ -920,16 +1333,9 @@ SkPathFillType getPropertyValue(jsi::Runtime &runtime,
   throw std::runtime_error("Invalid prop value for SkPathFillType received");
 }
 
-struct StrokeOpts {
-  std::optional<float> width;
-  std::optional<float> miter_limit;
-  std::optional<float> precision;
-  std::optional<SkPaint::Join> join;
-  std::optional<SkPaint::Cap> cap;
-};
-
 template <>
-StrokeOpts getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline StrokeOpts getPropertyValue(jsi::Runtime &runtime,
+                                   const jsi::Value &value) {
   if (value.isObject()) {
     StrokeOpts opts;
     auto object = value.asObject(runtime);
@@ -956,7 +1362,8 @@ StrokeOpts getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-SkRRect getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkRRect getPropertyValue(jsi::Runtime &runtime,
+                                const jsi::Value &value) {
   if (value.isObject()) {
     auto rect = processRRect(runtime, value);
     if (!rect) {
@@ -968,7 +1375,7 @@ SkRRect getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-SkRect getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkRect getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   if (value.isObject()) {
     auto rect = processRect(runtime, value);
     if (!rect) {
@@ -980,8 +1387,8 @@ SkRect getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-std::variant<SkRect, SkRRect> getPropertyValue(jsi::Runtime &runtime,
-                                               const jsi::Value &value) {
+inline std::variant<SkRect, SkRRect> getPropertyValue(jsi::Runtime &runtime,
+                                                      const jsi::Value &value) {
   if (value.isObject()) {
     auto rect = processRect(runtime, value);
     if (rect) {
@@ -996,7 +1403,7 @@ std::variant<SkRect, SkRRect> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-SkPath getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkPath getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   auto path = processPath(runtime, value);
   if (!path) {
     throw std::runtime_error("Invalid prop value for SkPath received");
@@ -1005,7 +1412,8 @@ SkPath getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-ClipDef getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline ClipDef getPropertyValue(jsi::Runtime &runtime,
+                                const jsi::Value &value) {
   auto path = processPath(runtime, value);
   if (path) {
     ClipDef def = SkPath(*path);
@@ -1025,7 +1433,7 @@ ClipDef getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-Layer getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline Layer getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   if (value.isBool()) {
     Layer layer = value.asBool();
     return layer;
@@ -1040,7 +1448,7 @@ Layer getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-Patch getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline Patch getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   if (value.isObject() && value.asObject(runtime).isArray(runtime)) {
     auto array = value.asObject(runtime).asArray(runtime);
     if (array.size(runtime) != 4) {
@@ -1098,8 +1506,8 @@ Patch getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
 }
 
 template <>
-std::vector<SkRSXform> getPropertyValue(jsi::Runtime &runtime,
-                                        const jsi::Value &value) {
+inline std::vector<SkRSXform> getPropertyValue(jsi::Runtime &runtime,
+                                               const jsi::Value &value) {
   std::vector<SkRSXform> result;
   if (value.isObject() && value.asObject(runtime).isArray(runtime)) {
     auto array = value.asObject(runtime).asArray(runtime);
@@ -1115,25 +1523,17 @@ std::vector<SkRSXform> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-std::vector<SkPoint> getPropertyValue(jsi::Runtime &runtime,
-                                      const jsi::Value &value) {
+inline std::vector<SkPoint> getPropertyValue(jsi::Runtime &runtime,
+                                             const jsi::Value &value) {
+  // Accepts an array of points or a Float32Array of interleaved x, y pairs.
   std::vector<SkPoint> result;
-  if (value.isObject() && value.asObject(runtime).isArray(runtime)) {
-    auto array = value.asObject(runtime).asArray(runtime);
-    size_t size = array.size(runtime);
-    result.reserve(size);
-
-    for (size_t i = 0; i < size; i++) {
-      auto point = processPoint(runtime, array.getValueAtIndex(runtime, i));
-      result.push_back(point);
-    }
-  }
+  JsiSkPoint::readPoints(runtime, value, result);
   return result;
 }
 
 template <>
-std::vector<SkRect> getPropertyValue(jsi::Runtime &runtime,
-                                     const jsi::Value &value) {
+inline std::vector<SkRect> getPropertyValue(jsi::Runtime &runtime,
+                                            const jsi::Value &value) {
   std::vector<SkRect> result;
   if (value.isObject() && value.asObject(runtime).isArray(runtime)) {
     auto array = value.asObject(runtime).asArray(runtime);
@@ -1154,8 +1554,8 @@ std::vector<SkRect> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-std::vector<float> getPropertyValue(jsi::Runtime &runtime,
-                                    const jsi::Value &value) {
+inline std::vector<float> getPropertyValue(jsi::Runtime &runtime,
+                                           const jsi::Value &value) {
   std::vector<float> result;
 
   if (value.isNumber()) {
@@ -1187,8 +1587,8 @@ std::vector<float> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-std::vector<uint16_t> getPropertyValue(jsi::Runtime &runtime,
-                                       const jsi::Value &value) {
+inline std::vector<uint16_t> getPropertyValue(jsi::Runtime &runtime,
+                                              const jsi::Value &value) {
   std::vector<uint16_t> result;
 
   if (value.isNumber()) {
@@ -1220,7 +1620,7 @@ std::vector<uint16_t> getPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-bool getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
+inline bool getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   if (value.isBool()) {
     return value.asBool();
   }
@@ -1242,176 +1642,176 @@ std::optional<T> makeOptionalPropertyValue(jsi::Runtime &runtime,
 }
 
 template <>
-std::optional<float> getPropertyValue(jsi::Runtime &runtime,
-                                      const jsi::Value &value) {
+inline std::optional<float> getPropertyValue(jsi::Runtime &runtime,
+                                             const jsi::Value &value) {
   return makeOptionalPropertyValue<float>(runtime, value);
 }
 
 template <>
-std::optional<SkPoint> getPropertyValue(jsi::Runtime &runtime,
-                                        const jsi::Value &value) {
+inline std::optional<SkPoint> getPropertyValue(jsi::Runtime &runtime,
+                                               const jsi::Value &value) {
   return makeOptionalPropertyValue<SkPoint>(runtime, value);
 }
 
 template <>
-std::optional<SkColor> getPropertyValue(jsi::Runtime &runtime,
-                                        const jsi::Value &value) {
+inline std::optional<SkColor> getPropertyValue(jsi::Runtime &runtime,
+                                               const jsi::Value &value) {
   return makeOptionalPropertyValue<SkColor>(runtime, value);
 }
 
 template <>
-std::optional<BlendModeValue> getPropertyValue(jsi::Runtime &runtime,
-                                               const jsi::Value &value) {
+inline std::optional<BlendModeValue> getPropertyValue(jsi::Runtime &runtime,
+                                                      const jsi::Value &value) {
   return makeOptionalPropertyValue<BlendModeValue>(runtime, value);
 }
 
 template <>
-std::optional<SkBlendMode> getPropertyValue(jsi::Runtime &runtime,
-                                            const jsi::Value &value) {
+inline std::optional<SkBlendMode> getPropertyValue(jsi::Runtime &runtime,
+                                                   const jsi::Value &value) {
   return makeOptionalPropertyValue<SkBlendMode>(runtime, value);
 }
 
 template <>
-std::optional<SkMatrix> getPropertyValue(jsi::Runtime &runtime,
-                                         const jsi::Value &value) {
+inline std::optional<SkMatrix> getPropertyValue(jsi::Runtime &runtime,
+                                                const jsi::Value &value) {
   return makeOptionalPropertyValue<SkMatrix>(runtime, value);
 }
 
 template <>
-std::optional<SkM44> getPropertyValue(jsi::Runtime &runtime,
-                                      const jsi::Value &value) {
+inline std::optional<SkM44> getPropertyValue(jsi::Runtime &runtime,
+                                             const jsi::Value &value) {
   return makeOptionalPropertyValue<SkM44>(runtime, value);
 }
 
 template <>
-std::optional<bool> getPropertyValue(jsi::Runtime &runtime,
-                                     const jsi::Value &value) {
+inline std::optional<bool> getPropertyValue(jsi::Runtime &runtime,
+                                            const jsi::Value &value) {
   return makeOptionalPropertyValue<bool>(runtime, value);
 }
 
 template <>
-std::optional<ClipDef> getPropertyValue(jsi::Runtime &runtime,
-                                        const jsi::Value &value) {
+inline std::optional<ClipDef> getPropertyValue(jsi::Runtime &runtime,
+                                               const jsi::Value &value) {
   return makeOptionalPropertyValue<ClipDef>(runtime, value);
 }
 
 template <>
-std::optional<Layer> getPropertyValue(jsi::Runtime &runtime,
-                                      const jsi::Value &value) {
+inline std::optional<Layer> getPropertyValue(jsi::Runtime &runtime,
+                                             const jsi::Value &value) {
   return makeOptionalPropertyValue<Layer>(runtime, value);
 }
 
 template <>
-std::optional<SkFont> getPropertyValue(jsi::Runtime &runtime,
-                                       const jsi::Value &value) {
+inline std::optional<SkFont> getPropertyValue(jsi::Runtime &runtime,
+                                              const jsi::Value &value) {
   return makeOptionalPropertyValue<SkFont>(runtime, value);
 }
 
 template <>
-std::optional<SkPaint::Style> getPropertyValue(jsi::Runtime &runtime,
-                                               const jsi::Value &value) {
+inline std::optional<SkPaint::Style> getPropertyValue(jsi::Runtime &runtime,
+                                                      const jsi::Value &value) {
   return makeOptionalPropertyValue<SkPaint::Style>(runtime, value);
 }
 
 template <>
-std::optional<SkPaint::Join> getPropertyValue(jsi::Runtime &runtime,
-                                              const jsi::Value &value) {
+inline std::optional<SkPaint::Join> getPropertyValue(jsi::Runtime &runtime,
+                                                     const jsi::Value &value) {
   return makeOptionalPropertyValue<SkPaint::Join>(runtime, value);
 }
 
 template <>
-std::optional<SkPaint::Cap> getPropertyValue(jsi::Runtime &runtime,
-                                             const jsi::Value &value) {
+inline std::optional<SkPaint::Cap> getPropertyValue(jsi::Runtime &runtime,
+                                                    const jsi::Value &value) {
   return makeOptionalPropertyValue<SkPaint::Cap>(runtime, value);
 }
 
 template <>
-std::optional<SkRect> getPropertyValue(jsi::Runtime &runtime,
-                                       const jsi::Value &value) {
+inline std::optional<SkRect> getPropertyValue(jsi::Runtime &runtime,
+                                              const jsi::Value &value) {
   return makeOptionalPropertyValue<SkRect>(runtime, value);
 }
 
 template <>
-std::optional<sk_sp<SkImage>> getPropertyValue(jsi::Runtime &runtime,
-                                               const jsi::Value &value) {
+inline std::optional<sk_sp<SkImage>> getPropertyValue(jsi::Runtime &runtime,
+                                                      const jsi::Value &value) {
   return makeOptionalPropertyValue<sk_sp<SkImage>>(runtime, value);
 }
 
 template <>
-std::optional<SkSamplingOptions> getPropertyValue(jsi::Runtime &runtime,
-                                                  const jsi::Value &value) {
+inline std::optional<SkSamplingOptions>
+getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   return makeOptionalPropertyValue<SkSamplingOptions>(runtime, value);
 }
 
 template <>
-std::optional<StrokeOpts> getPropertyValue(jsi::Runtime &runtime,
-                                           const jsi::Value &value) {
+inline std::optional<StrokeOpts> getPropertyValue(jsi::Runtime &runtime,
+                                                  const jsi::Value &value) {
   return makeOptionalPropertyValue<StrokeOpts>(runtime, value);
 }
 
 template <>
-std::optional<std::vector<SkColor>> getPropertyValue(jsi::Runtime &runtime,
-                                                     const jsi::Value &value) {
+inline std::optional<std::vector<SkColor>>
+getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   return makeOptionalPropertyValue<std::vector<SkColor>>(runtime, value);
 }
 
 template <>
-std::optional<std::vector<float>> getPropertyValue(jsi::Runtime &runtime,
-                                                   const jsi::Value &value) {
+inline std::optional<std::vector<float>>
+getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   return makeOptionalPropertyValue<std::vector<float>>(runtime, value);
 }
 
 template <>
-std::optional<SkTileMode> getPropertyValue(jsi::Runtime &runtime,
-                                           const jsi::Value &value) {
+inline std::optional<SkTileMode> getPropertyValue(jsi::Runtime &runtime,
+                                                  const jsi::Value &value) {
   return makeOptionalPropertyValue<SkTileMode>(runtime, value);
 }
 
 template <>
-std::optional<SkPathFillType> getPropertyValue(jsi::Runtime &runtime,
-                                               const jsi::Value &value) {
+inline std::optional<SkPathFillType> getPropertyValue(jsi::Runtime &runtime,
+                                                      const jsi::Value &value) {
   return makeOptionalPropertyValue<SkPathFillType>(runtime, value);
 }
 
 template <>
-std::optional<SkColorChannel> getPropertyValue(jsi::Runtime &runtime,
-                                               const jsi::Value &value) {
+inline std::optional<SkColorChannel> getPropertyValue(jsi::Runtime &runtime,
+                                                      const jsi::Value &value) {
   return makeOptionalPropertyValue<SkColorChannel>(runtime, value);
 }
 
 template <>
-std::optional<Uniforms> getPropertyValue(jsi::Runtime &runtime,
-                                         const jsi::Value &value) {
+inline std::optional<Uniforms> getPropertyValue(jsi::Runtime &runtime,
+                                                const jsi::Value &value) {
   return makeOptionalPropertyValue<Uniforms>(runtime, value);
 }
 
 template <>
-std::optional<Radius> getPropertyValue(jsi::Runtime &runtime,
-                                       const jsi::Value &value) {
+inline std::optional<Radius> getPropertyValue(jsi::Runtime &runtime,
+                                              const jsi::Value &value) {
   return makeOptionalPropertyValue<Radius>(runtime, value);
 }
 
 template <>
-std::optional<SkRRect> getPropertyValue(jsi::Runtime &runtime,
-                                        const jsi::Value &value) {
+inline std::optional<SkRRect> getPropertyValue(jsi::Runtime &runtime,
+                                               const jsi::Value &value) {
   return makeOptionalPropertyValue<SkRRect>(runtime, value);
 }
 
 template <>
-std::optional<SkPaint> getPropertyValue(jsi::Runtime &runtime,
-                                        const jsi::Value &value) {
+inline std::optional<SkPaint> getPropertyValue(jsi::Runtime &runtime,
+                                               const jsi::Value &value) {
   return makeOptionalPropertyValue<SkPaint>(runtime, value);
 }
 
 template <>
-std::optional<std::vector<SkPoint>> getPropertyValue(jsi::Runtime &runtime,
-                                                     const jsi::Value &value) {
+inline std::optional<std::vector<SkPoint>>
+getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   return makeOptionalPropertyValue<std::vector<SkPoint>>(runtime, value);
 }
 
 template <>
-std::optional<std::vector<uint16_t>> getPropertyValue(jsi::Runtime &runtime,
-                                                      const jsi::Value &value) {
+inline std::optional<std::vector<uint16_t>>
+getPropertyValue(jsi::Runtime &runtime, const jsi::Value &value) {
   return makeOptionalPropertyValue<std::vector<uint16_t>>(runtime, value);
 }
 

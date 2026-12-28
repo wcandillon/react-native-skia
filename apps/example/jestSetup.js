@@ -5,10 +5,6 @@ const MockReanimated = require("react-native-reanimated/mock");
 JestUtils.setUpTests();
 global.__reanimatedWorkletInit = () => {};
 
-jest.mock("expo-asset", () => ({
-  useAssets: () => [[], undefined],
-}));
-
 jest.mock("react-native-worklets", () =>
   require("react-native-worklets/lib/module/mock")
 );

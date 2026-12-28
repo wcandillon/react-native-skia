@@ -3,35 +3,28 @@ cmake_minimum_required(VERSION 3.4.1)
 
 set (CMAKE_CXX_STANDARD 20)
 
-# SKIA_LIBS_PATH is passed from Gradle (pointing at the prebuilt Skia binaries,
-# read straight from the react-native-skia-android npm package, or libs/android for Graphite)
+# SKIA_LIBS_PATH is passed from Gradle: the directory its prepareSkiaBinaries
+# task extracts the released archives into, or libs/android for a local build.
+# The binaries are not required to be there yet: Android Studio configures this
+# project when it syncs, before any task has run. Gradle is what guarantees
+# them, and verifies them, before the library is built.
 # Append the ABI to get the full path
 set (SKIA_LIBS_PATH "${SKIA_LIBS_PATH}/${ANDROID_ABI}")
-
-# Check if Skia prebuilt binaries are installed
-if(NOT EXISTS "${SKIA_LIBS_PATH}/libskia.a")
-    message("")
-    message("┌─────────────────────────────────────────────────────────────────────────────┐")
-    message("│                                                                             │")
-    message("│  ERROR: Skia prebuilt binaries not found!                                   │")
-    message("│                                                                             │")
-    message("│  Could not find libskia.a at: ${SKIA_LIBS_PATH}                             │")
-    message("│                                                                             │")
-    message("│  Make sure dependencies are installed:                                       │")
-    message("│    yarn install   (or npm install)                                          │")
-    message("│                                                                             │")
-    message("└─────────────────────────────────────────────────────────────────────────────┘")
-    message("")
-    message(FATAL_ERROR "Skia prebuilt binaries not found. Run `yarn install` to fix this.")
-endif()
 
 # Import libskia
 add_library(skia STATIC IMPORTED)
 set_property(TARGET skia PROPERTY IMPORTED_LOCATION "${SKIA_LIBS_PATH}/libskia.a")
 
-# SK_GRAPHITE is passed from Gradle
 message("-- SKIA_LIBS_PATH: ${SKIA_LIBS_PATH}")
-message("-- SK_GRAPHITE: ${SK_GRAPHITE}")
+
+# Skia's public headers only declare the Graphite API with SK_GRAPHITE set.
+add_definitions(-DSK_GRAPHITE)
+# The Skia binaries are release builds: their inline code is compiled the same
+# way here in every configuration, else a Debug build mixes the SK_DEBUG
+# assertions compiled into this library with the release code of the Skia
+# library on the same objects (a ref-counted object destroyed by Skia then
+# fails the debug destructor's assertion).
+add_definitions(-DSK_RELEASE)
 
 string(APPEND CMAKE_CXX_FLAGS " -DSK_BUILD_FOR_ANDROID -DSK_DISABLE_LEGACY_SHAPER_FACTORY -DSK_IMAGE_READ_PIXELS_DISABLE_LEGACY_API -DFOLLY_NO_CONFIG=1 -DFOLLY_HAVE_CLOCK_GETTIME=1 -DFOLLY_HAVE_MEMRCHR=1 -DFOLLY_USE_LIBCPP=1 -DFOLLY_MOBILE=1 -DON_ANDROID -DONANDROID")
 
@@ -51,21 +44,6 @@ message("-- ABI     : " ${ANDROID_ABI})
 
 link_directories(${SKIA_LIBS_PATH}/)
 
-if(SK_GRAPHITE)
-    add_definitions(-DSK_GRAPHITE)
-    set(BACKEND_SOURCES
-    #TODO: is this source needed to be added?
-        "${PROJECT_SOURCE_DIR}/../cpp/rnskia/RNDawnWindowContext.cpp"
-        "${PROJECT_SOURCE_DIR}/../cpp/rnskia/RNDawnInterop.cpp"
-    )
-else()
-    add_definitions(-DSK_GL -DSK_GANESH)
-    set(BACKEND_SOURCES
-        "${PROJECT_SOURCE_DIR}/cpp/rnskia-android/OpenGLWindowContext.cpp"
-        "${PROJECT_SOURCE_DIR}/cpp/rnskia-android/GrAHardwareBufferUtils.cpp"
-    )
-endif()
-
 add_library(
         ${PACKAGE_NAME}
         SHARED
@@ -73,23 +51,22 @@ add_library(
         "${PROJECT_SOURCE_DIR}/cpp/jni/JniSkiaManager.cpp"
 
         "${PROJECT_SOURCE_DIR}/cpp/jni/JniPlatformContext.cpp"
-        "${PROJECT_SOURCE_DIR}/cpp/rnskia-android/gl/Error.cpp"
-        "${PROJECT_SOURCE_DIR}/cpp/rnskia-android/RNSkOpenGLCanvasProvider.cpp"
-        "${PROJECT_SOURCE_DIR}/cpp/rnskia-android/AHardwareBufferUtils.cpp"
-        "${PROJECT_SOURCE_DIR}/cpp/rnskia-android/RNSkAndroidVideo.cpp"
 
         "${PROJECT_SOURCE_DIR}/../cpp/jsi/JSICache.cpp"
         "${PROJECT_SOURCE_DIR}/../cpp/jsi/JsiPromises.cpp"
         "${PROJECT_SOURCE_DIR}/../cpp/jsi/Promise.cpp"
 
         "${PROJECT_SOURCE_DIR}/../cpp/rnskia/RNSkManager.cpp"
+        "${PROJECT_SOURCE_DIR}/../cpp/rnskia/RNSkGraphiteProducer.cpp"
+        "${PROJECT_SOURCE_DIR}/../cpp/rnskia/RNSkWindowSurface.cpp"
+        "${PROJECT_SOURCE_DIR}/../cpp/rnskia/RNDawnInterop.cpp"
+
+        "${PROJECT_SOURCE_DIR}/../cpp/rnwgpu/DawnBlobCache.cpp"
+        "${PROJECT_SOURCE_DIR}/../cpp/rnwgpu/DawnEventPump.cpp"
 
         "${PROJECT_SOURCE_DIR}/../cpp/api/third_party/CSSColorParser.cpp"
         "${PROJECT_SOURCE_DIR}/../cpp/api/third_party/base64.cpp"
         "${PROJECT_SOURCE_DIR}/../cpp/api/third_party/SkottieUtils.cpp"
-
-        "${PROJECT_SOURCE_DIR}/../cpp/api/JsiSkDispatcher.cpp"
-        ${BACKEND_SOURCES}
 )
 
 
@@ -146,18 +123,19 @@ set_property(TARGET skunicode_core PROPERTY IMPORTED_LOCATION "${SKIA_LIBS_PATH}
 add_library(skunicode_icu STATIC IMPORTED)
 set_property(TARGET skunicode_icu PROPERTY IMPORTED_LOCATION "${SKIA_LIBS_PATH}/libskunicode_icu.a")
 
-add_library(pathops STATIC IMPORTED)
-set_property(TARGET pathops PROPERTY IMPORTED_LOCATION "${SKIA_LIBS_PATH}/libpathops.a")
-
 add_library(jsonreader STATIC IMPORTED)
 set_property(TARGET jsonreader PROPERTY IMPORTED_LOCATION "${SKIA_LIBS_PATH}/libjsonreader.a")
 
-if(SK_GRAPHITE)
-    # Dawn is a shared library, the same artifact react-native-webgpu links, so
-    # an app that installs both packages loads exactly one Dawn copy.
-    add_library(webgpu_dawn SHARED IMPORTED)
-    set_property(TARGET webgpu_dawn PROPERTY IMPORTED_LOCATION "${SKIA_LIBS_PATH}/libwebgpu_dawn.so")
+# Dawn is a shared library from the same release as the Skia archives (or a
+# local build under libs/dawn), the same Dawn react-native-webgpu links, so an
+# app that installs both packages loads exactly one Dawn copy. DAWN_LIBS_PATH is
+# passed from Gradle, which guarantees the library like the Skia archives.
+if(NOT DAWN_LIBS_PATH)
+    message(FATAL_ERROR "react-native-skia: DAWN_LIBS_PATH is not set")
 endif()
+set (DAWN_LIB "${DAWN_LIBS_PATH}/${ANDROID_ABI}/libwebgpu_dawn.so")
+add_library(webgpu_dawn SHARED IMPORTED)
+set_property(TARGET webgpu_dawn PROPERTY IMPORTED_LOCATION "${DAWN_LIB}")
 
 find_library(
         LOG_LIB
@@ -179,7 +157,7 @@ else()
 endif()
 
 # Link
-set(COMMON_LIBS
+target_link_libraries(${PACKAGE_NAME}
     ${LOG_LIB}
     ReactAndroid::reactnative
     fbjni::fbjni
@@ -193,22 +171,9 @@ set(COMMON_LIBS
     ${SKIA_SKSG_LIB}
     ${SKIA_JSONREADER_LIB}
     ${SKIA_LIB}
-    -ljnigraphics
-    -lGLESv2
-    -lEGL
+    webgpu_dawn
     -landroid
 )
-
-if(SK_GRAPHITE)
-    target_link_libraries(${PACKAGE_NAME}
-        ${COMMON_LIBS}
-        webgpu_dawn
-    )
-else()
-    target_link_libraries(${PACKAGE_NAME}
-        ${COMMON_LIBS}
-    )
-endif()
 
 # Enable Android 16kb native library alignment
 if(CMAKE_ANDROID_NDK_VERSION VERSION_LESS "27")

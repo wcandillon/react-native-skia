@@ -28,8 +28,37 @@ end
 # Xcode's all-target headermap would let one pod's include resolve into the
 # other pod's file, so disable headermaps for both; each then resolves
 # includes only through its own HEADER_SEARCH_PATHS.
+# Some pods (e.g. RNSVG's RNSVGFilters resource bundle) still declare a 12.4
+# deployment target, which Xcode 27 rejects. Raise any pod below the app's own
+# target to it.
+raise_pod_deployment_targets = ->(installer) do
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      current = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+      next if current.nil? || Gem::Version.new(current) >= Gem::Version.new('15.1')
+
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.1'
+    end
+  end
+end
+
+# react-native-test-app generates the app's Info.plist from its own template
+# and takes no extra keys from app.json. Without this one iOS caps every
+# display link at 60 Hz on iPhone, so a ProMotion iPhone would never show the
+# canvases above 60 fps (see the docs, "High refresh rate displays").
+opt_in_promotion = ->(_installer) do
+  plist_path = "#{ws_dir}/node_modules/.generated/ios/Info.plist"
+  return unless File.exist?(plist_path)
+
+  info = Xcodeproj::Plist.read_from_path(plist_path)
+  info['CADisableMinimumFrameDurationOnPhone'] = true
+  Xcodeproj::Plist.write_to_path(info, plist_path)
+end
+
 example_post_install = ->(installer) do
   fix_fmt_consteval.call(installer)
+  raise_pod_deployment_targets.call(installer)
+  opt_in_promotion.call(installer)
   installer.pods_project.targets.each do |target|
     next unless ['react-native-skia', 'react-native-webgpu'].include?(target.name)
 

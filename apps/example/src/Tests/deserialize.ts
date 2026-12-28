@@ -1,4 +1,4 @@
-import { Skia, TileMode } from "@shopify/react-native-skia";
+import { Skia, TileMode } from "react-native-skia";
 import React from "react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -28,7 +28,6 @@ export const parseNode = (
 
 export const parseProps = (props: SerializedProps, assets: Assets) => {
   const newProps: SerializedProps = {};
-  newProps.localAssets = assets.localAssets.map((asset: string) => asset);
   Object.keys(props).forEach((key) => {
     const value = parseProp(props[key], assets);
     newProps[key] = value;
@@ -58,7 +57,7 @@ const parseProp = (value: any, assets: Assets): any => {
     } else if (value.__typename__ === "Path") {
       return Skia.Path.MakeFromCmds(value.cmds);
     } else if (value.__typename__ === "RawImage") {
-      return Skia.Image.MakeImageFromEncoded(Skia.Data.fromBase64(value.data));
+      return Skia.Image.MakeFromEncoded(Skia.Data.fromBase64(value.data));
     } else if (value.__typename__ === "Image") {
       const asset = assets[value.name];
       if (!asset) {
@@ -92,7 +91,7 @@ const parseProp = (value: any, assets: Assets): any => {
       const assets: any = {};
       if (value.assets) {
         Object.keys(value.assets).forEach((key) => {
-          assets[key] = Skia.Data.fromBytes(new Uint8Array(value.assets[key]));
+          assets[key] = Skia.Data.fromBase64(value.assets[key]);
         });
       }
       return Skia.Skottie.Make(value.source, assets);

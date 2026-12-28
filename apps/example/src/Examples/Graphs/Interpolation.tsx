@@ -1,14 +1,5 @@
-import type {
-  AnimatedProps,
-  PathProps,
-  SkPath,
-} from "@shopify/react-native-skia";
-import {
-  interpolatePaths,
-  Canvas,
-  Fill,
-  Path,
-} from "@shopify/react-native-skia";
+import type { AnimatedProps, PathProps, SkPath } from "react-native-skia";
+import { interpolatePaths, Canvas, Fill, Path } from "react-native-skia";
 import React, { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
@@ -73,14 +64,12 @@ const TransitioningPath = ({
 
   // The animated path is derived from the current and next paths based
   // on the value of the progress.
-  const animatedPath = useDerivedValue(
-    () =>
-      interpolatePaths(
-        progress.value,
-        [0, 1],
-        [currentPathRef.value, nextPathRef.value]
-      ),
-    [progress, path]
+  const animatedPath = useDerivedValue(() =>
+    interpolatePaths(
+      progress.value,
+      [0, 1],
+      [currentPathRef.value, nextPathRef.value]
+    )
   );
 
   useEffect(() => {

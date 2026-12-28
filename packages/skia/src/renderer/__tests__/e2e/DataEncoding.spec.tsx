@@ -1,5 +1,5 @@
 import { itRunsE2eOnly } from "../../../__tests__/setup";
-import { surface } from "../setup";
+import { resolveFile, surface } from "../setup";
 
 describe("Data Encoding", () => {
   itRunsE2eOnly("encodeToBytes() from CPU image", async () => {
@@ -7,11 +7,11 @@ describe("Data Encoding", () => {
       const data = Skia.Data.fromBase64(
         "R0lGODlhAQABAIAAAGGqHwAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw=="
       );
-      const img = Skia.Image.MakeImageFromEncoded(data);
+      const img = Skia.Image.MakeFromEncoded(data);
       if (!img) {
         return [];
       }
-      return Array.from(img.encodeToBytes());
+      return img.encodeToBytes().then((bytes) => Array.from(bytes));
     });
     expect(result).toEqual([
       137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1,
@@ -26,7 +26,7 @@ describe("Data Encoding", () => {
       const data = Skia.Data.fromBase64(
         "R0lGODlhAQABAIAAAGGqHwAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw=="
       );
-      const img = Skia.Image.MakeImageFromEncoded(data);
+      const img = Skia.Image.MakeFromEncoded(data);
       if (!img) {
         return "";
       }
@@ -41,7 +41,7 @@ describe("Data Encoding", () => {
       const data = Skia.Data.fromBase64(
         "R0lGODlhAQABAIAAAGGqHwAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw=="
       );
-      const img = Skia.Image.MakeImageFromEncoded(data);
+      const img = Skia.Image.MakeFromEncoded(data);
       if (!img) {
         return [];
       }
@@ -50,7 +50,7 @@ describe("Data Encoding", () => {
       canvas.drawImage(img, 0, 0);
       const snapshotImage = Skia.Image.MakeNull();
       offscreen.makeImageSnapshot(undefined, snapshotImage);
-      return Array.from(snapshotImage.encodeToBytes());
+      return snapshotImage.encodeToBytes().then((bytes) => Array.from(bytes));
     });
     expect(result.length).toBeGreaterThan(0);
   });
@@ -59,7 +59,7 @@ describe("Data Encoding", () => {
       const data = Skia.Data.fromBase64(
         "R0lGODlhAQABAIAAAGGqHwAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw=="
       );
-      const img = Skia.Image.MakeImageFromEncoded(data);
+      const img = Skia.Image.MakeFromEncoded(data);
       if (!img) {
         return "";
       }
@@ -71,5 +71,27 @@ describe("Data Encoding", () => {
       return snapshotImage.encodeToBase64();
     });
     expect(result.length).toBeGreaterThan(0);
+  });
+
+  it("fromBytes() from a view in a larger buffer", async () => {
+    const result = await surface.eval(
+      (Skia, ctx) => {
+        const padding = 10;
+        const padded = new Uint8Array(ctx.font.length + 2 * padding);
+        padded.set(ctx.font, padding);
+        const view = padded.subarray(padding, padding + ctx.font.length);
+        const typeface = Skia.Typeface.MakeFromData(Skia.Data.fromBytes(view));
+        return typeface === null
+          ? []
+          : Skia.Font(typeface, 16).getGlyphIDs("Hi");
+      },
+      {
+        font: Array.from(
+          resolveFile("skia/__tests__/assets/Roboto-Medium.ttf")
+        ),
+      }
+    );
+    expect(result).toHaveLength(2);
+    expect(result).not.toContain(0);
   });
 });

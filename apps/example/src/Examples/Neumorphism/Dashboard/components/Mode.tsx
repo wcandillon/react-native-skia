@@ -7,7 +7,7 @@ import {
   Group,
   useImage,
   Image,
-} from "@shopify/react-native-skia";
+} from "react-native-skia";
 import React from "react";
 import type { SharedValue } from "react-native-reanimated";
 import { useDerivedValue } from "react-native-reanimated";
@@ -19,10 +19,7 @@ interface ModeProps {
 }
 
 export const Mode = ({ translateY }: ModeProps) => {
-  const transform = useDerivedValue(
-    () => [{ translateY: translateY.value }],
-    [translateY]
-  );
+  const transform = useDerivedValue(() => [{ translateY: translateY.value }]);
   const image = useImage(require("./settings.png"));
 
   return (

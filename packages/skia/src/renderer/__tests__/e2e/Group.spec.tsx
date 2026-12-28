@@ -28,7 +28,7 @@ describe("Group", () => {
         </Group>
       </>
     );
-    checkImage(img, docPath("group/clip-rect.png"));
+    await checkImage(img, docPath("group/clip-rect.png"));
   });
   it("Should use a rounded rectangle as a clip", async () => {
     const { oslo } = images;
@@ -54,16 +54,15 @@ describe("Group", () => {
         />
       </Group>
     );
-    checkImage(img, docPath("group/clip-rrect.png"));
+    await checkImage(img, docPath("group/clip-rrect.png"));
   });
   it("Should use a path as a clip", async () => {
     const { oslo } = images;
-    const { processTransform2d, Skia } = importSkia();
+    const { Skia } = importSkia();
     const star = Skia.Path.MakeFromSVGString(
       "M 128 0 L 168 80 L 256 93 L 192 155 L 207 244 L 128 202 L 49 244 L 64 155 L 0 93 L 88 80 L 128 0 Z"
     )!;
     expect(star).toBeTruthy();
-    star.transform(processTransform2d([{ scale: 1 }]));
     const size = surface.width;
     const img = await surface.draw(
       <Group clip={star}>
@@ -77,18 +76,17 @@ describe("Group", () => {
         />
       </Group>
     );
-    checkImage(img, docPath("group/clip-path.png"));
+    await checkImage(img, docPath("group/clip-path.png"));
   });
   it("Should invert a clip", async () => {
     const { oslo } = images;
     const { width } = surface;
     const size = width;
-    const { processTransform2d, Skia } = importSkia();
+    const { Skia } = importSkia();
     const star = Skia.Path.MakeFromSVGString(
       "M 128 0 L 168 80 L 256 93 L 192 155 L 207 244 L 128 202 L 49 244 L 64 155 L 0 93 L 88 80 L 128 0 Z"
     )!;
     expect(star).toBeTruthy();
-    star.transform(processTransform2d([{ scale: 1 }]));
     const img = await surface.draw(
       <Group clip={star} invertClip>
         <Image
@@ -101,7 +99,7 @@ describe("Group", () => {
         />
       </Group>
     );
-    checkImage(img, docPath("group/invert-clip.png"));
+    await checkImage(img, docPath("group/invert-clip.png"));
   });
   it("Should scale an SVG Path properly", async () => {
     const { width, height } = surface;
@@ -123,6 +121,6 @@ describe("Group", () => {
         />
       </FitBox>
     );
-    checkImage(img, docPath("group/scale-path.png"));
+    await checkImage(img, docPath("group/scale-path.png"));
   });
 });

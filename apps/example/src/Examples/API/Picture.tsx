@@ -1,12 +1,6 @@
 import React, { useMemo } from "react";
 import { StyleSheet } from "react-native";
-import {
-  createPicture,
-  Canvas,
-  Picture,
-  Skia,
-  Group,
-} from "@shopify/react-native-skia";
+import { createPicture, Canvas, Picture, Skia, Group } from "react-native-skia";
 
 // Create picture
 const picture = createPicture(
@@ -27,7 +21,7 @@ export const PictureExample = () => {
   const serialized = useMemo(() => picture.serialize(), []);
   // Create a copy from serialized data
   const copyOfPicture = useMemo(
-    () => (serialized ? Skia.Picture.MakePicture(serialized) : null),
+    () => (serialized ? Skia.Picture.Make(serialized) : null),
     [serialized]
   );
 

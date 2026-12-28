@@ -3,7 +3,7 @@ import nodePath from "path";
 
 import React from "react";
 
-import { processResult } from "../../__tests__/setup";
+import { processResult, decodePNG } from "../../__tests__/setup";
 import { Circle, FitBox, Rect, Image, Group, fitbox } from "../components";
 
 import { drawOnNode, width, height, importSkia } from "./setup";
@@ -19,7 +19,7 @@ describe("FitBox", () => {
         <Rect x={0} y={0} width={width} height={height} color="lightblue" />
       </FitBox>
     );
-    processResult(surface, "snapshots/drawings/lightblue-rect.png");
+    await processResult(surface, "snapshots/drawings/lightblue-rect.png");
   });
   it("Should take the bottom right quarter of the circle and scale to the full canvas", async () => {
     const { Skia } = importSkia();
@@ -36,17 +36,19 @@ describe("FitBox", () => {
         />
       </FitBox>
     );
-    processResult(surface, "snapshots/drawings/lightblue-quarter-circle.png");
+    await processResult(
+      surface,
+      "snapshots/drawings/lightblue-quarter-circle.png"
+    );
   });
   it("Should scale the image (1)", async () => {
     const { Skia, rect } = importSkia();
-    const image = Skia.Image.MakeImageFromEncoded(
-      Skia.Data.fromBytes(
-        fs.readFileSync(
-          nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
-        )
+    const image = decodePNG(
+      Skia,
+      fs.readFileSync(
+        nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
       )
-    )!;
+    );
     const surface = await drawOnNode(
       <Group
         transform={fitbox(
@@ -64,17 +66,16 @@ describe("FitBox", () => {
         />
       </Group>
     );
-    processResult(surface, "snapshots/drawings/scaled-image.png");
+    await processResult(surface, "snapshots/drawings/scaled-image.png");
   });
   it("Should scale the image (2)", async () => {
     const { Skia, rect } = importSkia();
-    const image = Skia.Image.MakeImageFromEncoded(
-      Skia.Data.fromBytes(
-        fs.readFileSync(
-          nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
-        )
+    const image = decodePNG(
+      Skia,
+      fs.readFileSync(
+        nodePath.resolve(__dirname, "../../skia/__tests__/assets/box.png")
       )
-    )!;
+    );
     const screen = rect(256, 128, 256, 512);
     const surface = await drawOnNode(
       <Group>
@@ -93,17 +94,16 @@ describe("FitBox", () => {
         <Rect rect={screen} color="green" opacity={0.5} />
       </Group>
     );
-    processResult(surface, "snapshots/drawings/scaled-image2.png");
+    await processResult(surface, "snapshots/drawings/scaled-image2.png");
   });
   it("Should rotate and scale the image", async () => {
     const { Skia, rect } = importSkia();
-    const image = Skia.Image.MakeImageFromEncoded(
-      Skia.Data.fromBytes(
-        fs.readFileSync(
-          nodePath.resolve(__dirname, "../../skia/__tests__/assets/box2.png")
-        )
+    const image = decodePNG(
+      Skia,
+      fs.readFileSync(
+        nodePath.resolve(__dirname, "../../skia/__tests__/assets/box2.png")
       )
-    )!;
+    );
     const screen = rect(256, 128, 256, 512);
     const imageRect = rect(0, 0, image.width(), image.height());
     const transform = fitbox("contain", imageRect, screen, 270);
@@ -121,11 +121,11 @@ describe("FitBox", () => {
         <Rect rect={screen} color="green" opacity={0.5} />
       </Group>
     );
-    processResult(surface, "snapshots/drawings/rotated-scaled-image.png");
+    await processResult(surface, "snapshots/drawings/rotated-scaled-image.png");
   });
 
   test("transform simple rectangle with fitbox fill", () => {
-    const { Skia, processTransform2d } = importSkia();
+    const { Skia, processTransform2D } = importSkia();
 
     const path = Skia.PathBuilder.Make()
       .moveTo(0, 0)
@@ -138,7 +138,9 @@ describe("FitBox", () => {
     const src = path.computeTightBounds();
     const dst = Skia.XYWHRect(0, 0, 20, 20);
     const transform = fitbox("fill", src, dst);
-    const c = path.copy().transform(processTransform2d(transform));
+    const c = Skia.PathBuilder.MakeFromPath(path.copy())
+      .transform(processTransform2D(transform))
+      .build();
     const newBounds = c.computeTightBounds();
     expect(newBounds.x).toBe(0);
     expect(newBounds.y).toBe(0);
@@ -147,7 +149,7 @@ describe("FitBox", () => {
   });
 
   test("transform simple rectangle with fitbox contain", () => {
-    const { Skia, processTransform2d } = importSkia();
+    const { Skia, processTransform2D } = importSkia();
 
     const path = Skia.PathBuilder.Make()
       .moveTo(0, 0)
@@ -162,7 +164,9 @@ describe("FitBox", () => {
     const dst = Skia.XYWHRect(0, 0, 20, 20);
     const matrix = fitbox("contain", src, dst);
 
-    const transformedPath = path.transform(processTransform2d(matrix));
+    const transformedPath = Skia.PathBuilder.MakeFromPath(path)
+      .transform(processTransform2D(matrix))
+      .build();
     const newBounds = transformedPath.computeTightBounds();
     expect(newBounds.x).toBe(0);
     expect(newBounds.y).toBe(5);
@@ -171,13 +175,15 @@ describe("FitBox", () => {
   });
 
   test("transform line with fitbox scale", () => {
-    const { Skia, processTransform2d } = importSkia();
+    const { Skia, processTransform2D } = importSkia();
     const path = Skia.PathBuilder.Make().moveTo(0, 0).lineTo(5, 5).build();
 
     const src = path.computeTightBounds();
     const dst = Skia.XYWHRect(0, 0, 10, 10);
     const matrix = fitbox("fill", src, dst);
-    const transformedPath = path.transform(processTransform2d(matrix));
+    const transformedPath = Skia.PathBuilder.MakeFromPath(path)
+      .transform(processTransform2D(matrix))
+      .build();
     const newBounds = transformedPath.computeTightBounds();
     expect(newBounds.x).toBe(0);
     expect(newBounds.y).toBe(0);
@@ -186,7 +192,7 @@ describe("FitBox", () => {
   });
 
   test("transform with offset destination", () => {
-    const { Skia, processTransform2d } = importSkia();
+    const { Skia, processTransform2D } = importSkia();
     const path = Skia.PathBuilder.Make()
       .moveTo(0, 0)
       .lineTo(4, 0)
@@ -198,7 +204,9 @@ describe("FitBox", () => {
     const src = path.computeTightBounds();
     const dst = Skia.XYWHRect(10, 20, 8, 8);
     const matrix = fitbox("fill", src, dst);
-    const transformedPath = path.transform(processTransform2d(matrix));
+    const transformedPath = Skia.PathBuilder.MakeFromPath(path)
+      .transform(processTransform2D(matrix))
+      .build();
     const newBounds = transformedPath.computeTightBounds();
     expect(newBounds.x).toBe(10);
     expect(newBounds.y).toBe(20);
@@ -207,7 +215,7 @@ describe("FitBox", () => {
   });
 
   test("transform with cover fit mode", () => {
-    const { Skia, processTransform2d } = importSkia();
+    const { Skia, processTransform2D } = importSkia();
     const path = Skia.PathBuilder.Make()
       .moveTo(0, 0)
       .lineTo(10, 0)
@@ -219,7 +227,9 @@ describe("FitBox", () => {
     const src = path.computeTightBounds();
     const dst = Skia.XYWHRect(0, 0, 10, 10);
     const matrix = fitbox("cover", src, dst);
-    const transformedPath = path.transform(processTransform2d(matrix));
+    const transformedPath = Skia.PathBuilder.MakeFromPath(path)
+      .transform(processTransform2D(matrix))
+      .build();
     const newBounds = transformedPath.computeTightBounds();
     expect(newBounds.x).toBe(-5);
     expect(newBounds.y).toBe(0);
@@ -678,4 +688,22 @@ describe("FitBox", () => {
       expect(bounds.height).toBeCloseTo(275.55, 2);
     });
   });
+
+  it.each([0, 90, 180, 270] as const)(
+    "fits a rectangle that is not at the origin with a rotation of %i",
+    (rotation) => {
+      const { Skia, processTransform2D } = importSkia();
+      const src = Skia.XYWHRect(10, 20, 100, 50);
+      const dst = Skia.XYWHRect(30, 40, 200, 200);
+      const path = Skia.PathBuilder.Make()
+        .addRect(src)
+        .transform(processTransform2D(fitbox("fill", src, dst, rotation)))
+        .build();
+      const { x, y, width: w, height: h } = path.computeTightBounds();
+      expect(x).toBeCloseTo(30, 3);
+      expect(y).toBeCloseTo(40, 3);
+      expect(w).toBeCloseTo(200, 3);
+      expect(h).toBeCloseTo(200, 3);
+    }
+  );
 });

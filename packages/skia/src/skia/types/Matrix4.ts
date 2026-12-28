@@ -34,7 +34,7 @@ export type Matrix4 = readonly [
   number,
 ];
 
-type Transform3dName =
+type Transform3DName =
   | "translateX"
   | "translateY"
   | "translateZ"
@@ -52,14 +52,14 @@ type Transform3dName =
   | "matrix";
 
 type Transformations = {
-  [Name in Transform3dName]: Name extends "matrix"
+  [Name in Transform3DName]: Name extends "matrix"
     ? Matrix4
     : Name extends "translate"
       ? Vec3 | Vec2
       : number;
 };
 
-type Transform3d =
+type Transform3D =
   | Pick<Transformations, "translateX">
   | Pick<Transformations, "translateY">
   | Pick<Transformations, "translateZ">
@@ -76,7 +76,7 @@ type Transform3d =
   | Pick<Transformations, "rotate">
   | Pick<Transformations, "matrix">;
 
-export type Transforms3d = Transform3d[];
+export type Transforms3D = Transform3D[];
 
 const exhaustiveCheck = (a: never): never => {
   "worklet";
@@ -166,7 +166,7 @@ export const matrixVecMul4 = (m: Matrix4, v: Vec4): Vec4 => {
 /**
  * @worklet
  */
-export const mapPoint3d = (m: Matrix4, v: Vec3) => {
+export const mapPoint3D = (m: Matrix4, v: Vec3) => {
   "worklet";
   const r = matrixVecMul4(m, [...v, 1]);
   return [r[0] / r[3], r[1] / r[3], r[2] / r[3]] as const;
@@ -277,10 +277,10 @@ export const rotateY = (value: number, p?: Point) => {
 /**
  * @worklet
  */
-export const processTransform3d = (transforms: Transforms3d) => {
+export const processTransform3D = (transforms: Transforms3D) => {
   "worklet";
   return transforms.reduce((acc, val) => {
-    const key = Object.keys(val)[0] as Transform3dName;
+    const key = Object.keys(val)[0] as Transform3DName;
     const transform = val as Pick<Transformations, typeof key>;
     if (key === "translateX") {
       const value = transform[key];

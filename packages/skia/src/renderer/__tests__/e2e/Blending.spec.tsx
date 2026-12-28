@@ -24,7 +24,7 @@ describe("Test Blending", () => {
         <Fill />
       </Group>
     );
-    checkImage(image, "snapshots/runtime-effects/linear-gradient.png");
+    await checkImage(image, "snapshots/runtime-effects/linear-gradient.png");
   });
 
   it("should display a color", async () => {
@@ -33,7 +33,7 @@ describe("Test Blending", () => {
         <ColorShader color="lightblue" />
       </Fill>
     );
-    checkImage(image, docPath("shaders/color.png"));
+    await checkImage(image, docPath("shaders/color.png"));
   });
 
   it("should blend cyan/magenta/yellow to black (multiply)", async () => {
@@ -50,7 +50,7 @@ describe("Test Blending", () => {
         </Blend>
       </Fill>
     );
-    checkImage(image, "snapshots/runtime-effects/blend-multiply.png");
+    await checkImage(image, "snapshots/runtime-effects/blend-multiply.png");
   });
 
   it("should blend using color burn", async () => {
@@ -67,7 +67,7 @@ describe("Test Blending", () => {
         </Blend>
       </Fill>
     );
-    checkImage(image, "snapshots/runtime-effects/blend-color-burn.png", {
+    await checkImage(image, "snapshots/runtime-effects/blend-color-burn.png", {
       maxPixelDiff: 324,
     });
     image = await surface.draw(
@@ -79,9 +79,31 @@ describe("Test Blending", () => {
         </Blend>
       </Fill>
     );
-    checkImage(image, "snapshots/runtime-effects/blend-color-burn2.png", {
+    await checkImage(image, "snapshots/runtime-effects/blend-color-burn2.png", {
       maxPixelDiff: 324,
     });
+  });
+
+  it("should reject the custom blend modes where Skia has none", async () => {
+    const result = await surface.eval((Skia) => {
+      const plusLighter = 1002;
+      const color = Skia.Color("red");
+      const shader = Skia.Shader.MakeColor(color);
+      const filter = Skia.ImageFilter.MakeOffset(1, 1, null);
+      return [
+        () => Skia.Shader.MakeBlend(plusLighter, shader, shader),
+        () => Skia.ColorFilter.MakeBlend(color, plusLighter),
+        () => Skia.ImageFilter.MakeBlend(plusLighter, filter, filter),
+      ].map((makeBlend) => {
+        try {
+          makeBlend();
+          return "accepted";
+        } catch (e) {
+          return "rejected";
+        }
+      });
+    });
+    expect(result).toEqual(["rejected", "rejected", "rejected"]);
   });
 
   it("should blend using multiply", async () => {
@@ -98,7 +120,7 @@ describe("Test Blending", () => {
         </Blend>
       </Fill>
     );
-    checkImage(image, "snapshots/runtime-effects/blend-color-burn3.png");
+    await checkImage(image, "snapshots/runtime-effects/blend-color-burn3.png");
     image = await surface.draw(
       <Fill>
         <Blend mode="colorBurn">
@@ -110,6 +132,6 @@ describe("Test Blending", () => {
         </Blend>
       </Fill>
     );
-    checkImage(image, "snapshots/runtime-effects/blend-color-burn3.png");
+    await checkImage(image, "snapshots/runtime-effects/blend-color-burn3.png");
   });
 });

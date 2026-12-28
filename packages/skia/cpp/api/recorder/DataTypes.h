@@ -1,13 +1,46 @@
 #pragma once
 
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
 #include <jsi/jsi.h>
+
+#include "include/core/SkData.h"
+#include "include/utils/SkParsePath.h"
+
+#include "api/JsiSkPath.h"
+#include "api/JsiSkRRect.h"
+#include "api/JsiSkRect.h"
+#include "api/JsiSkRuntimeEffect.h"
+
+#include "PropTypes.h"
 
 namespace RNSkia {
 
-using Uniforms = std::map<std::string, std::vector<float>>;
+/**
+ * Appends the numbers of an indexable object that is not an array to
+ * `result`: all of them for a typed array, the 4 channels of a color for an
+ * object without a length.
+ */
+inline void readIndexable(jsi::Runtime &runtime, const jsi::Object &object,
+                          std::vector<float> &result) {
+  auto length = object.getProperty(runtime, "length");
+  const auto size =
+      length.isNumber() ? static_cast<size_t>(length.getNumber()) : 4;
+  result.reserve(result.size() + size);
+  for (size_t i = 0; i < size; i++) {
+    const auto name = std::to_string(i);
+    if (object.hasProperty(runtime, name.c_str())) {
+      result.push_back(static_cast<float>(
+          object.getProperty(runtime, name.c_str()).asNumber()));
+    }
+  }
+}
 
-std::vector<float> processArray(jsi::Runtime &runtime,
-                                const jsi::Array &array) {
+inline std::vector<float> processArray(jsi::Runtime &runtime,
+                                       const jsi::Array &array) {
   std::vector<float> result;
   size_t length = array.length(runtime);
   result.reserve(length);
@@ -22,33 +55,24 @@ std::vector<float> processArray(jsi::Runtime &runtime,
           processArray(runtime, element.asObject(runtime).asArray(runtime));
       result.insert(result.end(), subArray.begin(), subArray.end());
     } else if (element.isObject()) {
-      auto indexableObj = element.asObject(runtime);
-      std::vector<float> values;
-      values.reserve(4);
-      for (int i = 0; i < 4; i++) {
-        if (indexableObj.hasProperty(runtime, std::to_string(i).c_str())) {
-          result.push_back(static_cast<float>(
-              indexableObj.getProperty(runtime, std::to_string(i).c_str())
-                  .asNumber()));
-        }
-      }
+      readIndexable(runtime, element.asObject(runtime), result);
     }
   }
   return result;
 }
 
-bool isJSPoint(jsi::Runtime &runtime, const jsi::Value &value) {
+inline bool isJSPoint(jsi::Runtime &runtime, const jsi::Value &value) {
   return value.isObject() &&
          value.asObject(runtime).hasProperty(runtime, "x") &&
          value.asObject(runtime).hasProperty(runtime, "y");
 }
 
-bool isIndexable(jsi::Runtime &runtime, const jsi::Value &value) {
+inline bool isIndexable(jsi::Runtime &runtime, const jsi::Value &value) {
   return value.isObject() && value.asObject(runtime).hasProperty(runtime, "0");
 }
 
-std::shared_ptr<SkRect> processRect(jsi::Runtime &runtime,
-                                    const jsi::Value &value) {
+inline std::shared_ptr<SkRect> processRect(jsi::Runtime &runtime,
+                                           const jsi::Value &value) {
   if (value.isObject()) {
     auto object = value.asObject(runtime);
     auto ptr = tryGetJsiObject<JsiSkRect>(runtime, object);
@@ -68,7 +92,7 @@ std::shared_ptr<SkRect> processRect(jsi::Runtime &runtime,
   return nullptr;
 }
 
-SkPoint processPoint(jsi::Runtime &runtime, const jsi::Value &value) {
+inline SkPoint processPoint(jsi::Runtime &runtime, const jsi::Value &value) {
   if (value.isObject()) {
     auto object = value.asObject(runtime);
     if (object.hasProperty(runtime, "x") && object.hasProperty(runtime, "y")) {
@@ -78,11 +102,11 @@ SkPoint processPoint(jsi::Runtime &runtime, const jsi::Value &value) {
     }
   }
   throw std::runtime_error("Couldn't read point value");
-};
+}
 
 // TODO: return the SkRRect directly
-std::shared_ptr<SkRRect> processRRect(jsi::Runtime &runtime,
-                                      const jsi::Value &value) {
+inline std::shared_ptr<SkRRect> processRRect(jsi::Runtime &runtime,
+                                             const jsi::Value &value) {
   if (value.isObject()) {
     auto object = value.asObject(runtime);
     auto ptr = tryGetJsiObject<JsiSkRRect>(runtime, object);
@@ -119,8 +143,8 @@ std::shared_ptr<SkRRect> processRRect(jsi::Runtime &runtime,
 }
 
 // Return SkPath instead of shared_ptr<SkPath>
-std::shared_ptr<SkPath> processPath(jsi::Runtime &runtime,
-                                    const jsi::Value &value) {
+inline std::shared_ptr<SkPath> processPath(jsi::Runtime &runtime,
+                                           const jsi::Value &value) {
   if (value.isString()) {
     auto pathString = value.getString(runtime).utf8(runtime);
     SkPath result;
@@ -137,88 +161,6 @@ std::shared_ptr<SkPath> processPath(jsi::Runtime &runtime,
     }
   }
   return nullptr;
-}
-
-// Function to process uniforms and return SkData for PushShaderCmd
-inline sk_sp<SkData> processUniforms(const sk_sp<SkRuntimeEffect> &effect,
-                                     const Uniforms &uniforms) {
-
-  size_t uniformSize = effect->uniformSize();
-  auto uniformsData = SkData::MakeUninitialized(uniformSize);
-  auto uniformDataPtr = static_cast<float *>(uniformsData->writable_data());
-
-  const auto &sourceUniforms = effect->uniforms();
-  for (const auto &uniform : sourceUniforms) {
-    auto it = uniforms.find(std::string(uniform.name));
-    if (it == uniforms.end()) {
-      throw std::runtime_error("Missing uniform value for: " +
-                               std::string(uniform.name));
-    }
-
-    const auto &uniformValues = it->second;
-    RuntimeEffectUniform reu = JsiSkRuntimeEffect::fromUniform(uniform);
-    size_t expectedSize = reu.columns * reu.rows;
-
-    if (uniformValues.size() != expectedSize) {
-      throw std::runtime_error(
-          "Incorrect uniform size for: " + std::string(uniform.name) +
-          ". Expected " + std::to_string(expectedSize) + " got " +
-          std::to_string(uniformValues.size()));
-    }
-
-    // Process each element in the uniform
-    for (std::size_t j = 0; j < expectedSize; ++j) {
-      const std::size_t offset = reu.slot + j;
-      float fValue = uniformValues[j];
-
-      if (reu.isInteger) {
-        int iValue = static_cast<int>(fValue);
-        uniformDataPtr[offset] = SkBits2Float(iValue);
-      } else {
-        uniformDataPtr[offset] = fValue;
-      }
-    }
-  }
-
-  return uniformsData;
-}
-
-inline void processUniforms(SkRuntimeShaderBuilder &builder,
-                            const sk_sp<SkRuntimeEffect> &effect,
-                            const Uniforms &uniforms) {
-
-  const auto &sourceUniforms = effect->uniforms();
-  for (const auto &uniform : sourceUniforms) {
-    auto it = uniforms.find(std::string(uniform.name));
-    if (it == uniforms.end()) {
-      throw std::runtime_error("Missing uniform value for: " +
-                               std::string(uniform.name));
-    }
-
-    const auto &uniformValues = it->second;
-    RuntimeEffectUniform reu = JsiSkRuntimeEffect::fromUniform(uniform);
-    size_t expectedSize = reu.columns * reu.rows;
-
-    if (uniformValues.size() != expectedSize) {
-      throw std::runtime_error(
-          "Incorrect uniform size for: " + std::string(uniform.name) +
-          ". Expected " + std::to_string(expectedSize) + " got " +
-          std::to_string(uniformValues.size()));
-    }
-
-    auto builderUniform = builder.uniform(uniform.name);
-
-    if (reu.isInteger) {
-      std::vector<float> convertedValues(uniformValues.size());
-      for (size_t i = 0; i < uniformValues.size(); ++i) {
-        int iValue = static_cast<int>(uniformValues[i]);
-        convertedValues[i] = SkBits2Float(iValue);
-      }
-      builderUniform.set(convertedValues.data(), convertedValues.size());
-    } else {
-      builderUniform.set(uniformValues.data(), uniformValues.size());
-    }
-  }
 }
 
 } // namespace RNSkia

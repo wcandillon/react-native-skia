@@ -60,7 +60,7 @@ declare module "react" {
   namespace JSX {
     interface IntrinsicElements {
       skGroup: SkiaProps<GroupProps>;
-      skLayer: SkiaProps<ChildrenProps>;
+      skLayer: SkiaProps<ChildrenProps & Pick<GroupProps, "zIndex">>;
       skPaint: SkiaProps<PaintProps>;
 
       // Drawings

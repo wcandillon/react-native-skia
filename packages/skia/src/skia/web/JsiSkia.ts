@@ -1,8 +1,11 @@
 import type { CanvasKit } from "canvaskit-wasm";
 
 import type {
-  JsiRecorder,
+  JSIRecorder,
+  JSICanvasStore,
+  ShapeBlobOptions,
   SkContourMeasureIter,
+  SkGPULostInfo,
   Skia,
   SkPath,
   SkRect,
@@ -37,14 +40,13 @@ import { JsiSkSVGFactory } from "./JsiSkSVGFactory";
 import { JsiSkTextBlobFactory } from "./JsiSkTextBlobFactory";
 import { JsiSkFont } from "./JsiSkFont";
 import { MakeVertices } from "./JsiSkVerticesFactory";
+import { JsiSkShapeBlob } from "./JsiSkShapeBlob";
 import { JsiSkPath } from "./JsiSkPath";
 import { JsiSkTypeface } from "./JsiSkTypeface";
 import { JsiSkTypefaceFontProviderFactory } from "./JsiSkTypefaceFontProviderFactory";
 import { JsiSkFontMgrFactory } from "./JsiSkFontMgrFactory";
 import { JsiSkAnimatedImageFactory } from "./JsiSkAnimatedImageFactory";
 import { JsiSkParagraphBuilderFactory } from "./JsiSkParagraphBuilderFactory";
-import { JsiSkNativeBufferFactory } from "./JsiSkNativeBufferFactory";
-import { createVideo } from "./JsiVideo";
 import { throwNotImplementedOnRNWeb } from "./Host";
 import { JsiSkottieFactory } from "./JsiSkottieFactory";
 
@@ -126,6 +128,8 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
   AnimatedImage: new JsiSkAnimatedImageFactory(CanvasKit),
   SVG: new JsiSkSVGFactory(CanvasKit),
   TextBlob: new JsiSkTextBlobFactory(CanvasKit),
+  ShapeBlob: (options?: ShapeBlobOptions) =>
+    new JsiSkShapeBlob(CanvasKit, options),
   XYWHRect: (x: number, y: number, width: number, height: number) => {
     return new JsiSkRect(CanvasKit, CanvasKit.XYWHRect(x, y, width, height));
   },
@@ -133,13 +137,44 @@ export const JsiSkApi = (CanvasKit: CanvasKit): Skia => ({
   TypefaceFontProvider: new JsiSkTypefaceFontProviderFactory(CanvasKit),
   FontMgr: new JsiSkFontMgrFactory(CanvasKit),
   ParagraphBuilder: new JsiSkParagraphBuilderFactory(CanvasKit),
-  NativeBuffer: new JsiSkNativeBufferFactory(CanvasKit),
   Skottie: new JsiSkottieFactory(CanvasKit),
-  Video: createVideo.bind(null, CanvasKit),
-  Recorder: () => {
-    return throwNotImplementedOnRNWeb<JsiRecorder>();
+  CanvasStore: () => {
+    return throwNotImplementedOnRNWeb<JSICanvasStore>();
   },
+  Recorder: () => {
+    return throwNotImplementedOnRNWeb<JSIRecorder>();
+  },
+  // CanvasKit manages the memory of its WebGL contexts itself.
+  purgeGPUResources: () => {},
+  setGPUBudgets: () => {},
+  getGPUMemory: () => ({
+    context: { bytes: 0, budget: 0 },
+    recorders: { bytes: 0, budget: 0 },
+    imageCache: { bytes: 0, budget: 0 },
+  }),
+  // CanvasKit reports no GPU error.
+  getGPUErrors: () => [],
+  getGPUCapabilities: () => null,
   getNativeDevice: () => {
     return throwNotImplementedOnRNWeb<bigint>();
+  },
+  // CanvasKit renders on WebGL and falls back to software on its own, so
+  // the device is never reported lost.
+  gpu: {
+    isAvailable: true,
+    backend: "WebGL",
+    vendor: "",
+    architecture: "",
+    device: "",
+    description: "",
+    isFallbackAdapter: false,
+    featureLevel: "",
+    error: null,
+    lost: new Promise<SkGPULostInfo>(() => {}),
+    get foreground() {
+      return (
+        typeof document === "undefined" || document.visibilityState !== "hidden"
+      );
+    },
   },
 });

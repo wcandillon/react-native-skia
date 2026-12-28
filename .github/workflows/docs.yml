@@ -1,12 +1,16 @@
-name: Deploy Documentation
+name: Deploy docs
 
 on:
+  # Run by hand for documentation-only changes.
   workflow_dispatch:
     branches:
       - main
+  # Called by the release workflow after a release from main.
+  workflow_call:
 
 jobs:
-  build_and_deploy_docs:
+  deploy-docs:
+    if: ${{ contains(fromJSON('["shopify/react-native-skia", "wcandillon/react-native-skia"]'), github.repository) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -19,16 +23,32 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
+      # The setup already installed the whole workspace, apps/docs included.
+      # GITHUB_PAGES applies the /react-native-skia base path.
       - name: Build Documentation
-        run: |
-          cd apps/docs
-          yarn install
-          yarn build
+        working-directory: apps/docs
+        env:
+          GITHUB_PAGES: "true"
+        run: yarn build
+
+      - name: Include frozen v2 documentation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
+        with:
+          ref: docs-v2
+          path: apps/docs/out/v2
+
+      - name: Remove v2 checkout metadata
+        run: rm -rf apps/docs/out/v2/.git
+
+      # shopify.github.io only serves redirects to the docs hosted on wcandillon.github.io
+      - name: Replace site with redirects
+        if: ${{ github.repository_owner == 'shopify' }}
+        run: node apps/docs/scripts/redirect-site.mjs apps/docs/out https://wcandillon.github.io
 
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./apps/docs/build
+          publish_dir: ./apps/docs/out
           user_name: github-actions[bot]
           user_email: 41898282+github-actions[bot]@users.noreply.github.com

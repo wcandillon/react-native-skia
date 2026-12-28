@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
 import { ScrollView, useWindowDimensions } from "react-native";
-import { useImage, Canvas, Image, Rect } from "@shopify/react-native-skia";
+import { useImage, Canvas, Image, Rect } from "react-native-skia";
 
 import { Title } from "./components/Title";
 
@@ -14,22 +14,29 @@ const fits = [
   "none",
 ] as const;
 
+// The bytes do not decode as an image: the loading hook passes the
+// factory's SkiaDecodeError to onError.
+const expectDecodeError = (err: Error) => {
+  const { format } = err as Error & { format?: string };
+  if (err.name !== "SkiaDecodeError" || format !== "image") {
+    throw new Error(
+      `Expected a SkiaDecodeError of format 'image' - got ${err.name}: '${err.message}'`
+    );
+  }
+};
+
+// The resource cannot be loaded: like fetch(), Data.fromURI rejects with a
+// TypeError, which the loading hook passes to onError.
+const expectLoadError = (err: Error) => {
+  if (err.name !== "TypeError") {
+    throw new Error(`Expected a TypeError - got ${err.name}: '${err.message}'`);
+  }
+};
+
 export const Images = () => {
   // Verifies that the error handler for images are working correctly.
-  useImage(new Uint8Array([0, 0, 0, 255]), (err) => {
-    if (err.message !== "Could not load data") {
-      throw new Error(
-        `Expected error message to be 'Could not load data' - got '${err.message}'`
-      );
-    }
-  });
-  useImage("https://reactjs.org/invalid.jpg", (err) => {
-    if (err.message !== "Could not load data") {
-      throw new Error(
-        `Expected error message to be 'Could not load data' - got '${err.message}'`
-      );
-    }
-  });
+  useImage(new Uint8Array([0, 0, 0, 255]), expectDecodeError);
+  useImage("https://reactjs.org/invalid.jpg", expectLoadError);
 
   // Verifies that we can use this hook with a null/undefined input parameter
   useImage(null);

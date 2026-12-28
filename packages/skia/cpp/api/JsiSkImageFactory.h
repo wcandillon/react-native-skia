@@ -6,16 +6,18 @@
 
 #include <jsi/jsi.h>
 
+#include "JsiGPUTexture.h"
 #include "JsiSkConverters.h"
 #include "JsiSkData.h"
 #include "JsiSkImage.h"
 #include "JsiSkImageInfo.h"
 #include "JsiSkNativeObjects.h"
-#include "jsi/JsiPromises.h"
+#include "SkiaErrors.h"
 
-#ifdef SK_GRAPHITE
+#include "jsi/NamedError.h"
 #include "rnskia/RNDawnContext.h"
-#endif
+#include "rnskia/RNSkAsync.h"
+#include "rnskia/RNSkWorker.h"
 
 namespace RNSkia {
 
@@ -29,167 +31,161 @@ public:
     return std::make_shared<JsiSkImage>(getContext(), nullptr);
   }
 
-  std::variant<std::nullptr_t, std::shared_ptr<JsiSkImage>>
-  MakeImageFromEncoded(sk_sp<SkData> data) {
+  std::shared_ptr<JsiSkImage> MakeFromEncoded(sk_sp<SkData> data) {
     auto image = SkImages::DeferredFromEncodedData(data);
     if (image == nullptr) {
-      return nullptr;
+      throw SkiaErrors::decode("Image.MakeFromEncoded: the data is not an "
+                               "image format Skia can decode",
+                               "image");
     }
     return std::make_shared<JsiSkImage>(getContext(), std::move(image));
   }
 
-  std::shared_ptr<JsiSkImage> MakeImageFromNativeBuffer(void *rawPointer) {
-    auto image = getContext()->makeImageFromNativeBuffer(rawPointer);
-    if (image == nullptr) {
-      throw std::runtime_error("Failed to convert NativeBuffer to SkImage!");
-    }
-    return std::make_shared<JsiSkImage>(getContext(), std::move(image));
-  }
-
-  std::variant<std::nullptr_t, std::shared_ptr<JsiSkImage>>
-  MakeImage(std::shared_ptr<SkImageInfo> imageInfo, sk_sp<SkData> pixelData,
-            double bytesPerRow) {
-    auto image = SkImages::RasterFromData(*imageInfo, pixelData, bytesPerRow);
-    if (image == nullptr) {
-      return nullptr;
-    }
-    return std::make_shared<JsiSkImage>(getContext(), std::move(image));
-  }
-
-  JSI_HOST_FUNCTION(MakeImageFromViewTag) {
-    auto viewTag = arguments[0].asNumber();
+  // Decodes on the worker thread. Resolves to the decoded (raster) image,
+  // rejects with a SkiaDecodeError when the bytes are not an image Skia can
+  // decode.
+  JSI_HOST_FUNCTION(MakeFromEncodedAsync) {
+    auto data = JsiSkData::fromValue(runtime, arguments[0]);
     auto context = getContext();
-    return RNJsi::JsiPromises::createPromiseAsJSIValue(
-        runtime,
-        [context = std::move(context), viewTag](
-            jsi::Runtime &runtime,
-            std::shared_ptr<RNJsi::JsiPromises::Promise> promise) -> void {
-          context->makeViewScreenshot(
-              viewTag, [&runtime, context = std::move(context),
-                        promise = std::move(promise)](sk_sp<SkImage> image) {
-                context->runOnJavascriptThread([&runtime,
-                                                context = std::move(context),
-                                                promise = std::move(promise),
-                                                result = std::move(image)]() {
-                  if (result == nullptr) {
-                    promise->reject("Failed to create image from view tag");
-                    return;
-                  }
-                  promise->resolve(
-                      makeJsiObject(runtime, std::make_shared<JsiSkImage>(
-                                                 context, std::move(result))));
-                });
-              });
+    return RNSkAsync::run(
+        runtime, context,
+        [data = std::move(data), context](RNSkAsync::Complete complete) {
+          RNSkWorker::getInstance().post([=]() {
+            auto encoded = SkImages::DeferredFromEncodedData(data);
+            auto image = encoded != nullptr ? encoded->makeRasterImage(nullptr)
+                                            : nullptr;
+            complete([context, image = std::move(image)](
+                         jsi::Runtime &runtime, RNSkAsync::Promise &promise) {
+              if (image == nullptr) {
+                throw RNJsi::decodeError("Could not decode the image", "image");
+              }
+              promise.resolve(makeJsiObject(
+                  runtime, std::make_shared<JsiSkImage>(context, image)));
+            });
+          });
         });
   }
 
-  JSI_HOST_FUNCTION(MakeImageFromNativeTextureUnstable) {
-    auto texInfo = JsiTextureInfo::fromValue(runtime, arguments[0]);
-    auto image = getContext()->makeImageFromNativeTexture(
-        texInfo, arguments[1].asNumber(), arguments[2].asNumber(),
-        count > 3 && arguments[3].asBool());
-    if (image == nullptr) {
-      throw std::runtime_error("Failed to convert native texture to SkImage!");
-    }
-    if (count > 4) {
-      auto jsiImage = tryGetJsiObject<JsiSkImage>(runtime, arguments[4]);
-      if (jsiImage) {
-        jsiImage->setObject(image);
-        return jsi::Value(runtime, arguments[4]);
-      }
-    }
-    return makeJsiObject(
-        runtime, std::make_shared<JsiSkImage>(getContext(), std::move(image)));
+  // Native buffers (camera and video frames) are not imported by Skia: they
+  // are rendered into a texture of the shared device by react-native-webgpu,
+  // and the texture is wrapped with MakeFromGPUTexture. The method
+  // only exists on Web, where it draws a CanvasImageSource; on native it
+  // points callers at the texture path.
+  JSI_HOST_FUNCTION(MakeFromNativeBuffer) {
+    throw SkiaErrors::notSupported(
+        "MakeFromNativeBuffer is only available on Web. On native "
+        "platforms, copy the frame into a texture with react-native-webgpu's "
+        "queue.copyExternalImageToTexture() and wrap the texture with "
+        "Skia.Image.MakeFromGPUTexture()");
   }
 
-  // Pointer-based texture interop with react-native-webgpu. The GPUTexture
-  // JS objects live in react-native-webgpu, so textures cross the package
-  // boundary as raw WGPUTexture pointers (BigInt), exactly like the device
-  // handoff (Skia.getNativeDevice / importDevice). Only sound on the shared
-  // device: both packages link one Dawn and share one wgpu::Instance.
+  // A raster (CPU) image holding a copy of the pixels.
+  std::shared_ptr<JsiSkImage> MakeRaster(std::shared_ptr<SkImageInfo> imageInfo,
+                                         sk_sp<SkData> pixelData,
+                                         double bytesPerRow) {
+    auto image = SkImages::RasterFromData(*imageInfo, pixelData, bytesPerRow);
+    if (image == nullptr) {
+      throw SkiaErrors::validation(
+          "Image.MakeRaster: the image info is invalid, or bytesPerRow is "
+          "less than a row of pixels, or the data is shorter than "
+          "bytesPerRow * height");
+    }
+    return std::make_shared<JsiSkImage>(getContext(), std::move(image));
+  }
 
-  JSI_HOST_FUNCTION(MakeImageFromNativeTexture) {
-#ifdef SK_GRAPHITE
-    if (count < 1 || !arguments[0].isBigInt()) {
-      throw std::runtime_error("MakeImageFromNativeTexture requires a "
-                               "WGPUTexture pointer (BigInt), e.g. "
-                               "texture.nativePointer");
+  // Texture interop with react-native-webgpu. Both packages link one Dawn and
+  // share one device, so a GPUTexture created on the shared device
+  // (importDevice(Skia.getNativeDevice())) can be wrapped as is. The texture
+  // crosses the package boundary through its nativePointer (see
+  // JsiGPUTexture.h); the device handoff works the same way.
+
+  // Like a WebGPU device's createView(), it never fails for a lost device:
+  // the image is a dead one then (see JsiSkImage::makeDead).
+  JSI_HOST_FUNCTION(MakeFromGPUTexture) {
+    if (count < 1) {
+      throw SkiaErrors::typeError(
+          "MakeFromGPUTexture requires a GPUTexture argument");
     }
-    auto raw = reinterpret_cast<WGPUTexture>(
-        arguments[0].asBigInt(runtime).asUint64(runtime));
-    if (raw == nullptr) {
-      throw std::runtime_error(
-          "MakeImageFromNativeTexture: pointer must be non-null");
-    }
-    // Borrow: AddRef so our wgpu::Texture holds its own reference; the
-    // wrapped SkImage retains the texture for its lifetime (see
+    // The wrapped SkImage retains the texture for its lifetime (see
     // DawnContext::MakeImageFromTexture) and the caller keeps ownership of
     // the JS GPUTexture.
-    wgpuTextureAddRef(raw);
-    wgpu::Texture texture = wgpu::Texture::Acquire(raw);
-    auto &dawnContext = DawnContext::getInstance();
-    auto image = dawnContext.MakeImageFromTexture(
-        texture, static_cast<int>(texture.GetWidth()),
-        static_cast<int>(texture.GetHeight()), texture.GetFormat());
+    wgpu::Texture texture =
+        gpuTextureFromValue(runtime, arguments[0], "MakeFromGPUTexture");
+    auto *dawn = DawnContext::tryGetInstance();
+    if (dawn == nullptr) {
+      throw SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error);
+    }
+    auto width = static_cast<int>(texture.GetWidth());
+    auto height = static_cast<int>(texture.GetHeight());
+    if (DawnContext::isDeviceLost()) {
+      return makeJsiObject(
+          runtime, JsiSkImage::makeDead(getContext(), width, height, 0));
+    }
+    if (!(texture.GetUsage() & wgpu::TextureUsage::TextureBinding)) {
+      throw SkiaErrors::validation(
+          "MakeFromGPUTexture: the texture needs the TEXTURE_BINDING usage");
+    }
+    auto image =
+        dawn->MakeImageFromTexture(texture, width, height, texture.GetFormat());
     if (image == nullptr) {
-      throw std::runtime_error(
-          "MakeImageFromNativeTexture: failed to wrap the texture");
+      if (DawnContext::isDeviceLost()) {
+        return makeJsiObject(
+            runtime, JsiSkImage::makeDead(getContext(), width, height, 0));
+      }
+      throw SkiaErrors::validation(
+          "MakeFromGPUTexture: the texture cannot be sampled: it must be made "
+          "on the shared device, in a format Skia samples");
     }
     return makeJsiObject(
         runtime, std::make_shared<JsiSkImage>(getContext(), std::move(image)));
-#else
-    throw std::runtime_error(
-        "MakeImageFromNativeTexture is only available with the Graphite "
-        "backend. Rebuild with SK_GRAPHITE enabled.");
-#endif
   }
 
-  JSI_HOST_FUNCTION(MakeNativeTextureFromImage) {
-#ifdef SK_GRAPHITE
+  // Like a WebGPU device's createTexture(), the texture of a lost device is
+  // made all the same: a destroyed GPUTexture once adopted.
+  JSI_HOST_FUNCTION(MakeGPUTextureFromImage) {
     if (count < 1) {
-      throw std::runtime_error(
-          "MakeNativeTextureFromImage requires an SkImage argument");
+      throw SkiaErrors::typeError(
+          "MakeGPUTextureFromImage requires an SkImage argument");
     }
     auto image = JsiSkImage::fromValue(runtime, arguments[0]);
     if (!image) {
-      throw std::runtime_error("Invalid SkImage object");
+      throw SkiaErrors::typeError(
+          "MakeGPUTextureFromImage requires an SkImage argument");
     }
-    auto &dawnContext = DawnContext::getInstance();
-    wgpu::Texture texture = dawnContext.MakeTextureFromImage(image);
+    auto *dawn = DawnContext::tryGetInstance();
+    if (dawn == nullptr) {
+      throw SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error);
+    }
+    wgpu::Texture texture = dawn->MakeTextureFromImage(image);
     if (!texture) {
-      throw std::runtime_error(
-          "MakeNativeTextureFromImage: failed to create the texture");
+      throw SkiaErrors::outOfMemory(
+          "MakeGPUTextureFromImage: no GPU memory for the texture");
     }
     // Transfer ownership: the returned pointer carries one reference and must
     // be adopted exactly once (react-native-webgpu's adoptTexture()), which
-    // releases it when the JS GPUTexture is destroyed.
+    // releases it when the JS GPUTexture is destroyed. Only react-native-webgpu
+    // can build the typed GPUTexture object, which is why this returns a
+    // pointer while MakeFromGPUTexture takes the object.
     return jsi::BigInt::fromUint64(
         runtime, reinterpret_cast<uint64_t>(texture.MoveToCHandle()));
-#else
-    throw std::runtime_error(
-        "MakeNativeTextureFromImage is only available with the Graphite "
-        "backend. Rebuild with SK_GRAPHITE enabled.");
-#endif
   }
 
   size_t getMemoryPressure() override { return 1024; }
 
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
-    installMethod(runtime, prototype, "MakeImageFromEncoded",
-                  &JsiSkImageFactory::MakeImageFromEncoded);
-    installHostMethod(runtime, prototype, "MakeImageFromViewTag",
-                      &JsiSkImageFactory::MakeImageFromViewTag);
-    installMethod(runtime, prototype, "MakeImageFromNativeBuffer",
-                  &JsiSkImageFactory::MakeImageFromNativeBuffer);
-    installHostMethod(runtime, prototype, "MakeImageFromNativeTextureUnstable",
-                      &JsiSkImageFactory::MakeImageFromNativeTextureUnstable);
-    installMethod(runtime, prototype, "MakeImage",
-                  &JsiSkImageFactory::MakeImage);
+    installMethod(runtime, prototype, "MakeFromEncoded",
+                  &JsiSkImageFactory::MakeFromEncoded);
+    installHostMethod(runtime, prototype, "MakeFromEncodedAsync",
+                      &JsiSkImageFactory::MakeFromEncodedAsync);
+    installHostMethod(runtime, prototype, "MakeFromNativeBuffer",
+                      &JsiSkImageFactory::MakeFromNativeBuffer);
+    installMethod(runtime, prototype, "MakeRaster",
+                  &JsiSkImageFactory::MakeRaster);
     installMethod(runtime, prototype, "MakeNull", &JsiSkImageFactory::MakeNull);
-    installHostMethod(runtime, prototype, "MakeImageFromNativeTexture",
-                      &JsiSkImageFactory::MakeImageFromNativeTexture);
-    installHostMethod(runtime, prototype, "MakeNativeTextureFromImage",
-                      &JsiSkImageFactory::MakeNativeTextureFromImage);
+    installHostMethod(runtime, prototype, "MakeFromGPUTexture",
+                      &JsiSkImageFactory::MakeFromGPUTexture);
+    installHostMethod(runtime, prototype, "MakeGPUTextureFromImage",
+                      &JsiSkImageFactory::MakeGPUTextureFromImage);
   }
 
   explicit JsiSkImageFactory(std::shared_ptr<RNSkPlatformContext> context)

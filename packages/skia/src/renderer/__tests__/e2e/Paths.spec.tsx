@@ -22,7 +22,9 @@ describe("Paths", () => {
   it("can transform a path from a matrix array (1)", async () => {
     const result = await surface.eval((Skia) => {
       const path = Skia.PathBuilder.Make().lineTo(30, 30).build();
-      const transformed = path.transform([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+      const transformed = Skia.PathBuilder.MakeFromPath(path)
+        .transform([1, 0, 0, 0, 1, 0, 0, 0, 1])
+        .build();
       const cmds = transformed.toCmds();
       return cmds;
     });
@@ -34,7 +36,9 @@ describe("Paths", () => {
   it("can transform a path from a matrix array (2)", async () => {
     const result = await surface.eval((Skia) => {
       const path = Skia.PathBuilder.Make().lineTo(30, 30).build();
-      const transformed = path.transform([2, 0, 0, 0, 2, 0, 0, 0, 1]);
+      const transformed = Skia.PathBuilder.MakeFromPath(path)
+        .transform([2, 0, 0, 0, 2, 0, 0, 0, 1])
+        .build();
       const cmds = transformed.toCmds();
       return cmds;
     });
@@ -66,6 +70,34 @@ describe("Paths", () => {
       return cmds;
     });
     expect(result[result.length - 1]).toEqual([5]);
+  });
+  it("should not add a command to a closed path", async () => {
+    const result = await surface.eval((Skia) => {
+      const path = Skia.PathBuilder.Make()
+        .moveTo(0, 0)
+        .lineTo(1, 0)
+        .lineTo(1, 1)
+        .close()
+        .moveTo(5, 5)
+        .lineTo(6, 5)
+        .lineTo(5, 5)
+        .close()
+        .build();
+      const cmds = path.toCmds();
+      const copy = Skia.Path.MakeFromCmds(cmds);
+      return { cmds, points: [path.countPoints(), copy?.countPoints()] };
+    });
+    expect(result.cmds).toEqual([
+      [0, 0, 0],
+      [1, 1, 0],
+      [1, 1, 1],
+      [5],
+      [0, 5, 5],
+      [1, 6, 5],
+      [1, 5, 5],
+      [5],
+    ]);
+    expect(result.points[1]).toBe(result.points[0]);
   });
   it("toCmd should work properly", async () => {
     const result = await surface.eval((Skia) => {
@@ -281,7 +313,7 @@ describe("Paths", () => {
         </Group>
       </Group>
     );
-    checkImage(img, "snapshots/paths/pattern.png");
+    await checkImage(img, "snapshots/paths/pattern.png");
   });
   it("typename should be correct", async () => {
     const typename = await surface.eval((Skia) => {
@@ -300,6 +332,22 @@ describe("Paths", () => {
       return path;
     });
   });
+  it("should dispose a path with the symbol that `using` looks up", async () => {
+    // Called by hand: the e2e app replaces the helpers `using` compiles to.
+    const isDisposed = await surface.eval((Skia) => {
+      const path = Skia.PathBuilder.Make().lineTo(10, 10).build();
+      const symbol: typeof Symbol.dispose =
+        Symbol.dispose ?? Symbol.for("Symbol.dispose");
+      path[symbol]();
+      try {
+        path.getBounds();
+        return false;
+      } catch (e) {
+        return true;
+      }
+    });
+    expect(isDisposed).toBe(true);
+  });
   it("Path with default fillType", async () => {
     const { Skia } = importSkia();
     const path = star(Skia);
@@ -310,7 +358,7 @@ describe("Paths", () => {
         <Path path={path} color="lightblue" />
       </>
     );
-    checkImage(img, docPath("paths/default-filltype.png"));
+    await checkImage(img, docPath("paths/default-filltype.png"));
   });
   it("Path with even odd fillType", async () => {
     const { Skia } = importSkia();
@@ -322,7 +370,7 @@ describe("Paths", () => {
         <Path path={path} color="lightblue" fillType="evenOdd" />
       </>
     );
-    checkImage(img, docPath("paths/evenodd-filltype.png"));
+    await checkImage(img, docPath("paths/evenodd-filltype.png"));
   });
   it("Should interpolate paths", async () => {
     // https://fiddle.skia.org/c/@Path_isInterpolatable
@@ -341,7 +389,7 @@ describe("Paths", () => {
     const img = await surface.draw(
       <Path path={result} style="stroke" strokeWidth={3} />
     );
-    checkImage(img, "snapshots/paths/interpolation1.png");
+    await checkImage(img, "snapshots/paths/interpolation1.png");
   });
   it("Should interpolate paths and return new path (1)", async () => {
     // https://fiddle.skia.org/c/@Path_isInterpolatable
@@ -361,7 +409,7 @@ describe("Paths", () => {
     const img = await surface.draw(
       <Path path={result!} style="stroke" strokeWidth={3} />
     );
-    checkImage(img, "snapshots/paths/interpolation1.png");
+    await checkImage(img, "snapshots/paths/interpolation1.png");
   });
   it("Should interpolate paths and return new path (2)", async () => {
     const result = await surface.eval((Skia) => {
@@ -382,6 +430,16 @@ describe("Paths", () => {
     expect(result.defined).toBe(true);
     expect(result.result).toEqual("M20 20L40 30L30 30L30 40L20 20Z");
   });
+  it("should compare a path with another one", async () => {
+    const result = await surface.eval((Skia) => {
+      const line = (x: number) =>
+        Skia.PathBuilder.Make().moveTo(0, 0).lineTo(x, 0).build();
+      const path = line(10);
+      return [path.equals(line(10)), path.equals(line(20))];
+    });
+    expect(result).toEqual([true, false]);
+  });
+
   it("Should return null for non-interpolatable paths", async () => {
     // https://fiddle.skia.org/c/@Path_isInterpolatable
     const { Skia } = importSkia();
@@ -401,7 +459,7 @@ describe("Paths", () => {
     const img = await surface.draw(
       <Path path={emptyPath} style="stroke" strokeWidth={3} />
     );
-    checkImage(img, "snapshots/paths/emptyPath.png");
+    await checkImage(img, "snapshots/paths/emptyPath.png");
   });
   it("should render interpolated path with start and end props", async () => {
     const { Skia } = importSkia();
@@ -436,7 +494,7 @@ describe("Paths", () => {
         </Group>
       </>
     );
-    checkImage(img, "snapshots/paths/interpolated-with-start-end.png");
+    await checkImage(img, "snapshots/paths/interpolated-with-start-end.png");
   });
   it("should render same interpolated path multiple times with different start/end", async () => {
     const { Skia } = importSkia();
@@ -487,7 +545,10 @@ describe("Paths", () => {
         </Group>
       </>
     );
-    checkImage(img, "snapshots/paths/interpolated-multiple-start-end.png");
+    await checkImage(
+      img,
+      "snapshots/paths/interpolated-multiple-start-end.png"
+    );
   });
   it("interpolated path with trim should not mutate original", async () => {
     const result = await surface.eval((Skia) => {
@@ -511,5 +572,31 @@ describe("Paths", () => {
     });
     expect(result.unchanged).toBe(true);
     expect(result.original).toEqual(result.afterTrim);
+  });
+
+  it("should return null once every contour was measured", async () => {
+    const result = await surface.eval((Skia) => {
+      const path = Skia.PathBuilder.Make()
+        .moveTo(0, 0)
+        .lineTo(10, 0)
+        .moveTo(0, 20)
+        .lineTo(20, 20)
+        .build();
+      const it = Skia.ContourMeasureIter(path, false, 1);
+      const lengths: number[] = [];
+      // At most 5 times: a value that is not null has no length().
+      for (let i = 0; i < 5; i++) {
+        const contour = it.next();
+        if (contour === null) {
+          return { lengths, isNull: true };
+        }
+        if (contour === undefined) {
+          return { lengths, isNull: false };
+        }
+        lengths.push(contour.length());
+      }
+      return { lengths, isNull: false };
+    });
+    expect(result).toEqual({ lengths: [10, 20], isNull: true });
   });
 });

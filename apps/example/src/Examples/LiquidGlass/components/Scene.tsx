@@ -2,18 +2,18 @@ import type {
   SkImageFilter,
   SkRuntimeEffect,
   SkShader,
-} from "@shopify/react-native-skia";
+} from "react-native-skia";
 import {
   BackdropFilter,
   Canvas,
   convertToColumnMajor3,
   ImageFilter,
-  processTransform2d,
+  processTransform2D,
   processUniforms,
   Skia,
   TileMode,
   useCanvasSize,
-} from "@shopify/react-native-skia";
+} from "react-native-skia";
 import React from "react";
 import {
   ReduceMotion,
@@ -105,7 +105,7 @@ export const Scene = ({
   filter: filterCB,
   shader: shaderFilter,
 }: SceneProps) => {
-  const { ref, size } = useCanvasSize();
+  const { size, onLayout } = useCanvasSize();
   const { width, height } = size;
   const props = useButtonGroup({ width, height }, r);
   const { progress, c1, box, bounds } = props;
@@ -119,7 +119,7 @@ export const Scene = ({
     };
   });
   const filter = useDerivedValue(() => {
-    const localMatrix = processTransform2d([
+    const localMatrix = processTransform2D([
       { translateX: bounds.x },
       { translateY: bounds.y },
     ]);
@@ -162,7 +162,7 @@ export const Scene = ({
   return (
     <View style={{ flex: 1 }}>
       <GestureDetector gesture={gesture}>
-        <Canvas style={{ flex: 1 }} ref={ref}>
+        <Canvas style={{ flex: 1 }} onLayout={onLayout}>
           <Pattern />
           <BackdropFilter filter={<ImageFilter filter={filter} />} />
           <ButtonGroup {...props} />

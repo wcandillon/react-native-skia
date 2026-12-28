@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo } from "react";
 import { Platform, ScrollView, useWindowDimensions } from "react-native";
-import type { DataModule, SkTextStyle } from "@shopify/react-native-skia";
+import type { DataModule, SkTextStyle } from "react-native-skia";
 import {
   Canvas,
   FontSlant,
@@ -14,7 +14,7 @@ import {
   TextDecorationStyle,
   mix,
   useFonts,
-} from "@shopify/react-native-skia";
+} from "react-native-skia";
 import {
   useSharedValue,
   useDerivedValue,
@@ -41,9 +41,8 @@ export const Paragraphs = () => {
     progress.value = withRepeat(withTiming(0, { duration: 3000 }), -1, true);
   }, [progress]);
 
-  const loopedWidth = useDerivedValue(
-    () => mix(progress.value, width * 0.2, width * 0.8),
-    [progress]
+  const loopedWidth = useDerivedValue(() =>
+    mix(progress.value, width * 0.2, width * 0.8)
   );
 
   const customFontMgr = useFonts(fonts);

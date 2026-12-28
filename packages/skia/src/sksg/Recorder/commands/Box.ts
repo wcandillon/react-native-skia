@@ -45,7 +45,7 @@ export const drawBox = (ctx: DrawingContext, command: BoxCommand) => {
       const { color = "black", blur, spread = 0, dx = 0, dy = 0 } = shadow;
       const delta = Skia.Point(10 + Math.abs(dx), 10 + Math.abs(dy));
       canvas.save();
-      canvas.clipRRect(box, ClipOp.Intersect, false);
+      canvas.clipRRect(box, ClipOp.Intersect, true);
       const lPaint = Skia.Paint();
       lPaint.setColor(Skia.Color(color));
       lPaint.setAlphaf(lPaint.getAlphaf() * opacity);

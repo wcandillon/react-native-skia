@@ -1,33 +1,34 @@
+import fs from "fs";
 import path from "path";
-import { spawnSync } from "child_process";
 
+import type { AppleArchitecture, AppleSDK } from "./apple-configuration";
+import { appleConfigurations, appleSDKs } from "./apple-configuration";
+import { applyPatches } from "./patches";
+import { prepareDawnHeaders } from "./prepare-dawn-headers";
 import { $, fileOps } from "./utils";
 
 const DEBUG = false;
-export const GRAPHITE = !!process.env.SK_GRAPHITE;
-export const MACCATALYST = false;
 const BUILD_WITH_PARAGRAPH = true;
 
 export const SkiaSrc = path.join(__dirname, "../../../externals/skia");
 export const ProjectRoot = path.join(__dirname, "../../..");
 export const PackageRoot = path.join(__dirname, "..");
 export const OutFolder = path.join(SkiaSrc, DEBUG ? "debug" : "out");
+export const SkiaPatches = path.join(__dirname, "skia-patches");
+
+/** Applies the Skia patches, skipping those already in the pinned checkout. */
+export const applySkiaPatches = () => applyPatches(SkiaSrc, SkiaPatches);
+
+// The wasm build output, which is also the layout of the release asset:
+// lib/ (archives), skia/ (headers), emdawnwebgpu/ and metadata.json.
+export const WasmLibs = path.join(PackageRoot, "libs", "wasm");
+// Stands in for Dawn on wasm: see skia-patches/wasm-emdawnwebgpu-dependency.patch.
+export const EmdawnwebgpuDir = path.join(WasmLibs, "emdawnwebgpu");
 
 const NdkDir = process.env.ANDROID_NDK ?? "";
 
-// Get macOS SDK root for Catalyst builds
-const getAppleSdkRoot = () => {
-  try {
-    const result = spawnSync("xcrun", ["--sdk", "macosx", "--show-sdk-path"], {
-      encoding: "utf8",
-    });
-    return result.stdout.trim();
-  } catch (e) {
-    return "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
-  }
-};
-
-const appleSdkRoot = getAppleSdkRoot();
+/** Minimum Android API used by both Skia's GN and Dawn's CMake builds. */
+export const androidPlatform = 26;
 
 const NoParagraphArgs = [
   ["skia_use_harfbuzz", false],
@@ -68,11 +69,18 @@ const ParagraphOutputsAndroid = BUILD_WITH_PARAGRAPH
   ? ["libskparagraph.a", "libskunicode_core.a", "libskunicode_icu.a"]
   : [];
 
-const DawnOutputApple = GRAPHITE ? ["libdawn_combined.a"] : [];
-const DawnOutputAndroid = GRAPHITE ? ["libdawn_combined.a"] : [];
+// Dawn is not taken from the GN build: what ships is the monolithic
+// libwebgpu_dawn that build-dawn.ts builds from the same checkout. The
+// Graphite sources only need Dawn's headers, so skia_dawn_headers_only (see
+// skia-patches/skia-dawn-dependency.patch) keeps GN from compiling all of
+// Dawn a second time for every target.
 
 export const commonArgs = [
-  ["skia_use_piex", true],
+  // No RAW codec: React Native apps do not decode camera RAW files through
+  // Skia, CanvasKit never shipped it, and SkRawCodec was the one Skia source
+  // built with exceptions.
+  ["skia_use_dng_sdk", false],
+  ["skia_use_piex", false],
   ["skia_use_system_expat", false],
   ["skia_use_system_libjpeg_turbo", false],
   ["skia_use_system_libpng", false],
@@ -85,166 +93,48 @@ export const commonArgs = [
   ["skia_enable_pdf", false],
   ["paragraph_tests_enabled", false],
   ["is_component_build", false],
-  //["skia_enable_ganesh", !GRAPHITE],
-  ["skia_enable_graphite", GRAPHITE],
-  ["skia_use_dawn", GRAPHITE],
+  // Graphite only: Ganesh is not used on any platform.
+  ["skia_enable_ganesh", false],
+  ["skia_enable_graphite", true],
+  ["skia_use_dawn", true],
+  ["skia_dawn_headers_only", true],
   // m152 turns PartitionAlloc on by default for clang builds, which leaves
   // raw_ptr/PartitionAddressSpace symbols undefined when linking against the
   // prebuilt libskia.a (the allocator lives in its own target we don't ship).
   // Skia's noop raw_ptr shims are used instead.
   ["skia_use_partition_alloc", false],
-  // C++20 is required for Graphite builds (Dawn uses C++20 concepts)
-  // Passed via extra_cflags_cc per-target instead of skia_use_cpp20 (not available in all Skia versions)
 ];
 
-export type PlatformName =
-  | "apple-ios"
-  | "apple-tvos"
-  | "apple-macos"
-  | "apple-maccatalyst"
-  | "android";
-
-export type ApplePlatformName = Extract<PlatformName, `apple-${string}`>;
-
-export const isApplePlatform = (
-  name: PlatformName
-): name is ApplePlatformName => name.startsWith("apple-");
+// Build groups identify Android, wasm or one Apple SDK, independently of library
+// format. GN keeps its own CPU/platform spellings.
+export type PlatformName = "android" | "wasm" | AppleSDK;
 
 type Arg = (string | boolean | number)[];
 export type Target = {
   args?: Arg[];
   cpu: string;
   platform?: string;
-  output?: string;
   options?: Arg[];
 };
 
-export type Platform = {
-  targets: { [key: string]: Target };
+type AndroidTarget = Target & {
+  output: string;
+};
+
+export type Platform<PlatformTarget extends Target = Target> = {
+  targets: { [key: string]: PlatformTarget };
   args: Arg[];
   outputRoot: string;
   outputNames: string[];
   options?: Arg[];
 };
 
-const appleMinTarget = GRAPHITE ? "15.1" : "14.0";
-const appleSimulatorMinTarget = appleMinTarget;
-
-// Define tvOS targets separately so they can be conditionally included
-const tvosTargets: { [key: string]: Target } = GRAPHITE
-  ? {}
-  : {
-      "arm64-tvos": {
-        cpu: "arm64",
-        platform: "tvos",
-        args: [
-          [
-            "extra_cflags_cc",
-            `["-fexceptions", "-frtti", "-target", "arm64-apple-tvos", "-mappletvos-version-min=${appleMinTarget}"]`,
-          ],
-          [
-            "extra_asmflags",
-            `["-target", "arm64-apple-tvos", "-mappletvos-version-min=${appleMinTarget}"]`,
-          ],
-          [
-            "extra_ldflags",
-            `["-target", "arm64-apple-tvos", "-mappletvos-version-min=${appleMinTarget}"]`,
-          ],
-        ],
-      },
-      "arm64-tvsimulator": {
-        cpu: "arm64",
-        platform: "tvos",
-        args: [
-          ["ios_use_simulator", true],
-          [
-            "extra_cflags_cc",
-            `["-fexceptions", "-frtti", "-target", "arm64-apple-tvos-simulator", "-mappletvsimulator-version-min=${appleSimulatorMinTarget}"]`,
-          ],
-          [
-            "extra_asmflags",
-            `["-target", "arm64-apple-tvos-simulator", "-mappletvsimulator-version-min=${appleSimulatorMinTarget}"]`,
-          ],
-          [
-            "extra_ldflags",
-            `["-target", "arm64-apple-tvos-simulator", "-mappletvsimulator-version-min=${appleSimulatorMinTarget}"]`,
-          ],
-        ],
-      },
-      "x64-tvsimulator": {
-        cpu: "x64",
-        platform: "tvos",
-        args: [
-          ["ios_use_simulator", true],
-          [
-            "extra_cflags_cc",
-            `["-fexceptions", "-frtti", "-target", "x86_64-apple-tvos-simulator", "-mappletvsimulator-version-min=${appleSimulatorMinTarget}"]`,
-          ],
-          [
-            "extra_asmflags",
-            `["-target", "x86_64-apple-tvos-simulator", "-mappletvsimulator-version-min=${appleSimulatorMinTarget}"]`,
-          ],
-          [
-            "extra_ldflags",
-            `["-target", "x86_64-apple-tvos-simulator", "-mappletvsimulator-version-min=${appleSimulatorMinTarget}"]`,
-          ],
-        ],
-      },
-    };
-
-// Define macCatalyst targets separately so they can be conditionally included
-const maccatalystTargets: { [key: string]: Target } = MACCATALYST
-  ? {
-      "arm64-maccatalyst": {
-        cpu: "arm64",
-        platform: "mac",
-        args: [
-          //["skia_enable_gpu", true],
-          ["target_os", `"mac"`],
-          ["target_cpu", `"arm64"`],
-          [
-            "extra_cflags_cc",
-            `["-fexceptions","-frtti","-target","arm64-apple-ios14.0-macabi",` +
-              `"-isysroot","${appleSdkRoot}",` +
-              `"-isystem","${appleSdkRoot}/System/iOSSupport/usr/include",` +
-              `"-iframework","${appleSdkRoot}/System/iOSSupport/System/Library/Frameworks"]`,
-          ],
-          [
-            "extra_ldflags",
-            `["-isysroot","${appleSdkRoot}",` +
-              `"-iframework","${appleSdkRoot}/System/iOSSupport/System/Library/Frameworks"]`,
-          ],
-          ["cc", '"clang"'],
-          ["cxx", '"clang++"'],
-        ],
-      },
-      "x64-maccatalyst": {
-        cpu: "x64",
-        platform: "mac",
-        args: [
-          ["target_os", `"mac"`],
-          ["target_cpu", `"x64"`],
-          [
-            "extra_cflags_cc",
-            `["-fexceptions","-frtti","-target","x86_64-apple-ios14.0-macabi",` +
-              `"-isysroot","${appleSdkRoot}",` +
-              `"-isystem","${appleSdkRoot}/System/iOSSupport/usr/include",` +
-              `"-iframework","${appleSdkRoot}/System/iOSSupport/System/Library/Frameworks"]`,
-          ],
-          [
-            "extra_ldflags",
-            `["-isysroot","${appleSdkRoot}",` +
-              `"-iframework","${appleSdkRoot}/System/iOSSupport/System/Library/Frameworks"]`,
-          ],
-          ["cc", '"clang"'],
-          ["cxx", '"clang++"'],
-        ],
-      },
-    }
-  : {};
-
 // Common Apple build arguments shared across all Apple platforms
 const appleCommonArgs: Arg[] = [
+  // Cross builds also compile macOS host tools, such as libgrapheme generators.
+  // Their current_os is "mac" even when the destination is iOS/tvOS/Catalyst.
+  // Keep the host deployment target independent of that destination's minimum.
+  ["macos_min_target", `"${appleConfigurations.macos.minimumTarget}"`],
   ["skia_use_metal", true],
   ["skia_use_gl", false],
   ["cc", '"clang"'],
@@ -253,18 +143,76 @@ const appleCommonArgs: Arg[] = [
 ];
 
 // Common Apple output names shared across all Apple platforms
-const appleOutputNames = [
+export const appleOutputNames = [
   "libskia.a",
   "libskshaper.a",
   "libsvg.a",
   "libskottie.a",
   "libsksg.a",
   ...ParagraphApple,
-  ...DawnOutputApple,
 ];
 
-export const configurations: Record<PlatformName, Platform> = {
-  "android": {
+/** Configure Skia's GN toolchain for one SDK and its supported architectures. */
+const apple = (sdk: AppleSDK): Platform => {
+  const configuration = appleConfigurations[sdk];
+  const isCatalyst = configuration.variant === "maccatalyst";
+  let platform = "ios";
+  if (isCatalyst || configuration.platform === "macos") {
+    platform = "mac";
+  } else if (configuration.platform === "tvos") {
+    platform = "tvos";
+  }
+  const targets = Object.fromEntries(
+    configuration.architectures.map((architecture: AppleArchitecture) => {
+      const args: Arg[] = [["extra_cflags_cc", `["-fexceptions", "-frtti"]`]];
+      // ios_min_target carries this SDK's floor, including tvOS/Catalyst.
+      // macos_min_target remains separate for macOS host generators in the same run.
+      if (configuration.platform !== "macos") {
+        args.unshift(["ios_min_target", `"${configuration.minimumTarget}"`]);
+      }
+      if (configuration.variant === "simulator") {
+        args.push(["ios_use_simulator", true]);
+      }
+      // Catalyst needs an environment selector in addition to target_os.
+      if (isCatalyst) {
+        args.push(["target_environment", '"catalyst"']);
+      }
+      return [
+        architecture,
+        {
+          cpu: architecture === "x86_64" ? "x64" : architecture,
+          platform,
+          args,
+        },
+      ];
+    })
+  );
+  return {
+    targets,
+    args: appleCommonArgs,
+    outputRoot: `libs/apple/${sdk}`,
+    outputNames: appleOutputNames,
+  };
+};
+
+// The module libraries a wasm consumer links, in addition to libskia.a. GN
+// names them lib<name>.wasm.a; they are staged without the infix.
+export const wasmOutputNames = [
+  "libskia.a",
+  "libskshaper.a",
+  "libsvg.a",
+  "libskottie.a",
+  "libsksg.a",
+  "libskresources.a",
+  "libjsonreader.a",
+  ...ParagraphApple,
+];
+
+export const configurations: {
+  android: Platform<AndroidTarget>;
+  wasm: Platform;
+} & Record<AppleSDK, Platform> = {
+  android: {
     targets: {
       arm: {
         platform: "android",
@@ -288,16 +236,21 @@ export const configurations: Record<PlatformName, Platform> = {
       },
     },
     args: [
-      ...(GRAPHITE ? [["ndk_api", 26]] : []),
+      ["ndk_api", androidPlatform],
       ["ndk", `"${NdkDir}"`],
       ["skia_use_system_freetype2", false],
-      ["skia_use_gl", !GRAPHITE],
+      ["skia_use_gl", false],
       ["cc", '"clang"'],
       ["cxx", '"clang++"'],
       [
         "extra_cflags",
         `["-DSKIA_C_DLL", "-DHAVE_SYSCALL_GETRANDOM", "-DXML_DEV_URANDOM"]`,
       ],
+      // RTTI, as on the Apple targets. Without it, a source built with
+      // exceptions gets its own copies of the C++ runtime's exception typeinfo
+      // (SkRawCodec did, before the RAW codec was dropped); build-skia.ts
+      // rejects an archive that defines one.
+      ["extra_cflags_cc", `["-frtti"]`],
       ...ParagraphArgsAndroid,
     ],
     outputRoot: "libs/android",
@@ -309,84 +262,74 @@ export const configurations: Record<PlatformName, Platform> = {
       "libsksg.a",
       "libjsonreader.a",
       ...ParagraphOutputsAndroid,
-      ...DawnOutputAndroid,
     ],
   },
-  "apple-ios": {
+  // Graphite on the browser's WebGPU. Built with Emscripten from the emsdk
+  // Skia pins; see wasm-configuration.ts for the toolchain and for what a
+  // consumer of these archives has to match.
+  wasm: {
     targets: {
-      "arm64-iphoneos": {
-        cpu: "arm64",
-        platform: "ios",
-        args: [
-          ["ios_min_target", `"${appleMinTarget}"`],
-          ["extra_cflags_cc", `["-fexceptions", "-frtti"]`],
-        ],
-      },
-      "arm64-iphonesimulator": {
-        cpu: "arm64",
-        platform: "ios",
-        args: [
-          ["ios_min_target", `"${appleSimulatorMinTarget}"`],
-          ["ios_use_simulator", true],
-          ["extra_cflags_cc", `["-fexceptions", "-frtti"]`],
-        ],
-      },
-      "x64-iphonesimulator": {
-        cpu: "x64",
-        platform: "ios",
-        args: [
-          ["ios_min_target", `"${appleSimulatorMinTarget}"`],
-          ["extra_cflags_cc", `["-fexceptions", "-frtti"]`],
-        ],
+      wasm32: {
+        platform: "wasm",
+        cpu: "wasm",
       },
     },
-    args: appleCommonArgs,
-    outputRoot: "libs/ios",
-    outputNames: appleOutputNames,
+    args: [
+      // No WebGL: it is a Ganesh backend.
+      ["skia_use_webgl", false],
+      // The browser implements WebGPU: Dawn is neither built nor linked.
+      ["skia_emdawnwebgpu_dir", `"${EmdawnwebgpuDir}"`],
+      // A module with threads needs a shared memory, which browsers only give
+      // to cross-origin isolated pages.
+      ["skia_wasm_enable_pthreads", false],
+      // setjmp/longjmp as wasm exceptions, not as calls into JS: see the
+      // cflags of wasmMetadata() in wasm-configuration.ts.
+      ["extra_cflags", `["-sSUPPORT_LONGJMP=wasm"]`],
+      // No system fonts on the web: FreeType with fonts supplied as data.
+      ["skia_use_freetype", true],
+      ["skia_use_system_freetype2", false],
+      ["skia_enable_fontmgr_custom_directory", false],
+      // Same text stack as the Apple targets: no ICU data to ship.
+      ...ParagraphArgsApple,
+    ],
+    outputRoot: "libs/wasm",
+    outputNames: wasmOutputNames,
   },
-  "apple-tvos": GRAPHITE
-    ? {
-        targets: {},
-        args: [],
-        outputRoot: "libs/tvos",
-        outputNames: [],
-      }
-    : {
-        targets: tvosTargets,
-        args: appleCommonArgs,
-        outputRoot: "libs/tvos",
-        outputNames: appleOutputNames,
-      },
-  "apple-macos": {
-    targets: {
-      "arm64-macosx": {
-        cpu: "arm64",
-        platform: "mac",
-        args: [["extra_cflags_cc", `["-fexceptions", "-frtti"]`]],
-      },
-      "x64-macosx": {
-        cpu: "x64",
-        platform: "mac",
-        args: [["extra_cflags_cc", `["-fexceptions", "-frtti"]`]],
-      },
-    },
-    args: appleCommonArgs,
-    outputRoot: "libs/macos",
-    outputNames: appleOutputNames,
-  },
-  "apple-maccatalyst": MACCATALYST
-    ? {
-        targets: maccatalystTargets,
-        args: appleCommonArgs,
-        outputRoot: "libs/maccatalyst",
-        outputNames: appleOutputNames,
-      }
-    : {
-        targets: {},
-        args: [],
-        outputRoot: "libs/maccatalyst",
-        outputNames: [],
-      },
+  ...(Object.fromEntries(appleSDKs.map((sdk) => [sdk, apple(sdk)])) as Record<
+    AppleSDK,
+    Platform
+  >),
+};
+
+/** Per-architecture build selectors for SDK groups and Android CPU targets. */
+export const skiaTargets = Object.fromEntries(
+  Object.entries(configurations).flatMap(([platform, configuration]) =>
+    Object.keys(configuration.targets).map((architecture) => [
+      `${platform}-${architecture}`,
+      { platform: platform as PlatformName, architecture },
+    ])
+  )
+) as Record<string, { platform: PlatformName; architecture: string }>;
+
+/** GN intermediates are separate from the SDK libraries uploaded by CI. */
+export const skiaBuildDir = (platform: PlatformName, architecture: string) =>
+  platform === "android" || platform === "wasm"
+    ? path.join(OutFolder, platform, architecture)
+    : path.join(OutFolder, "apple", `${platform}-${architecture}`);
+
+export const skiaTargetOutputDir = (name: string) => {
+  const { platform, architecture } = skiaTargets[name];
+  if (platform === "wasm") {
+    return path.join(WasmLibs, "lib");
+  }
+  return platform === "android"
+    ? path.join(
+        PackageRoot,
+        "libs",
+        "android",
+        configurations.android.targets[architecture].output
+      )
+    : path.join(PackageRoot, "libs", "apple", name);
 };
 
 const copyModule = (module: string) => {
@@ -396,170 +339,67 @@ const copyModule = (module: string) => {
   fileOps.cp(srcDir, destDir);
 };
 
-const getFirstAvailableTarget = () => {
-  // Use the same logic as build-skia.ts to get the first available target
-  const platforms = Object.keys(configurations) as PlatformName[];
-  const fs = require("fs");
-
-  for (const platformName of platforms) {
-    const configuration = configurations[platformName];
-    const targetNames = Object.keys(configuration.targets);
-
-    for (const targetName of targetNames) {
-      const targetPath = `${platformName}/${targetName}`;
-      // Check both CMake-based Dawn builds and GN-based Dawn builds
-      const cmakeDawnPath = `../../externals/skia/out/${targetPath}/cmake_dawn/gen/include/dawn`;
-      const gnDawnPath = `../../externals/skia/out/${targetPath}/gen/third_party/externals/dawn`;
-
-      if (fs.existsSync(cmakeDawnPath) || fs.existsSync(gnDawnPath)) {
-        return targetPath;
-      }
-    }
-  }
-
-  // No target found with dawn folder
-  throw new Error(
-    "No target found with Dawn headers in ../../externals/skia/out/{target}/"
-  );
-};
-
-export const copyHeaders = () => {
-  // Check if this is a local build (build output exists) vs prebuilt download
-  const fs = require("fs");
-  let hasLocalBuild = false;
-  let dawnIncludeSrc = "";
-  try {
-    const targetPath = getFirstAvailableTarget();
-    // Check CMake-based Dawn build first, then GN-based
-    const cmakePath = `../../externals/skia/out/${targetPath}/cmake_dawn/gen/include`;
-    const gnPath = `../../externals/skia/out/${targetPath}/gen/third_party/externals/dawn/include`;
-    if (fs.existsSync(cmakePath)) {
-      dawnIncludeSrc = cmakePath;
-    } else {
-      dawnIncludeSrc = gnPath;
-    }
-    console.log(`   Looking for local build at: ${dawnIncludeSrc}`);
-    hasLocalBuild = fs.existsSync(dawnIncludeSrc);
-  } catch (e) {
-    // No local build found
-    hasLocalBuild = false;
-  }
+/** Prepare Dawn inputs before removing or copying any existing headers. */
+export const copyHeaders = async () => {
+  const dawnInclude = await prepareDawnHeaders();
   console.log("⚙️ Copying Skia headers...");
   process.chdir(PackageRoot);
 
-  console.log("   Cleaning up existing directories...");
-  if (hasLocalBuild) {
-    // Clean up existing directories
-    fileOps.rm("./cpp/skia");
-    fileOps.rm("./cpp/dawn");
+  // Sources first: a run that cannot copy leaves the current headers in place.
+  if (!fs.existsSync("../../externals/skia/include")) {
+    throw new Error(
+      "No Skia headers found in externals/skia: check out the submodules with `git submodule update --init --recursive`"
+    );
   }
 
+  console.log("   Cleaning up existing directories...");
+  fileOps.rm("./cpp/skia");
+  fileOps.rm("./cpp/dawn");
+
   console.log("   Creating base directories...");
-  // Create base directories
   fileOps.mkdir("./cpp/skia/include");
   fileOps.mkdir("./cpp/skia/modules");
   fileOps.mkdir("./cpp/skia/src");
 
-  // Graphite-specific setup
-  if (GRAPHITE) {
-    console.log("   Checking for Graphite build source...");
+  // Graphite source headers the wrapper needs beyond Skia's public include/.
+  console.log("   Copying Graphite source headers...");
+  fileOps.mkdir("./cpp/skia/src/gpu/graphite");
+  for (const header of [
+    "ContextOptionsPriv.h",
+    "ResourceTypes.h",
+    "TextureProxyView.h",
+  ]) {
+    fileOps.cp(
+      `../../externals/skia/src/gpu/graphite/${header}`,
+      `./cpp/skia/src/gpu/graphite/${header}`
+    );
+  }
 
-    // Try to find graphite headers from npm package
-    let graphiteHeadersPath: string | null = null;
-    try {
-      const graphiteHeadersPkg =
-        require.resolve("react-native-skia-graphite-headers/package.json");
-      graphiteHeadersPath = path.dirname(graphiteHeadersPkg);
-      console.log(
-        `   Found graphite headers package at: ${graphiteHeadersPath}`
+  {
+    fileOps.mkdir("./cpp/dawn/include");
+    fileOps.cp(path.join(dawnInclude, "dawn"), "./cpp/dawn/include/dawn");
+    fileOps.cp(path.join(dawnInclude, "webgpu"), "./cpp/dawn/include/webgpu");
+
+    // Dawn ships the generated webgpu.h and webgpu_cpp.h under dawn/ and
+    // forwarding shims under webgpu/. Xcode's header maps resolve by basename,
+    // so keep one file per name: the generated headers move to webgpu/, which
+    // is where the sources include them from.
+    fileOps.rm("./cpp/dawn/include/dawn/wire");
+    fileOps.sed(
+      "./cpp/dawn/include/dawn/dawn_proc_table.h",
+      /#include "dawn\/webgpu\.h"/g,
+      '#include "webgpu/webgpu.h"'
+    );
+    for (const header of ["webgpu.h", "webgpu_cpp.h"]) {
+      fileOps.rm(`./cpp/dawn/include/webgpu/${header}`);
+      fileOps.cp(
+        `./cpp/dawn/include/dawn/${header}`,
+        `./cpp/dawn/include/webgpu/${header}`
       );
-    } catch (e) {
-      // Package not installed
+      fileOps.rm(`./cpp/dawn/include/dawn/${header}`);
     }
-
-    if (hasLocalBuild) {
-      console.log("   📦 Copying Graphite headers from local build...");
-      fileOps.mkdir("./cpp/dawn/include");
-      fileOps.mkdir("./cpp/skia/src/gpu/graphite");
-
-      console.log("      - Copying Graphite source headers...");
-      fileOps.cp(
-        "../../externals/skia/src/gpu/graphite/ContextOptionsPriv.h",
-        "./cpp/skia/src/gpu/graphite/ContextOptionsPriv.h"
-      );
-      fileOps.cp(
-        "../../externals/skia/src/gpu/graphite/ResourceTypes.h",
-        "./cpp/skia/src/gpu/graphite/ResourceTypes.h"
-      );
-      fileOps.cp(
-        "../../externals/skia/src/gpu/graphite/TextureProxyView.h",
-        "./cpp/skia/src/gpu/graphite/TextureProxyView.h"
-      );
-
-      console.log("      - Copying Dawn headers...");
-      fileOps.cp(dawnIncludeSrc, "./cpp/dawn/include");
-      fileOps.cp(
-        "../../externals/skia/third_party/externals/dawn/include",
-        "./cpp/dawn/include"
-      );
-      // Dawn's cmake build (as of the Dawn revision pinned at chrome/m154)
-      // also generates a webgpu_upstream/ copy of webgpu_cpp.h and friends
-      // under its own path. Nothing in this repo or react-native-webgpu
-      // includes from webgpu_upstream/, and leaving it in trips the
-      // duplicate-header check below (same basenames as dawn/ and webgpu/).
-      fileOps.rm("./cpp/dawn/include/webgpu_upstream");
-
-      console.log("      - Fixing WebGPU header references...");
-      // Fix WebGPU header references
-      fileOps.sed(
-        "./cpp/dawn/include/dawn/dawn_proc_table.h",
-        /#include "dawn\/webgpu\.h"/g,
-        '#include "webgpu/webgpu.h"'
-      );
-      fileOps.mkdir("./cpp/dawn/include/webgpu");
-      fileOps.cp(
-        "./cpp/dawn/include/dawn/webgpu.h",
-        "./cpp/dawn/include/webgpu/webgpu.h"
-      );
-      fileOps.cp(
-        "./cpp/dawn/include/dawn/webgpu_cpp.h",
-        "./cpp/dawn/include/webgpu/webgpu_cpp.h"
-      );
-      fileOps.rm("./cpp/dawn/include/dawn/webgpu.h");
-      fileOps.rm("./cpp/dawn/include/dawn/webgpu_cpp.h");
-      fileOps.rm("./cpp/dawn/include/dawn/wire");
-      fileOps.rm("./cpp/dawn/include/webgpu/webgpu_cpp_print.h");
-      console.log("      ✓ Graphite headers copied from local build");
-    } else if (graphiteHeadersPath) {
-      console.log("   📦 Copying Graphite headers from npm package...");
-      fileOps.mkdir("./cpp/dawn/include");
-      fileOps.mkdir("./cpp/skia/src/gpu/graphite");
-
-      // Copy Dawn headers from npm package
-      const dawnSrc = path.join(graphiteHeadersPath, "cpp/dawn/include");
-      const graphiteSrc = path.join(
-        graphiteHeadersPath,
-        "cpp/skia/src/gpu/graphite"
-      );
-
-      if (fs.existsSync(dawnSrc)) {
-        console.log("      - Copying Dawn headers from npm package...");
-        fileOps.cp(dawnSrc, "./cpp/dawn/include");
-      }
-
-      if (fs.existsSync(graphiteSrc)) {
-        console.log(
-          "      - Copying Graphite source headers from npm package..."
-        );
-        fileOps.cp(graphiteSrc, "./cpp/skia/src/gpu/graphite");
-      }
-
-      console.log("      ✓ Graphite headers copied from npm package");
-    } else {
-      console.log(
-        "   ⚠️  No Graphite headers source found (no local build or npm package)"
-      );
-    }
+    fileOps.rm("./cpp/dawn/include/webgpu/webgpu_cpp_print.h");
+    console.log("      ✓ Dawn headers copied");
   }
 
   console.log("   Copying main include directory...");
@@ -631,14 +471,6 @@ export const copyHeaders = () => {
     "./cpp/skia/src/core/SkTHash.h"
   );
 
-  console.log("   Copying Ganesh GPU files...");
-  // TODO: Remove this once migrated to Graphite
-  fileOps.mkdir("./cpp/skia/src/gpu/ganesh/gl");
-  fileOps.cp(
-    "../../externals/skia/src/gpu/ganesh/gl/GrGLDefines.h",
-    "./cpp/skia/src/gpu/ganesh/gl/GrGLDefines.h"
-  );
-
   fileOps.cp(
     "../../externals/skia/src/core/SkLRUCache.h",
     "./cpp/skia/src/core/SkLRUCache.h"
@@ -686,14 +518,25 @@ export const copyHeaders = () => {
     "../../externals/skia/modules/skunicode/include/SkUnicode_icu.h",
     "./cpp/skia/modules/skunicode/include/SkUnicode_icu.h"
   );
-  // Check for duplicate header names and issue warnings
+  // Check for duplicate header names and issue warnings. The pod's header
+  // search path is recursive, so a header name present twice is ambiguous
+  // for a bare #include "Name.h" (#3209). Skia includes its own headers by
+  // their full path, so the pairs it ships are fine as long as the wrapper
+  // includes them by path too.
+  const knownDuplicateHeaders = [
+    // include/cpu/Recorder.h (skcpu::Recorder, included by Graphite's
+    // Recorder.h since m157) and include/gpu/graphite/Recorder.h.
+    "Recorder.h",
+  ];
   const duplicateHeaders = $(
     "find ./cpp -name '*.h' -type f | sed 's/.*\\///' | sort | uniq -d"
-  ).toString();
+  )
+    .toString()
+    .split("\n")
+    .filter((name: string) => name && !knownDuplicateHeaders.includes(name))
+    .join("\n");
   if (duplicateHeaders.trim()) {
     console.warn("⚠️  WARNING: Found duplicate header names:");
-    let hasNonGraphiteDuplicates = false;
-
     duplicateHeaders
       .split("\n")
       .filter(Boolean)
@@ -701,34 +544,23 @@ export const copyHeaders = () => {
         const fullPaths = $(
           `find ./cpp -name "${filename}" -type f`
         ).toString();
-        const paths = fullPaths.split("\n").filter(Boolean);
-
-        // Check if any of the paths contain 'graphite'
-        const hasGraphitePath = paths.some((filePath: string) =>
-          filePath.includes("graphite")
-        );
-
         console.warn(`   ${filename}:`);
-        paths.forEach((filePath: string) => {
-          console.warn(`     ${filePath}`);
-        });
-
-        // If it's a Graphite-related duplicate and GRAPHITE is false, don't count it as an error
-        if (!hasGraphitePath || GRAPHITE) {
-          hasNonGraphiteDuplicates = true;
-        } else {
-          console.warn(
-            `     (Graphite-related duplicate - ignoring since GRAPHITE=${GRAPHITE})`
-          );
-        }
+        fullPaths
+          .split("\n")
+          .filter(Boolean)
+          .forEach((filePath: string) => {
+            console.warn(`     ${filePath}`);
+          });
       });
-
-    if (hasNonGraphiteDuplicates) {
-      console.error(
-        "❌ ERROR: Duplicate headers found that will cause iOS build conflicts!"
-      );
-      process.exit(1);
-    }
+    console.error(
+      "❌ ERROR: Duplicate headers found that will cause iOS build conflicts!"
+    );
+    process.exit(1);
   }
+  // Use the build's patch set on pristine or already patched header copies.
+  // Source/build sections whose files were not copied are left out.
+  applyPatches(path.join(PackageRoot, "cpp/skia"), SkiaPatches, {
+    copiedFilesOnly: true,
+  });
   console.log("✅ Skia headers copied to ./cpp/skia");
 };

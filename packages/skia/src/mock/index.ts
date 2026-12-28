@@ -24,20 +24,18 @@ export const Mock = (CanvasKit: CanvasKit) => {
     ...require("../dom/nodes"),
     Canvas: require("react-native").View,
     getPreferredHighBitDepthCanvasFormat: () => "rgba16float",
-    SkiaPictureView: require("react-native").View,
+    SkiaGraphiteView: require("react-native").View,
     JsiSkImage: JsiSkImage,
     drawAsPicture: Noop,
     drawAsImage: Noop,
     drawAsImageFromPicture: Noop,
     useCanvasRef: NoopValue,
     useCanvasSize: () => ({
-      ref: {
-        current: 0,
-      },
       size: {
         width: 0,
         height: 0,
       },
+      onLayout: Noop,
     }),
     // Skia Animations
     useValue: NoopValue,
@@ -66,6 +64,5 @@ export const Mock = (CanvasKit: CanvasKit) => {
     useTypeface: () => null,
     useImage: () => null,
     useSVG: () => null,
-    useVideo: () => null,
   };
 };

@@ -1,5 +1,6 @@
 import type { SkData } from "../Data";
-import type { NativeBuffer } from "../NativeBuffer";
+import type { SkiaDecodeError } from "../Errors";
+import type { GPUTextureHandle } from "../GPUTexture";
 
 import type { ColorType } from "./ColorType";
 import type { SkImage } from "./Image";
@@ -26,103 +27,83 @@ export interface ImageFactory {
    * Return an Image backed by the encoded data, but attempt to defer decoding until the image
    * is actually used/drawn. This deferral allows the system to cache the result, either on the
    * CPU or on the GPU, depending on where the image is drawn.
-   * This decoding uses the codecs that have been compiled into CanvasKit. If the bytes are
-   * invalid (or an unrecognized codec), null will be returned. See Image.h for more details.
+   * Throws a `SkiaDecodeError` when the bytes are not an image format Skia
+   * can decode.
    * @param data - Data object with bytes of data
-   * @returns If the encoded format is not supported, or subset is outside of the bounds of the decoded
-   *  image, nullptr is returned.
    */
-  MakeImageFromEncoded: (encoded: SkData) => SkImage | null;
+  MakeFromEncoded: (encoded: SkData) => SkImage;
 
   /**
-   * Return an Image backed by a given native buffer.
-   * The native buffer must be a valid owning reference.
-   *
-   * For instance, this API is used by
-   * [react-native-vision-camera](https://github.com/mrousavy/react-native-vision-camera)
-   * to render a Skia Camera preview.
-   *
-   * - On Android; This is an `AHardwareBuffer*`
-   * - On iOS, this is a `CVPixelBufferRef`
-   * @param nativeBuffer A strong `uintptr_t` pointer to the native buffer
-   * @throws Throws an error if the Image could not be created, for example when the given
-   * native buffer is invalid.
+   * Decodes the given bytes off the JS thread and resolves to the decoded
+   * image (a raster image: drawing it uploads it to the GPU on the first
+   * frame that draws it). Rejects with a {@link SkiaDecodeError} (format
+   * "image") when the bytes are not an image Skia can decode.
+   * @param encoded - Data object with the bytes of an image file
    */
-  MakeImageFromNativeBuffer: (nativeBuffer: NativeBuffer) => SkImage;
+  MakeFromEncodedAsync: (encoded: SkData) => Promise<SkImage>;
 
   /**
+   * Web only. Creates an image from a `CanvasImageSource`: an
+   * `HTMLVideoElement`, an `ImageBitmap`, a canvas, an `HTMLImageElement`...
    *
-   * Return an Image backed by a given native texture.
+   * On native platforms, camera and video frames are rendered into a texture
+   * of the shared device by React Native WebGPU
+   * (`queue.copyExternalImageToTexture()`), and the texture is wrapped with
+   * {@link MakeFromGPUTexture}. Calling this method there throws.
    *
-   * The native texture must be a valid owning reference.
-   *
-   * This API might be used to integrate with other libraries using gpu textures,
-   * or to transfer images between different threads.
-   *
-   * @param texture A native texture handle
-   * @param width The width of the texture
-   * @param height The height of the texture
-   * @param mipmapped Whether the texture is mipmapped
-   * @throws Throws an error if the Image could not be created, for example when the given native texture is invalid.
-   *
-   * @returns Returns a valid SkImage, if the texture is invalid, an error is thrown.
+   * @param source The image source
    */
-  MakeImageFromNativeTextureUnstable: (
-    texture: unknown,
-    width: number,
-    height: number,
-    mipmapped?: boolean,
-    outputImage?: SkImage
-  ) => SkImage;
+  MakeFromNativeBuffer: (source: CanvasImageSource) => SkImage;
 
   /**
-   * Returns an image that will be a screenshot of the view represented by
-   * the view tag
-   * @param viewTag - The tag of the view to make an image from.
-   * @returns Returns a valid SkImage, if the view tag is invalid, nullptr is returned.
-   */
-  MakeImageFromViewTag: (viewTag: number) => Promise<SkImage | null>;
-
-  /**
-   * Returns an image with the given pixel data and format.
-   * Note that we will always make a copy of the pixel data, because of inconsistencies in
-   * behavior between GPU and CPU (i.e. the pixel data will be turned into a GPU texture and
-   * not modifiable after creation).
+   * Returns a raster (CPU) image with the given pixel data and format.
+   * The pixel data is always copied: the image is not modifiable after
+   * creation. Drawing the image uploads it on the first frame that draws
+   * it, once, shared by every canvas; call `makeTextureImage()` on it to
+   * upload it beforehand.
+   *
+   * Throws a `SkiaValidationError` when the image info is invalid, or the
+   * data does not hold `bytesPerRow * height` bytes.
    *
    * @param info
    * @param data - bytes representing the pixel data.
    * @param bytesPerRow
    */
-  MakeImage(info: ImageInfo, data: SkData, bytesPerRow: number): SkImage | null;
+  MakeRaster(info: ImageInfo, data: SkData, bytesPerRow: number): SkImage;
 
   /**
-   * Creates an SkImage from a WebGPU texture.
-   * This allows using textures rendered by WebGPU in Skia drawings. The
-   * texture crosses the package boundary as a raw pointer: pass
-   * `texture.nativePointer` from a react-native-webgpu GPUTexture created on
-   * the shared device (importDevice(Skia.getNativeDevice())). The native side
-   * takes its own reference, so the handle stays valid even if the JS
-   * GPUTexture is garbage collected — but do not call texture.destroy()
-   * while the image is in use: destroy() releases the underlying GPU
-   * resource regardless of reference counts.
+   * Creates an SkImage from a WebGPU texture, without copying it.
+   * The texture must be created with React Native WebGPU on the shared
+   * device (importDevice(Skia.getNativeDevice())) with the TEXTURE_BINDING
+   * usage. The image takes its own reference to the texture, so it stays
+   * valid even if the JS GPUTexture is garbage collected; do not call
+   * texture.destroy() while the image is in use, as destroy() releases the
+   * GPU resource regardless of references.
    *
-   * Note: This method is only available when the Graphite backend is enabled.
+   * Native only.
    *
-   * @param pointer - The WGPUTexture pointer (texture.nativePointer)
-   * @returns An SkImage wrapping the texture, or throws if the texture is invalid
+   * @param texture - The GPUTexture (see {@link GPUTextureHandle})
+   * Throws a `SkiaValidationError` for a texture without the
+   * TEXTURE_BINDING usage, or that is not of the shared device. While the
+   * GPU device is lost, it returns an image that draws nothing.
+   *
+   * @returns An SkImage sampling the texture
    */
-  MakeImageFromNativeTexture(pointer: bigint): SkImage;
+  MakeFromGPUTexture(texture: GPUTextureHandle): SkImage;
 
   /**
-   * Creates a WebGPU texture from an SkImage.
-   * This allows using Skia images in WebGPU rendering pipelines. The
-   * returned pointer carries one reference and must be adopted exactly once
-   * with react-native-webgpu's adoptTexture(), which owns it from then on.
+   * Draws an SkImage into a new WebGPU texture on the shared device.
+   * The returned pointer carries one reference and must be adopted exactly
+   * once with React Native WebGPU's adoptTexture(), which builds the
+   * GPUTexture and owns the reference from then on.
    *
-   * Note: This method is only available when the Graphite backend is enabled.
+   * Native only.
    *
-   * @param image - An SkImage to convert to a texture
-   * @returns A WGPUTexture pointer for adoptTexture(), or throws on failure
+   * @param image - The SkImage to draw into the texture
+   * Throws a `SkiaOutOfMemoryError` when there is no GPU memory for the
+   * texture.
+   *
+   * @returns A WGPUTexture pointer for adoptTexture()
    */
-  MakeNativeTextureFromImage(image: SkImage): bigint;
+  MakeGPUTextureFromImage(image: SkImage): bigint;
 }

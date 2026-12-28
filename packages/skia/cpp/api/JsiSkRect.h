@@ -32,11 +32,23 @@ public:
   double getBottom() { return static_cast<double>(getObject()->bottom()); }
 
   void setXYWH(double x, double y, double width, double height) {
+    _isMutated = true;
     getObject()->setXYWH(x, y, width, height);
   }
 
   void setLTRB(double left, double top, double right, double bottom) {
+    _isMutated = true;
     getObject()->setLTRB(left, top, right, bottom);
+  }
+
+  /**
+   Whether both rects are the same and always were: one that was ever changed
+   in place equals nothing, nor does one that was disposed of. This is for what
+   was made from a rect, and has to be made again if it changed since.
+   */
+  bool equals(std::shared_ptr<JsiSkRect> other) {
+    return !isDisposed() && !other->isDisposed() && !_isMutated &&
+           !other->_isMutated && *getObject() == *other->getObject();
   }
 
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
@@ -51,6 +63,7 @@ public:
     installGetter(runtime, prototype, "bottom", &JsiSkRect::getBottom);
     installMethod(runtime, prototype, "setXYWH", &JsiSkRect::setXYWH);
     installMethod(runtime, prototype, "setLTRB", &JsiSkRect::setLTRB);
+    installMethod(runtime, prototype, "equals", &JsiSkRect::equals);
   }
 
   /**
@@ -118,5 +131,8 @@ public:
                                         std::move(context), std::move(rect)));
     };
   }
+
+private:
+  bool _isMutated = false;
 };
 } // namespace RNSkia

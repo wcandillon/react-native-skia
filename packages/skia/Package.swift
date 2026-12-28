@@ -1,45 +1,23 @@
 // swift-tools-version: 6.0
-//
-// SwiftPM manifest for @shopify/react-native-skia. iOS, Ganesh.
-// Additive: the CocoaPods podspec remains the supported default.
-//
-// React Native 0.87+ references a library that ships its own Package.swift
-// through a symlink at <app>/ios/build/generated/autolinking/libs/<name>, and
-// resolves the relative paths below against that symlink. They are the same
-// for every standard app, because the symlink location is.
-
-import Foundation
+// Optional RN 0.87.1+ SwiftPM integration; CocoaPods remains supported.
+// RN aliases this package under build/generated/autolinking/libs/ReactNativeSkia.
+// The autolinking plugin emits the adjacent binary link package and an app phase.
+// Headers are in npm; SDK binaries are prepared before the app links.
 import PackageDescription
+import Foundation
 
-// Skia's xcframeworks are ~200MB and are not carried in this package. They come
-// from the react-native-skia-apple-ios npm package, which @shopify/react-native-skia
-// depends on, so a checkout that has installed its dependencies builds offline.
-// Xcode passes the symlink as the package directory, hence resolvingSymlinks.
-let packageRoot = URL(fileURLWithPath: Context.packageDirectory)
-  .resolvingSymlinksInPath().path
-
-let binariesPath = [
-  "../../react-native-skia-apple-ios", // consumer: sibling in node_modules
-  "../../node_modules/react-native-skia-apple-ios", // this monorepo
-]
-.map { "\(packageRoot)/\($0)" }
-.first { FileManager.default.fileExists(atPath: "\($0)/Package.swift") }
-
-guard let binariesPath else {
-  // Reached when the package was skipped at install time (`--omit=optional`,
-  // or a non-Apple `os` filter), which SwiftPM would otherwise report as an
-  // unresolvable dependency path.
-  fatalError(
-    """
-    react-native-skia-apple-ios was not found next to @shopify/react-native-skia. \
-    It ships the prebuilt Skia binaries this package links against. Reinstall \
-    dependencies without --omit=optional, on macOS.
-    """)
+// SwiftPM discovers resources even with an explicit sources list. Keep only the
+// native source/header directories visible; new build or JS folders are excluded
+// automatically. Enumerating existing entries also avoids missing-path warnings.
+let packageDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let nativeDirectories: Set<String> = ["apple", "cpp", "include"]
+let excludedPaths = try FileManager.default.contentsOfDirectory(atPath: packageDirectory.path).filter {
+  !nativeDirectories.contains($0)
 }
 
 let package = Package(
   name: "ReactNativeSkia",
-  platforms: [.iOS(.v15)],
+  platforms: [.iOS(.v15), .tvOS(.v15), .macOS(.v14)],
   products: [
     // Autolinking looks this name up verbatim; react-native.config.js pins it.
     .library(name: "ReactNativeSkia", targets: ["ReactNativeSkia"])
@@ -47,7 +25,7 @@ let package = Package(
   dependencies: [
     .package(name: "React-GeneratedCode", path: "../../../ios"),
     .package(name: "ReactNative", path: "../../../../xcframeworks"),
-    .package(path: binariesPath),
+    .package(name: "ReactNativeSkiaBinaries", path: "../../ReactNativeSkiaBinaries"),
   ],
   targets: [
     .target(
@@ -57,23 +35,20 @@ let package = Package(
         .product(name: "ReactNativeHeaders", package: "ReactNative"),
         .product(name: "ReactNativeDependenciesHeaders", package: "ReactNative"),
         .product(name: "ReactAppHeaders", package: "React-GeneratedCode"),
-        .product(name: "react-native-skia-apple-ios", package: "react-native-skia-apple-ios"),
+        .product(name: "ReactNativeSkiaBinaries", package: "ReactNativeSkiaBinaries"),
       ],
       // apple/ and cpp/ have no common ancestor below the package root, and
       // .headerSearchPath cannot escape the target path.
       path: ".",
-      exclude: [
-        "cpp/rnskia/RNDawnWindowContext.cpp", // Graphite only
-        "cpp/rnskia/RNDawnInterop.cpp", // Graphite only
-      ],
-      // Explicit, so SwiftPM never walks node_modules, lib, android, or the
-      // headers-only cpp/skia — which carries x86 AVX skcms sources that
-      // cannot build for arm64.
+      exclude: excludedPaths,
+      // Compile only native sources. The copied Skia header tree also carries
+      // x86 AVX skcms implementations that cannot build as arm64 app sources.
       sources: [
         "apple",
         "cpp/api",
         "cpp/jsi",
         "cpp/rnskia",
+        "cpp/rnwgpu",
         "cpp/utils",
         // libskottie.a needs skjson and Apple builds no libskjson archive.
         // CocoaPods compiles this via its cpp/**/*.cpp glob.
@@ -83,6 +58,7 @@ let package = Package(
         // Replaces the podspec's recursive cpp/** glob, which expands to 90.
         .headerSearchPath("cpp"), // "api/…", "jsi/…", "utils/…"
         .headerSearchPath("cpp/skia"), // "include/core/…", "modules/…", "src/…"
+        .headerSearchPath("cpp/dawn/include"), // "webgpu/…", "dawn/…"
         .headerSearchPath("cpp/rnskia"), // apple/ uses bare "RNSkView.h"
         .headerSearchPath("cpp/utils"), // apple/ uses bare "RNSkLog.h"
 
@@ -93,13 +69,21 @@ let package = Package(
         .define("RCT_NEW_ARCH_ENABLED", to: "1"),
         .define("RCT_REMOVE_LEGACY_ARCH", to: "1"),
 
-        .define("SK_METAL", to: "1"),
-        .define("SK_GANESH", to: "1"),
+        // Skia's public headers only declare the Graphite API with SK_GRAPHITE.
+        .define("SK_GRAPHITE", to: "1"),
         .define("SK_IMAGE_READ_PIXELS_DISABLE_LEGACY_API", to: "1"),
         .define("SK_DISABLE_LEGACY_SHAPER_FACTORY", to: "1"),
+        // The Skia binaries are release builds: their inline code is compiled
+        // the same way here in every configuration (SK_RELEASE), else a Debug
+        // build mixes the SK_DEBUG assertions compiled into the package with
+        // the release code of the library on the same objects (a ref-counted
+        // object destroyed by the library then fails the debug destructor's
+        // assertion). Set explicitly: Skia would otherwise derive it from
+        // NDEBUG, which the debug configuration leaves out.
+        .define("SK_RELEASE", to: "1"),
 
-        // React's prebuilt C++ ABI is NDEBUG-gated, and Skia derives
-        // SK_RELEASE from it. Omitting either breaks the Release link.
+        // React's prebuilt C++ ABI is NDEBUG-gated. Omitting either breaks
+        // the Release link.
         .define("DEBUG", .when(configuration: .debug)),
         .define("NDEBUG", .when(configuration: .release)),
       ],

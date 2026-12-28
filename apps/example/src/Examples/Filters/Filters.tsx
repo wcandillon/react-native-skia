@@ -8,7 +8,7 @@ import {
   mix,
   Fill,
   useImageAsTexture,
-} from "@shopify/react-native-skia";
+} from "react-native-skia";
 import { useDerivedValue } from "react-native-reanimated";
 
 import { useLoop } from "../../components/Animations";
@@ -27,10 +27,7 @@ export const Filters = () => {
   const progress = useLoop({ duration: 1500 });
   const [, setState] = React.useState(0);
 
-  const uniforms = useDerivedValue(
-    () => ({ r: mix(progress.value, 1, 100) }),
-    [progress]
-  );
+  const uniforms = useDerivedValue(() => ({ r: mix(progress.value, 1, 100) }));
 
   const image = useImageAsTexture(require("../../assets/oslo.jpg"));
 

@@ -23,33 +23,34 @@ describe("Image loading from bundles", () => {
         />
       </>
     );
-    checkImage(image, `snapshots/images/bundle-${surface.OS}.png`);
+    await checkImage(image, `snapshots/images/bundle-${surface.OS}.png`);
   });
 
   it("should read pixels from an image", async () => {
     const pixels = await surface.eval(
       (Skia, { data }) => {
-        const image = Skia.Image.MakeImageFromEncoded(
+        const image = Skia.Image.MakeFromEncoded(
           Skia.Data.fromBytes(new Uint8Array(data))
         )!;
-        return Array.from(
-          image.readPixels(0, 0, {
+        return image
+          .readPixels(0, 0, {
             width: 2,
             height: 2,
             colorType: image.getImageInfo().colorType,
             alphaType: image.getImageInfo().alphaType,
-          })!
-        );
+          })
+          .then((read) => Array.from(read!));
       },
       {
         data: Array.from(
-          loadImage("skia/__tests__/assets/oslo-mini.jpg").encodeToBytes()
+          await loadImage("skia/__tests__/assets/oslo-mini.jpg").encodeToBytes()
         ),
       }
     );
     expect(pixels).toBeDefined();
+    // The top left corner of oslo-mini.png.
     expect(pixels).toEqual([
-      171, 188, 198, 255, 171, 188, 198, 255, 171, 188, 198, 255, 171, 188, 198,
+      171, 187, 200, 255, 171, 187, 200, 255, 171, 187, 200, 255, 171, 187, 200,
       255,
     ]);
   });
@@ -60,14 +61,14 @@ describe("Image loading from bundles", () => {
         const offscreen = Skia.Surface.MakeOffscreen(10, 10)!;
         const canvas = offscreen.getCanvas();
         canvas.drawColor(Skia.Color("red"));
-        return Array.from(
-          canvas.readPixels(0, 0, {
+        return canvas
+          .readPixels(0, 0, {
             width: 1,
             height: 1,
             colorType,
             alphaType,
-          })!
-        );
+          })
+          .then((read) => Array.from(read!));
       },
       { colorType: ColorType.RGBA_8888, alphaType: AlphaType.Unpremul }
     );

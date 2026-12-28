@@ -1,14 +1,17 @@
 #pragma once
 
-#import <React/RCTBridge+Private.h>
-#import <React/RCTBridge.h>
+#import <CoreFoundation/CoreFoundation.h>
+#if !TARGET_OS_OSX
+#import <UIKit/UIKit.h>
+#else
+#import <AppKit/AppKit.h>
+#endif // !TARGET_OS_OSX
 
 #include <functional>
 #include <memory>
 #include <string>
 
 #include "RNSkPlatformContext.h"
-#include "ViewScreenshotService.h"
 
 namespace facebook {
 namespace react {
@@ -21,7 +24,6 @@ namespace RNSkia {
 class RNSkApplePlatformContext : public RNSkPlatformContext {
 public:
   RNSkApplePlatformContext(
-      RCTBridge *bridge,
       std::shared_ptr<facebook::react::CallInvoker> jsCallInvoker)
 #if !TARGET_OS_OSX
       : RNSkPlatformContext(jsCallInvoker, [[UIScreen mainScreen] scale]) {
@@ -29,39 +31,32 @@ public:
       : RNSkPlatformContext(jsCallInvoker,
                             [[NSScreen mainScreen] backingScaleFactor]) {
 #endif // !TARGET_OS_OSX
-
-    // Create screenshot manager
-    _screenshotService =
-        [[ViewScreenshotService alloc] initWithUiManager:bridge.uiManager];
+    _prefersP3ColorSpace = mainScreenSupportsP3();
   }
 
   ~RNSkApplePlatformContext() = default;
 
+  /**
+   Whether the main screen has a wide color gamut (Display P3). The screen is
+   asked once and the answer is kept: RNSkiaModule asks first, on the main
+   queue it is created on, so that the context (created on the JS thread)
+   only reads the answer.
+   */
+  static bool mainScreenSupportsP3();
+
+  /**
+   Keeps DawnContext::isForeground up to date from the application's
+   notifications: false from UIApplicationWillResignActive until
+   UIApplicationDidBecomeActive, as Apple asks Metal apps to stop submitting
+   work when deactivated. Called once, on the main thread (RNSkiaModule's
+   init), where alone the application state may be read; nothing on macOS,
+   where a hidden app may use the GPU.
+   */
+  static void observeApplicationState();
+
+  bool prefersP3ColorSpace() override { return _prefersP3ColorSpace; }
+
   void runOnMainThread(std::function<void()>) override;
-
-  sk_sp<SkImage> takeScreenshotFromViewTag(size_t tag) override;
-
-  sk_sp<SkImage> makeImageFromNativeBuffer(void *buffer) override;
-
-#if !defined(SK_GRAPHITE)
-  GrDirectContext *getDirectContext() override;
-
-  sk_sp<SkImage> makeImageFromNativeTexture(const TextureInfo &textureInfo,
-                                            int width, int height,
-                                            bool mipMapped) override;
-
-  const TextureInfo getTexture(sk_sp<SkSurface> image) override;
-
-  const TextureInfo getTexture(sk_sp<SkImage> image) override;
-#endif
-
-  uint64_t makeNativeBuffer(sk_sp<SkImage> image) override;
-
-  uint64_t makeTestNativeBuffer(int width, int height) override;
-
-  void releaseNativeBuffer(uint64_t pointer) override;
-
-  std::shared_ptr<RNSkVideo> createVideo(const std::string &url) override;
 
   virtual void performStreamOperation(
       const std::string &sourceUri,
@@ -78,9 +73,7 @@ public:
   std::string resolveFontFamily(const std::string &familyName) override;
 
 private:
-  ViewScreenshotService *_screenshotService;
-
-  SkColorType mtlPixelFormatToSkColorType(MTLPixelFormat pixelFormat);
+  bool _prefersP3ColorSpace = false;
 };
 
 } // namespace RNSkia

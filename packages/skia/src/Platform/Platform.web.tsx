@@ -1,16 +1,24 @@
 import type { CSSProperties } from "react";
 import React, { useMemo } from "react";
-import type { ViewComponent, ViewProps } from "react-native";
+import type { View as RNView, ViewProps } from "react-native";
 
 import type { DataModule } from "../skia/types";
 import { isRNModule, unwrapModule } from "../skia/types";
 
 import type { IPlatform } from "./IPlatform";
 
-// Layout is observed by the views themselves (see SkiaPictureView.web.tsx):
+// A style can be an array, nested or with falsy entries: the later ones win, as
+// with StyleSheet.flatten. This file does not import react-native, which a web
+// project may not have.
+const flattenStyle = (style: ViewProps["style"]): CSSProperties =>
+  Array.isArray(style)
+    ? Object.assign({}, ...style.map(flattenStyle))
+    : ((style || {}) as CSSProperties);
+
+// Layout is observed by the views themselves (see SkiaView.web.tsx):
 // this shim only reproduces react-native-web's default View styling.
 const View = (({ children, style: rawStyle }: ViewProps) => {
-  const style = useMemo(() => (rawStyle ?? {}) as CSSProperties, [rawStyle]);
+  const style = useMemo(() => flattenStyle(rawStyle), [rawStyle]);
   const cssStyles = useMemo(() => {
     return {
       alignItems: "stretch" as const,
@@ -34,7 +42,28 @@ const View = (({ children, style: rawStyle }: ViewProps) => {
   }, [style]);
 
   return <div style={cssStyles}>{children}</div>;
-}) as unknown as typeof ViewComponent;
+}) as unknown as typeof RNView;
+
+interface AssetRegistry {
+  getAssetByID(id: number): {
+    httpServerLocation: string;
+    name: string;
+    type: string;
+  };
+}
+
+// React Native 0.87 replaced Libraries/Image/AssetRegistry with the
+// react-native/asset-registry export. Each require must stay directly inside
+// its own try block so that bundlers treat it as an optional dependency.
+const requireAssetRegistry = (): AssetRegistry | null => {
+  try {
+    return require("react-native/asset-registry");
+  } catch {}
+  try {
+    return require("react-native/Libraries/Image/AssetRegistry");
+  } catch {}
+  return null;
+};
 
 export const Platform: IPlatform = {
   OS: "web",
@@ -45,11 +74,10 @@ export const Platform: IPlatform = {
       return asset;
     }
     if (isRNModule(asset)) {
-      if (typeof require === "function") {
-        const {
-          getAssetByID,
-        } = require("react-native/Libraries/Image/AssetRegistry");
-        const { httpServerLocation, name, type } = getAssetByID(asset);
+      const registry =
+        typeof require === "function" ? requireAssetRegistry() : null;
+      if (registry) {
+        const { httpServerLocation, name, type } = registry.getAssetByID(asset);
         const uri = `${httpServerLocation}/${name}.${type}`;
         return uri;
       }
@@ -58,9 +86,6 @@ export const Platform: IPlatform = {
       );
     }
     return asset.uri;
-  },
-  findNodeHandle: () => {
-    throw new Error("findNodeHandle is not supported on the web");
   },
   View,
 };

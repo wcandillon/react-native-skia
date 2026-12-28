@@ -71,7 +71,7 @@ describe("Group", () => {
         </Group>
       </>
     );
-    processResult(surface, docPath("group/clip-rect.png"));
+    await processResult(surface, docPath("group/clip-rect.png"));
   });
   it("Should use a rounded rectangle as a clip", async () => {
     const image = loadImage("skia/__tests__/assets/oslo.jpg");
@@ -94,17 +94,19 @@ describe("Group", () => {
         />
       </Group>
     );
-    processResult(surface, docPath("group/clip-rrect.png"));
+    await processResult(surface, docPath("group/clip-rrect.png"));
   });
   it("Should use a path as a clip", async () => {
     const image = loadImage("skia/__tests__/assets/oslo.jpg");
-    const { processTransform2d, Skia } = importSkia();
+    const { processTransform2D, Skia } = importSkia();
     expect(image).toBeTruthy();
     const starPath = Skia.Path.MakeFromSVGString(
       "M 128 0 L 168 80 L 256 93 L 192 155 L 207 244 L 128 202 L 49 244 L 64 155 L 0 93 L 88 80 L 128 0 Z"
     )!;
     expect(starPath).toBeTruthy();
-    const star = starPath.transform(processTransform2d([{ scale: 3 }]));
+    const star = Skia.PathBuilder.MakeFromPath(starPath)
+      .transform(processTransform2D([{ scale: 3 }]))
+      .build();
     const surface = await drawOnNode(
       <Group clip={star}>
         <Image
@@ -117,17 +119,19 @@ describe("Group", () => {
         />
       </Group>
     );
-    processResult(surface, docPath("group/clip-path.png"));
+    await processResult(surface, docPath("group/clip-path.png"));
   });
   it("Should invert a clip", async () => {
     const image = loadImage("skia/__tests__/assets/oslo.jpg");
-    const { processTransform2d, Skia } = importSkia();
+    const { processTransform2D, Skia } = importSkia();
     expect(image).toBeTruthy();
     const starPath = Skia.Path.MakeFromSVGString(
       "M 128 0 L 168 80 L 256 93 L 192 155 L 207 244 L 128 202 L 49 244 L 64 155 L 0 93 L 88 80 L 128 0 Z"
     )!;
     expect(starPath).toBeTruthy();
-    const star = starPath.transform(processTransform2d([{ scale: 3 }]));
+    const star = Skia.PathBuilder.MakeFromPath(starPath)
+      .transform(processTransform2D([{ scale: 3 }]))
+      .build();
     const surface = await drawOnNode(
       <Group clip={star} invertClip>
         <Image
@@ -140,7 +144,7 @@ describe("Group", () => {
         />
       </Group>
     );
-    processResult(surface, docPath("group/invert-clip.png"));
+    await processResult(surface, docPath("group/invert-clip.png"));
   });
   it("Should scale an SVG Path properly", async () => {
     const { rect, Skia } = importSkia();
@@ -161,10 +165,10 @@ describe("Group", () => {
         />
       </FitBox>
     );
-    processResult(surface, docPath("group/scale-path.png"));
+    await processResult(surface, docPath("group/scale-path.png"));
   });
   it("Should use saveLayer() properly", async () => {
     const surface = await drawOnNode(<TestRasterization />);
-    processResult(surface, docPath("group/rasterize.png"));
+    await processResult(surface, docPath("group/rasterize.png"));
   });
 });

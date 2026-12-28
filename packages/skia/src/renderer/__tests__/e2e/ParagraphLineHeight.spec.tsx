@@ -5,6 +5,10 @@ const RobotoRegular = Array.from(
   resolveFile("skia/__tests__/assets/Roboto-Regular.ttf")
 );
 
+const Pacifico = Array.from(
+  resolveFile("skia/__tests__/assets/Pacifico-Regular.ttf")
+);
+
 const NotoSansSC = Array.from(
   resolveFile("skia/__tests__/assets/NotoSansSC-Regular.otf")
 );
@@ -19,7 +23,7 @@ describe("Paragraph line height via heightMultiplier (#2561)", () => {
   it("sets the line height to exactly heightMultiplier × fontSize", async () => {
     const result = await surface.eval(
       (Skia, ctx) => {
-        const typeface = Skia.Typeface.MakeFreeTypeFaceFromData(
+        const typeface = Skia.Typeface.MakeFromData(
           Skia.Data.fromBytes(new Uint8Array(ctx.RobotoRegular))
         )!;
         const provider = Skia.TypefaceFontProvider.Make();
@@ -72,10 +76,10 @@ describe("Paragraph line height via heightMultiplier (#2561)", () => {
   it("emulates CSS lineHeight with heightMultiplier = lineHeight / fontSize", async () => {
     const result = await surface.eval(
       (Skia, ctx) => {
-        const roboto = Skia.Typeface.MakeFreeTypeFaceFromData(
+        const roboto = Skia.Typeface.MakeFromData(
           Skia.Data.fromBytes(new Uint8Array(ctx.RobotoRegular))
         )!;
-        const noto = Skia.Typeface.MakeFreeTypeFaceFromData(
+        const noto = Skia.Typeface.MakeFromData(
           Skia.Data.fromBytes(new Uint8Array(ctx.NotoSansSC))
         )!;
         const provider = Skia.TypefaceFontProvider.Make();
@@ -133,10 +137,10 @@ describe("Paragraph line height via heightMultiplier (#2561)", () => {
   it("normalizes line heights across mixed fonts and font sizes", async () => {
     const result = await surface.eval(
       (Skia, ctx) => {
-        const roboto = Skia.Typeface.MakeFreeTypeFaceFromData(
+        const roboto = Skia.Typeface.MakeFromData(
           Skia.Data.fromBytes(new Uint8Array(ctx.RobotoRegular))
         )!;
-        const noto = Skia.Typeface.MakeFreeTypeFaceFromData(
+        const noto = Skia.Typeface.MakeFromData(
           Skia.Data.fromBytes(new Uint8Array(ctx.NotoSansSC))
         )!;
         const provider = Skia.TypefaceFontProvider.Make();
@@ -185,7 +189,7 @@ describe("Paragraph line height via heightMultiplier (#2561)", () => {
   it("treats undefined style values the same as absent keys (web parity)", async () => {
     const result = await surface.eval(
       (Skia, ctx) => {
-        const typeface = Skia.Typeface.MakeFreeTypeFaceFromData(
+        const typeface = Skia.Typeface.MakeFromData(
           Skia.Data.fromBytes(new Uint8Array(ctx.RobotoRegular))
         )!;
         const provider = Skia.TypefaceFontProvider.Make();
@@ -228,7 +232,7 @@ describe("Paragraph line height via heightMultiplier (#2561)", () => {
   it("halfLeading changes where the extra space goes, not the line height", async () => {
     const result = await surface.eval(
       (Skia, ctx) => {
-        const typeface = Skia.Typeface.MakeFreeTypeFaceFromData(
+        const typeface = Skia.Typeface.MakeFromData(
           Skia.Data.fromBytes(new Uint8Array(ctx.RobotoRegular))
         )!;
         const provider = Skia.TypefaceFontProvider.Make();
@@ -276,5 +280,46 @@ describe("Paragraph line height via heightMultiplier (#2561)", () => {
     expect(result.halfLeading.baseline).toBeLessThan(
       result.proportional.baseline
     );
+  });
+});
+
+describe("Paragraph strut", () => {
+  it("takes the metrics of the strut from its font families", async () => {
+    const result = await surface.eval(
+      (Skia, ctx) => {
+        const provider = Skia.TypefaceFontProvider.Make();
+        const register = (bytes: number[], name: string) =>
+          provider.registerFont(
+            Skia.Typeface.MakeFromData(
+              Skia.Data.fromBytes(new Uint8Array(bytes))
+            )!,
+            name
+          );
+        register(ctx.RobotoRegular, "Roboto");
+        register(ctx.Pacifico, "Pacifico");
+        const height = (fontFamily: string) => {
+          const builder = Skia.ParagraphBuilder.Make(
+            {
+              strutStyle: {
+                strutEnabled: true,
+                forceStrutHeight: true,
+                fontFamilies: [fontFamily],
+                fontSize: 40,
+              },
+            },
+            provider
+          );
+          builder.pushStyle({ fontFamilies: ["Roboto"], fontSize: 16 });
+          builder.addText("Hello");
+          const paragraph = builder.build();
+          paragraph.layout(512);
+          return paragraph.getHeight();
+        };
+        return { roboto: height("Roboto"), pacifico: height("Pacifico") };
+      },
+      { RobotoRegular, Pacifico }
+    );
+    // Pacifico has taller ascents and descents than Roboto.
+    expect(result.pacifico).toBeGreaterThan(result.roboto + 10);
   });
 });

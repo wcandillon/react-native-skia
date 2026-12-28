@@ -8,8 +8,9 @@
 
 #include "JsiSkData.h"
 #include "JsiSkNativeObjects.h"
+#include "SkiaErrors.h"
 #include "api/third_party/base64.h"
-#include "jsi/JsiPromises.h"
+#include "rnskia/RNSkAsync.h"
 
 namespace RNSkia {
 
@@ -19,32 +20,38 @@ class JsiSkDataFactory : public JsiSkNativeObject<JsiSkDataFactory> {
 public:
   static constexpr const char *CLASS_NAME = "DataFactory";
 
+  // Resolves to the bytes at the URI, loaded on a thread of the platform's
+  // (see RNSkPlatformContext::performStreamOperation); rejects when they
+  // cannot be loaded. Settled on the calling runtime (RNSkAsync).
   JSI_HOST_FUNCTION(fromURI) {
-    auto jsiLocalUri = arguments[0].asString(runtime);
-    auto localUri = jsiLocalUri.utf8(runtime);
+    auto uri = arguments[0].asString(runtime).utf8(runtime);
     auto context = getContext();
-    return RNJsi::JsiPromises::createPromiseAsJSIValue(
-        runtime,
-        [context = std::move(context), localUri = std::move(localUri)](
-            jsi::Runtime &runtime,
-            std::shared_ptr<RNJsi::JsiPromises::Promise> promise) -> void {
-          // Create a stream operation - this will be run in a
-          // separate thread
+    return RNSkAsync::run(
+        runtime, context, [context, uri](RNSkAsync::Complete complete) {
           context->performStreamOperation(
-              localUri,
-              [&runtime, context = std::move(context),
-               promise = std::move(promise)](
-                  std::unique_ptr<SkStreamAsset> stream) -> void {
-                // Schedule drawCallback on the Javascript thread
-                auto result =
-                    SkData::MakeFromStream(stream.get(), stream->getLength());
-                context->runOnJavascriptThread([&runtime,
-                                                context = std::move(context),
-                                                promise = std::move(promise),
-                                                result = std::move(result)]() {
-                  promise->resolve(makeJsiObject(
-                      runtime,
-                      std::make_shared<JsiSkData>(context, std::move(result))));
+              uri, [context, uri, complete = std::move(complete)](
+                       std::unique_ptr<SkStreamAsset> stream) {
+                auto data = stream == nullptr
+                                ? nullptr
+                                : SkData::MakeFromStream(stream.get(),
+                                                         stream->getLength());
+                complete([context, uri,
+                          data = std::move(data)](jsi::Runtime &runtime,
+                                                  RNSkAsync::Promise &promise) {
+                  if (data == nullptr) {
+                    // A remote resource fails like fetch() does, with a
+                    // TypeError; a local one is not there.
+                    bool remote = uri.rfind("http://", 0) == 0 ||
+                                  uri.rfind("https://", 0) == 0;
+                    promise.reject(remote
+                                       ? SkiaErrors::typeError(
+                                             "fromURI: could not load " + uri)
+                                       : SkiaErrors::notFound(
+                                             "fromURI: no resource at " + uri));
+                    return;
+                  }
+                  promise.resolve(makeJsiObject(
+                      runtime, std::make_shared<JsiSkData>(context, data)));
                 });
               });
         });
@@ -57,8 +64,12 @@ public:
             .asObject(runtime)
             .getArrayBuffer(runtime);
 
-    auto data =
-        SkData::MakeWithCopy(buffer.data(runtime), buffer.size(runtime));
+    // The view's own range of the buffer, not all of it.
+    auto offset = static_cast<size_t>(
+        array.getProperty(runtime, "byteOffset").asNumber());
+    auto length = static_cast<size_t>(
+        array.getProperty(runtime, "byteLength").asNumber());
+    auto data = SkData::MakeWithCopy(buffer.data(runtime) + offset, length);
     return makeJsiObject(
         runtime, std::make_shared<JsiSkData>(getContext(), std::move(data)));
   }
@@ -70,14 +81,14 @@ public:
     size_t len;
     auto err = Base64::Decode(base64Str.c_str(), size, nullptr, &len);
     if (err != Base64::Error::kNone) {
-      throw std::runtime_error("Error decoding base64 string");
+      throw SkiaErrors::validation("fromBase64: invalid base64 string");
     }
 
     // Create data object and decode
     auto data = SkData::MakeUninitialized(len);
     err = Base64::Decode(base64Str.c_str(), size, data->writable_data(), &len);
     if (err != Base64::Error::kNone) {
-      throw std::runtime_error("Error decoding base64 string");
+      throw SkiaErrors::validation("fromBase64: invalid base64 string");
     }
 
     return std::make_shared<JsiSkData>(getContext(), std::move(data));

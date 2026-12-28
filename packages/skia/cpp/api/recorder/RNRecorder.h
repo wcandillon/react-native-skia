@@ -1,10 +1,10 @@
 #pragma once
 
 #include <algorithm>
-#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <jsi/jsi.h>
@@ -15,694 +15,348 @@
 #include "DrawingCtx.h"
 #include "Drawings.h"
 #include "ImageFilters.h"
+#include "NodeStore.h"
 #include "Paint.h"
 #include "PathEffects.h"
+#include "RNRecording.h"
+#include "RNRecordingBuilder.h"
 #include "Shaders.h"
 #include "rnskia/RNSkPlatformContext.h"
 
 namespace RNSkia {
 
+/** What a Recorder produces. */
+struct Recorded {
+  std::shared_ptr<Recording> recording;
+  /** Those it reads, apart from what only inserted nodes read. */
+  SharedValues sharedValues;
+};
+
+/**
+ * Records a scene from the JS props of the scene graph, on the JS thread, into
+ * a Recording, which finish() hands out.
+ */
 class Recorder {
 private:
-  using CommandList = std::vector<std::unique_ptr<Command>>;
-
-  struct PendingGroup {
-    GroupCommand *group;
-    float zIndex;
-    int order;
-  };
-
-  CommandList commands;
-  std::vector<CommandList *> commandStack;
-
-  CommandList &currentCommands() { return *commandStack.back(); }
-
-  void pushCommand(std::unique_ptr<Command> command) {
-    currentCommands().push_back(std::move(command));
-  }
-
-  static float sanitizeZIndex(const GroupCommand *group) {
-    if (!group || !group->zIndex.has_value()) {
-      return 0.0f;
-    }
-    const auto value = group->zIndex.value();
-    if (!std::isfinite(value)) {
-      return 0.0f;
-    }
-    return value;
-  }
-
-  void flushPendingGroups(DrawingCtx *ctx,
-                          std::vector<PendingGroup> &pendingGroups) {
-    if (pendingGroups.empty()) {
-      return;
-    }
-    std::sort(pendingGroups.begin(), pendingGroups.end(),
-              [](const PendingGroup &a, const PendingGroup &b) {
-                if (a.zIndex == b.zIndex) {
-                  return a.order < b.order;
-                }
-                return a.zIndex < b.zIndex;
-              });
-    for (const auto &pending : pendingGroups) {
-      playGroup(ctx, pending.group);
-    }
-    pendingGroups.clear();
-  }
-
-  void playGroup(DrawingCtx *ctx, GroupCommand *group) {
-    if (group == nullptr) {
-      return;
-    }
-    std::vector<PendingGroup> pending;
-    for (const auto &child : group->children) {
-      if (child->type == CommandType::Group) {
-        auto *childGroup = static_cast<GroupCommand *>(child.get());
-        pending.push_back({childGroup, sanitizeZIndex(childGroup),
-                           static_cast<int>(pending.size())});
-      } else {
-        flushPendingGroups(ctx, pending);
-        playCommand(ctx, child.get());
+  /** Records a command whose properties are read from the props of a node. */
+  template <typename Cmd, typename... Args>
+  void record(jsi::Runtime &runtime, const jsi::Object &props, Args &&...args) {
+    JsiPropsReader reader(runtime, props, _variables);
+    auto command = std::make_unique<Cmd>(reader, std::forward<Args>(args)...);
+    command->versionCells = reader.takeVersions();
+    // Only commands with interdependent animated props need a check. The
+    // command and its props stay at the same address for the recording.
+    if constexpr (requires { command->props.validationError(nullptr); }) {
+      if (!command->versionCells.empty()) {
+        _builder.addCheck([props = &command->props](const ValueBlock *values) {
+          return props->validationError(values) == nullptr;
+        });
       }
     }
-    flushPendingGroups(ctx, pending);
+    _builder.pushCommand(std::move(command));
   }
 
-  void playCommand(DrawingCtx *ctx, Command *cmd);
+  void record(CommandType type) {
+    _builder.pushCommand(std::make_unique<Command>(type));
+  }
 
 public:
-  std::shared_ptr<RNSkPlatformContext> _context;
-  Variables variables;
+  /**
+   * `store` and `nodes` are those of the canvas the recording is for: without
+   * them it has its own values, and shares no node. What the recording holds
+   * is destroyed on the main thread of `context`, wherever its last owner is.
+   */
+  explicit Recorder(const std::shared_ptr<RNSkPlatformContext> &context,
+                    std::shared_ptr<ValueStore> store = nullptr,
+                    std::shared_ptr<NodeStore> nodes = nullptr)
+      : _nodes(std::move(nodes)),
+        _builder(std::move(store),
+                 _nodes != nullptr ? _nodes->beginRecording() : 0,
+                 releaseOn(context)) {}
 
-  Recorder() { commandStack.push_back(&commands); }
-  ~Recorder() {
-    if (!_context || commands.empty()) {
-      return;
-    }
-
-    auto context = _context;
-    auto pendingCommands = std::make_shared<CommandList>(std::move(commands));
-
-    context->runOnMainThread(
-        [pendingCommands = std::move(pendingCommands)]() mutable {
-          // Destroy the recorded commands on the main thread to ensure GPU
-          // backed resources release safely.
-          pendingCommands->clear();
-        });
+  /** Before recording. See SharedValues::setIDs. */
+  void setIDs(SharedValueIDs ids) {
+    _variables.sharedValues.setIDs(std::move(ids));
   }
+
+  /** The recording. Nothing can be recorded after. */
+  Recorded finish() {
+    auto recording = _builder.finish();
+    return {std::move(recording),
+            std::exchange(_variables.sharedValues, SharedValues{})};
+  }
+
+  /** Lets go of the shared values of a recording that is abandoned. */
+  void releaseSharedValues() { _variables.sharedValues.release(); }
 
   void savePaint(jsi::Runtime &runtime, const jsi::Object &props,
                  bool standalone) {
-    pushCommand(
-        std::make_unique<SavePaintCmd>(runtime, props, variables, standalone));
+    record<SavePaintCmd>(runtime, props, standalone);
   }
 
   void pushShader(jsi::Runtime &runtime, const std::string &nodeType,
                   const jsi::Object &props, int children) {
     if (nodeType == "skShader") {
-      pushCommand(
-          std::make_unique<PushShaderCmd>(runtime, props, variables, children));
+      record<PushShaderCmd>(runtime, props, children);
     } else if (nodeType == "skImageShader") {
-      pushCommand(
-          std::make_unique<PushImageShaderCmd>(runtime, props, variables));
+      record<PushImageShaderCmd>(runtime, props);
     } else if (nodeType == "skColorShader") {
-      pushCommand(std::make_unique<ColorShaderCmd>(runtime, props, variables));
+      record<ColorShaderCmd>(runtime, props);
     } else if (nodeType == "skTurbulence") {
-      pushCommand(std::make_unique<TurbulenceCmd>(runtime, props, variables));
+      record<TurbulenceCmd>(runtime, props);
     } else if (nodeType == "skFractalNoise") {
-      pushCommand(std::make_unique<FractalNoiseCmd>(runtime, props, variables));
+      record<FractalNoiseCmd>(runtime, props);
     } else if (nodeType == "skLinearGradient") {
-      pushCommand(
-          std::make_unique<LinearGradientCmd>(runtime, props, variables));
+      record<LinearGradientCmd>(runtime, props);
     } else if (nodeType == "skRadialGradient") {
-      pushCommand(
-          std::make_unique<RadialGradientCmd>(runtime, props, variables));
+      record<RadialGradientCmd>(runtime, props);
     } else if (nodeType == "skSweepGradient") {
-      pushCommand(
-          std::make_unique<SweepGradientCmd>(runtime, props, variables));
+      record<SweepGradientCmd>(runtime, props);
     } else if (nodeType == "skTwoPointConicalGradient") {
-      pushCommand(std::make_unique<TwoPointConicalGradientCmd>(runtime, props,
-                                                               variables));
-      // TODO: should receive skBlendShader here
+      record<TwoPointConicalGradientCmd>(runtime, props);
     } else if (nodeType == "skBlend") {
-      pushCommand(std::make_unique<BlendShaderCmd>(runtime, props, variables));
+      record<BlendShaderCmd>(runtime, props);
+    } else {
+      throw std::runtime_error("Invalid shader type: " + nodeType);
     }
   }
 
   void pushPathEffect(jsi::Runtime &runtime, const std::string &nodeType,
                       const jsi::Object &props) {
     if (nodeType == "skDiscretePathEffect") {
-      pushCommand(
-          std::make_unique<DiscretePathEffectCmd>(runtime, props, variables));
+      record<DiscretePathEffectCmd>(runtime, props);
     } else if (nodeType == "skDashPathEffect") {
-      pushCommand(
-          std::make_unique<DashPathEffectCmd>(runtime, props, variables));
+      record<DashPathEffectCmd>(runtime, props);
     } else if (nodeType == "skPath1DPathEffect") {
-      pushCommand(
-          std::make_unique<Path1DPathEffectCmd>(runtime, props, variables));
+      record<Path1DPathEffectCmd>(runtime, props);
     } else if (nodeType == "skPath2DPathEffect") {
-      pushCommand(
-          std::make_unique<Path2DPathEffectCmd>(runtime, props, variables));
+      record<Path2DPathEffectCmd>(runtime, props);
     } else if (nodeType == "skCornerPathEffect") {
-      pushCommand(
-          std::make_unique<CornerPathEffectCmd>(runtime, props, variables));
+      record<CornerPathEffectCmd>(runtime, props);
     } else if (nodeType == "skSumPathEffect") {
-      pushCommand(
-          std::make_unique<SumPathEffectCmd>(runtime, props, variables));
+      _builder.pushCommand(std::make_unique<SumPathEffectCmd>());
     } else if (nodeType == "skLine2DPathEffect") {
-      pushCommand(
-          std::make_unique<Line2DPathEffectCmd>(runtime, props, variables));
+      record<Line2DPathEffectCmd>(runtime, props);
+    } else {
+      throw std::runtime_error("Invalid path effect type: " + nodeType);
     }
   }
 
   void pushColorFilter(jsi::Runtime &runtime, const std::string &nodeType,
                        const jsi::Object &props) {
     if (nodeType == "skMatrixColorFilter") {
-      pushCommand(
-          std::make_unique<MatrixColorFilterCmd>(runtime, props, variables));
+      record<MatrixColorFilterCmd>(runtime, props);
     } else if (nodeType == "skBlendColorFilter") {
-      pushCommand(
-          std::make_unique<BlendColorFilterCmd>(runtime, props, variables));
+      record<BlendColorFilterCmd>(runtime, props);
     } else if (nodeType == "skLinearToSRGBGammaColorFilter") {
-      pushCommand(std::make_unique<LinearToSRGBGammaColorFilterCmd>(
-          runtime, props, variables));
+      _builder.pushCommand(std::make_unique<LinearToSRGBGammaColorFilterCmd>());
     } else if (nodeType == "skSRGBToLinearGammaColorFilter") {
-      pushCommand(std::make_unique<SRGBToLinearGammaColorFilterCmd>(
-          runtime, props, variables));
+      _builder.pushCommand(std::make_unique<SRGBToLinearGammaColorFilterCmd>());
     } else if (nodeType == "skLumaColorFilter") {
-      pushCommand(
-          std::make_unique<LumaColorFilterCmd>(runtime, props, variables));
+      _builder.pushCommand(std::make_unique<LumaColorFilterCmd>());
     } else if (nodeType == "skLerpColorFilter") {
-      pushCommand(
-          std::make_unique<LerpColorFilterCmd>(runtime, props, variables));
+      record<LerpColorFilterCmd>(runtime, props);
+    } else {
+      throw std::runtime_error("Invalid color filter type: " + nodeType);
     }
   }
 
   void pushImageFilter(jsi::Runtime &runtime, const std::string &nodeType,
                        const jsi::Object &props) {
     if (nodeType == "skOffsetImageFilter") {
-      pushCommand(
-          std::make_unique<OffsetImageFilterCmd>(runtime, props, variables));
+      record<OffsetImageFilterCmd>(runtime, props);
     } else if (nodeType == "skDisplacementMapImageFilter") {
-      pushCommand(std::make_unique<DisplacementMapImageFilterCmd>(
-          runtime, props, variables));
+      record<DisplacementMapImageFilterCmd>(runtime, props);
     } else if (nodeType == "skBlurImageFilter") {
-      pushCommand(
-          std::make_unique<BlurImageFilterCmd>(runtime, props, variables));
+      record<BlurImageFilterCmd>(runtime, props);
     } else if (nodeType == "skDropShadowImageFilter") {
-      pushCommand(std::make_unique<DropShadowImageFilterCmd>(runtime, props,
-                                                             variables));
+      record<DropShadowImageFilterCmd>(runtime, props);
     } else if (nodeType == "skMorphologyImageFilter") {
-      pushCommand(std::make_unique<MorphologyImageFilterCmd>(runtime, props,
-                                                             variables));
+      record<MorphologyImageFilterCmd>(runtime, props);
     } else if (nodeType == "skBlendImageFilter") {
-      pushCommand(
-          std::make_unique<BlendImageFilterCmd>(runtime, props, variables));
+      record<BlendImageFilterCmd>(runtime, props);
     } else if (nodeType == "skRuntimeShaderImageFilter") {
-      pushCommand(std::make_unique<RuntimeShaderImageFilterCmd>(runtime, props,
-                                                                variables));
+      record<RuntimeShaderImageFilterCmd>(runtime, props);
     } else if (nodeType == "skImageFilter") {
-      pushCommand(std::make_unique<ImageFilterCmd>(runtime, props, variables));
-    }
-  }
-
-  void composePathEffect() {
-    pushCommand(std::make_unique<Command>(CommandType::ComposePathEffect));
-  }
-
-  void composeImageFilter() {
-    pushCommand(std::make_unique<Command>(CommandType::ComposeImageFilter));
-  }
-
-  void composeColorFilter() {
-    pushCommand(std::make_unique<Command>(CommandType::ComposeColorFilter));
-  }
-
-  void pushBlurMaskFilter(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<BlurMaskFilterCmd>(runtime, props, variables));
-  }
-
-  void saveCTM(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<SaveCTMCmd>(runtime, props, variables));
-  }
-
-  void restoreCTM() {
-    pushCommand(std::make_unique<Command>(CommandType::RestoreCTM));
-  }
-
-  void restorePaint() {
-    pushCommand(std::make_unique<Command>(CommandType::RestorePaint));
-  }
-
-  void drawRect(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<RectCmd>(runtime, props, variables));
-  }
-
-  void drawCircle(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<CircleCmd>(runtime, props, variables));
-  }
-
-  void drawLine(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<LineCmd>(runtime, props, variables));
-  }
-
-  void drawTextPath(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<TextPathCmd>(runtime, props, variables));
-  }
-
-  void drawText(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<TextCmd>(runtime, props, variables));
-  }
-
-  void drawPath(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<PathCmd>(runtime, props, variables));
-  }
-
-  void drawPaint() {
-    pushCommand(std::make_unique<Command>(CommandType::DrawPaint));
-  }
-
-  void drawBox(jsi::Runtime &runtime, const jsi::Object &props,
-               const jsi::Array &shadows) {
-    pushCommand(std::make_unique<BoxCmd>(runtime, props, shadows, variables));
-  }
-
-  void drawImage(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(
-        std::make_unique<ImageCmd>(_context, runtime, props, variables));
-  }
-
-  void drawPoints(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<PointsCmd>(runtime, props, variables));
-  }
-
-  void drawRRect(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<RRectCmd>(runtime, props, variables));
-  }
-
-  void drawOval(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<OvalCmd>(runtime, props, variables));
-  }
-
-  void drawPatch(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<PatchCmd>(runtime, props, variables));
-  }
-
-  void drawVertices(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<VerticesCmd>(runtime, props, variables));
-  }
-
-  void drawDiffRect(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<DiffRectCmd>(runtime, props, variables));
-  }
-
-  void drawTextBlob(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<TextBlobCmd>(runtime, props, variables));
-  }
-
-  void drawGlyphs(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<GlyphsCmd>(runtime, props, variables));
-  }
-
-  void drawPicture(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(
-        std::make_unique<PictureCmd>(_context, runtime, props, variables));
-  }
-
-  void drawImageSVG(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<ImageSVGCmd>(runtime, props, variables));
-  }
-
-  void drawParagraph(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<ParagraphCmd>(runtime, props, variables));
-  }
-
-  void drawAtlas(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(
-        std::make_unique<AtlasCmd>(_context, runtime, props, variables));
-  }
-
-  void drawSkottie(jsi::Runtime &runtime, const jsi::Object &props) {
-    pushCommand(std::make_unique<SkottieCmd>(runtime, props, variables));
-  }
-
-  void materializePaint() {
-    pushCommand(std::make_unique<Command>(CommandType::MaterializePaint));
-  }
-
-  void restorePaintDeclaration() {
-    pushCommand(
-        std::make_unique<Command>(CommandType::RestorePaintDeclaration));
-  }
-
-  void saveLayer() {
-    pushCommand(std::make_unique<Command>(CommandType::SaveLayer));
-  }
-
-  void saveBackdropFilter() {
-    pushCommand(std::make_unique<Command>(CommandType::SaveBackdropFilter));
-  }
-
-  void saveGroup(jsi::Runtime &runtime,
-                 const jsi::Value *propsValue = nullptr) {
-    auto group = std::make_unique<GroupCommand>();
-    if (propsValue != nullptr && propsValue->isObject()) {
-      auto object = propsValue->asObject(runtime);
-      convertProperty(runtime, object, "zIndex", group->zIndex, variables);
-    }
-    auto *children = &group->children;
-    pushCommand(std::move(group));
-    commandStack.push_back(children);
-  }
-
-  void restoreGroup() {
-    if (commandStack.size() > 1) {
-      commandStack.pop_back();
-    }
-  }
-
-  void play(DrawingCtx *ctx) {
-    for (const auto &cmd : commands) {
-      playCommand(ctx, cmd.get());
-    }
-  }
-};
-
-inline void Recorder::playCommand(DrawingCtx *ctx, Command *cmd) {
-  switch (cmd->type) {
-  case CommandType::Group: {
-    auto *group = static_cast<GroupCommand *>(cmd);
-    playGroup(ctx, group);
-    break;
-  }
-  case CommandType::ComposeColorFilter: {
-    ctx->composeColorFilter();
-    break;
-  }
-  case CommandType::ComposeImageFilter: {
-    ctx->composeImageFilter();
-    break;
-  }
-  case CommandType::ComposePathEffect: {
-    ctx->composePathEffect();
-    break;
-  }
-  case CommandType::RestorePaintDeclaration: {
-    ctx->materializePaint();
-    auto paint = ctx->restorePaint();
-    ctx->paintDeclarations.push_back(paint);
-    break;
-  }
-  case CommandType::SaveBackdropFilter: {
-    ctx->saveBackdropFilter();
-    break;
-  }
-  case CommandType::SaveLayer: {
-    ctx->materializePaint();
-    auto paint = ctx->paintDeclarations.back();
-    ctx->paintDeclarations.pop_back();
-    ctx->canvas->saveLayer(SkCanvas::SaveLayerRec(nullptr, &paint, nullptr, 0));
-    break;
-  }
-  case CommandType::MaterializePaint: {
-    ctx->materializePaint();
-    break;
-  }
-  case CommandType::SavePaint: {
-    auto *savePaintCmd = static_cast<SavePaintCmd *>(cmd);
-    savePaintCmd->savePaint(ctx);
-    break;
-  }
-  case CommandType::PushShader: {
-    auto nodeType = cmd->nodeType;
-    if (nodeType == "skShader") {
-      auto *pushShaderCmd = static_cast<PushShaderCmd *>(cmd);
-      pushShaderCmd->pushShader(ctx);
-    } else if (nodeType == "skImageShader") {
-      auto *pushImageShaderCmd = static_cast<PushImageShaderCmd *>(cmd);
-      pushImageShaderCmd->pushShader(ctx);
-    } else if (nodeType == "skColorShader") {
-      auto *colorShaderCmd = static_cast<ColorShaderCmd *>(cmd);
-      colorShaderCmd->pushShader(ctx);
-    } else if (nodeType == "skTurbulence") {
-      auto *turbulenceCmd = static_cast<TurbulenceCmd *>(cmd);
-      turbulenceCmd->pushShader(ctx);
-    } else if (nodeType == "skFractalNoise") {
-      auto *fractalNoiseCmd = static_cast<FractalNoiseCmd *>(cmd);
-      fractalNoiseCmd->pushShader(ctx);
-    } else if (nodeType == "skLinearGradient") {
-      auto *linearGradientCmd = static_cast<LinearGradientCmd *>(cmd);
-      linearGradientCmd->pushShader(ctx);
-    } else if (nodeType == "skRadialGradient") {
-      auto *radialGradientCmd = static_cast<RadialGradientCmd *>(cmd);
-      radialGradientCmd->pushShader(ctx);
-    } else if (nodeType == "skSweepGradient") {
-      auto *sweepGradientCmd = static_cast<SweepGradientCmd *>(cmd);
-      sweepGradientCmd->pushShader(ctx);
-    } else if (nodeType == "skTwoPointConicalGradient") {
-      auto *twoPointConicalGradientCmd =
-          static_cast<TwoPointConicalGradientCmd *>(cmd);
-      twoPointConicalGradientCmd->pushShader(ctx);
-    } else if (nodeType == "skBlendShader") {
-      auto *blendShaderCmd = static_cast<BlendShaderCmd *>(cmd);
-      blendShaderCmd->pushShader(ctx);
-    } else {
-      throw std::runtime_error("Invalid shader type: " + nodeType);
-    }
-    break;
-  }
-  case CommandType::PushImageFilter: {
-    auto nodeType = cmd->nodeType;
-    if (nodeType == "skOffsetImageFilter") {
-      auto *offsetCmd = static_cast<OffsetImageFilterCmd *>(cmd);
-      offsetCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skDisplacementMapImageFilter") {
-      auto *displacementCmd = static_cast<DisplacementMapImageFilterCmd *>(cmd);
-      displacementCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skBlurImageFilter") {
-      auto *blurCmd = static_cast<BlurImageFilterCmd *>(cmd);
-      blurCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skDropShadowImageFilter") {
-      auto *dropShadowCmd = static_cast<DropShadowImageFilterCmd *>(cmd);
-      dropShadowCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skMorphologyImageFilter") {
-      auto *morphologyCmd = static_cast<MorphologyImageFilterCmd *>(cmd);
-      morphologyCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skBlendImageFilter") {
-      auto *blendCmd = static_cast<BlendImageFilterCmd *>(cmd);
-      blendCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skRuntimeShaderImageFilter") {
-      auto *runtimeShaderCmd = static_cast<RuntimeShaderImageFilterCmd *>(cmd);
-      runtimeShaderCmd->pushImageFilter(ctx);
-    } else if (nodeType == "skImageFilter") {
-      auto *imageFilterCmd = static_cast<ImageFilterCmd *>(cmd);
-      imageFilterCmd->pushImageFilter(ctx);
+      record<ImageFilterCmd>(runtime, props);
     } else {
       throw std::runtime_error("Invalid image filter type: " + nodeType);
     }
-    break;
   }
-  case CommandType::PushPathEffect: {
-    auto nodeType = cmd->nodeType;
-    if (nodeType == "skDiscretePathEffect") {
-      auto *discreteCmd = static_cast<DiscretePathEffectCmd *>(cmd);
-      discreteCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skDashPathEffect") {
-      auto *dashCmd = static_cast<DashPathEffectCmd *>(cmd);
-      dashCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skPath1DPathEffect") {
-      auto *path1DCmd = static_cast<Path1DPathEffectCmd *>(cmd);
-      path1DCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skPath2DPathEffect") {
-      auto *path2DCmd = static_cast<Path2DPathEffectCmd *>(cmd);
-      path2DCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skCornerPathEffect") {
-      auto *cornerCmd = static_cast<CornerPathEffectCmd *>(cmd);
-      cornerCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skSumPathEffect") {
-      auto *sumCmd = static_cast<SumPathEffectCmd *>(cmd);
-      sumCmd->pushPathEffect(ctx);
-    } else if (nodeType == "skLine2DPathEffect") {
-      auto *line2DCmd = static_cast<Line2DPathEffectCmd *>(cmd);
-      line2DCmd->pushPathEffect(ctx);
-    } else {
-      throw std::runtime_error("Invalid path effect type: " + nodeType);
-    }
-    break;
-  }
-  case CommandType::PushColorFilter: {
-    auto nodeType = cmd->nodeType;
-    if (nodeType == "skMatrixColorFilter") {
-      auto *matrixCmd = static_cast<MatrixColorFilterCmd *>(cmd);
-      matrixCmd->pushColorFilter(ctx);
-    } else if (nodeType == "skBlendColorFilter") {
-      auto *blendCmd = static_cast<BlendColorFilterCmd *>(cmd);
-      blendCmd->pushColorFilter(ctx);
-    } else if (nodeType == "skLinearToSRGBGammaColorFilter") {
-      auto *linearToSRGBCmd =
-          static_cast<LinearToSRGBGammaColorFilterCmd *>(cmd);
-      linearToSRGBCmd->pushColorFilter(ctx);
-    } else if (nodeType == "skSRGBToLinearGammaColorFilter") {
-      auto *srgbToLinearCmd =
-          static_cast<SRGBToLinearGammaColorFilterCmd *>(cmd);
-      srgbToLinearCmd->pushColorFilter(ctx);
-    } else if (nodeType == "skLumaColorFilter") {
-      auto *lumaCmd = static_cast<LumaColorFilterCmd *>(cmd);
-      lumaCmd->pushColorFilter(ctx);
-    } else if (nodeType == "skLerpColorFilter") {
-      auto *lerpCmd = static_cast<LerpColorFilterCmd *>(cmd);
-      lerpCmd->pushColorFilter(ctx);
-    } else {
-      throw std::runtime_error("Invalid color filter type: " + nodeType);
-    }
-    break;
-  }
-  case CommandType::PushBlurMaskFilter: {
-    auto *blurMaskFilterCmd = static_cast<BlurMaskFilterCmd *>(cmd);
-    blurMaskFilterCmd->pushMaskFilter(ctx);
-    break;
-  }
-  case CommandType::RestorePaint: {
-    ctx->restorePaint();
-    break;
-  }
-  case CommandType::SaveCTM: {
-    auto *saveCTMCmd = static_cast<SaveCTMCmd *>(cmd);
-    saveCTMCmd->saveCTM(ctx);
-    break;
-  }
-  case CommandType::RestoreCTM: {
-    ctx->canvas->restore();
-    break;
-  }
-  default: {
-    auto currentPaints = ctx->paintDeclarations;
-    SkPaint paint(ctx->getPaint());
-    paint.setAlphaf(paint.getAlphaf() * ctx->getOpacity());
-    currentPaints.push_back(paint);
-    ctx->paintDeclarations.clear();
 
-    for (auto &layerPaint : currentPaints) {
-      ctx->pushPaint(layerPaint);
+  void composePathEffect() { record(CommandType::ComposePathEffect); }
 
-      switch (cmd->type) {
-      case CommandType::DrawPaint:
-        ctx->canvas->drawPaint(layerPaint);
-        break;
-      case CommandType::DrawCircle: {
-        auto *circleCmd = static_cast<CircleCmd *>(cmd);
-        circleCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawPath: {
-        auto *pathCmd = static_cast<PathCmd *>(cmd);
-        pathCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawRect: {
-        auto *rectCmd = static_cast<RectCmd *>(cmd);
-        rectCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawLine: {
-        auto *lineCmd = static_cast<LineCmd *>(cmd);
-        lineCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawTextPath: {
-        auto *textPathCmd = static_cast<TextPathCmd *>(cmd);
-        textPathCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawText: {
-        auto *textCmd = static_cast<TextCmd *>(cmd);
-        textCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawBox: {
-        auto *boxCmd = static_cast<BoxCmd *>(cmd);
-        boxCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawImage: {
-        auto *imageCmd = static_cast<ImageCmd *>(cmd);
-        imageCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawPoints: {
-        auto *pointsCmd = static_cast<PointsCmd *>(cmd);
-        pointsCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawRRect: {
-        auto *rRectCmd = static_cast<RRectCmd *>(cmd);
-        rRectCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawOval: {
-        auto *ovalCmd = static_cast<OvalCmd *>(cmd);
-        ovalCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawPatch: {
-        auto *patchCmd = static_cast<PatchCmd *>(cmd);
-        patchCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawVertices: {
-        auto *verticesCmd = static_cast<VerticesCmd *>(cmd);
-        verticesCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawDiffRect: {
-        auto *diffRectCmd = static_cast<DiffRectCmd *>(cmd);
-        diffRectCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawTextBlob: {
-        auto *textBlobCmd = static_cast<TextBlobCmd *>(cmd);
-        textBlobCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawGlyphs: {
-        auto *glyphsCmd = static_cast<GlyphsCmd *>(cmd);
-        glyphsCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawPicture: {
-        auto *pictureCmd = static_cast<PictureCmd *>(cmd);
-        pictureCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawImageSVG: {
-        auto *imageSVGCmd = static_cast<ImageSVGCmd *>(cmd);
-        imageSVGCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawParagraph: {
-        auto *paragraphCmd = static_cast<ParagraphCmd *>(cmd);
-        paragraphCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawAtlas: {
-        auto *atlasCmd = static_cast<AtlasCmd *>(cmd);
-        atlasCmd->draw(ctx);
-        break;
-      }
-      case CommandType::DrawSkottie: {
-        auto *skottieCmd = static_cast<SkottieCmd *>(cmd);
-        skottieCmd->draw(ctx);
-        break;
-      }
-      default:
-        break;
-      }
+  void composeImageFilter() { record(CommandType::ComposeImageFilter); }
 
-      ctx->restorePaint();
+  void composeColorFilter() { record(CommandType::ComposeColorFilter); }
+
+  void pushBlurMaskFilter(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<BlurMaskFilterCmd>(runtime, props);
+  }
+
+  void saveCTM(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<SaveCTMCmd>(runtime, props);
+  }
+
+  void restoreCTM() { record(CommandType::RestoreCTM); }
+
+  void restorePaint() { record(CommandType::RestorePaint); }
+
+  void drawRect(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<RectCmd>(runtime, props);
+  }
+
+  void drawCircle(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<CircleCmd>(runtime, props);
+  }
+
+  void drawLine(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<LineCmd>(runtime, props);
+  }
+
+  void drawTextPath(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<TextPathCmd>(runtime, props);
+  }
+
+  void drawText(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<TextCmd>(runtime, props);
+  }
+
+  void drawPath(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<PathCmd>(runtime, props);
+  }
+
+  void drawPaint() { record(CommandType::DrawPaint); }
+
+  void drawBox(jsi::Runtime &runtime, const jsi::Object &props,
+               const jsi::Array &shadows) {
+    JsiPropsReader reader(runtime, props, _variables);
+    auto box = std::make_unique<BoxCmd>(reader);
+    // The box and its shadows are one command.
+    auto versions = reader.takeVersions();
+    const auto shadowCount = shadows.size(runtime);
+    box->shadows.reserve(shadowCount);
+    for (size_t i = 0; i < shadowCount; i++) {
+      auto shadow = shadows.getValueAtIndex(runtime, i).asObject(runtime);
+      JsiPropsReader shadowReader(runtime, shadow, _variables);
+      box->addShadow(shadowReader);
+      const auto added = shadowReader.takeVersions();
+      versions.insert(versions.end(), added.begin(), added.end());
     }
-    break;
+    box->versionCells = std::move(versions);
+    _builder.pushCommand(std::move(box));
   }
+
+  void drawImage(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<ImageCmd>(runtime, props);
   }
-}
+
+  void drawPoints(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<PointsCmd>(runtime, props);
+  }
+
+  void drawRRect(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<RRectCmd>(runtime, props);
+  }
+
+  void drawOval(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<OvalCmd>(runtime, props);
+  }
+
+  void drawPatch(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<PatchCmd>(runtime, props);
+  }
+
+  void drawVertices(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<VerticesCmd>(runtime, props);
+  }
+
+  void drawDiffRect(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<DiffRectCmd>(runtime, props);
+  }
+
+  void drawTextBlob(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<TextBlobCmd>(runtime, props);
+  }
+
+  void drawGlyphs(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<GlyphsCmd>(runtime, props);
+  }
+
+  void drawPicture(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<PictureCmd>(runtime, props);
+  }
+
+  void drawImageSVG(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<ImageSVGCmd>(runtime, props);
+  }
+
+  void drawParagraph(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<ParagraphCmd>(runtime, props);
+  }
+
+  void drawAtlas(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<AtlasCmd>(runtime, props);
+  }
+
+  void drawSkottie(jsi::Runtime &runtime, const jsi::Object &props) {
+    record<SkottieCmd>(runtime, props);
+  }
+
+  void materializePaint() { record(CommandType::MaterializePaint); }
+
+  void restorePaintDeclaration() {
+    record(CommandType::RestorePaintDeclaration);
+  }
+
+  void saveLayer() { record(CommandType::SaveLayer); }
+
+  void saveBackdropFilter() { record(CommandType::SaveBackdropFilter); }
+
+  /**
+   * Starts the display list of a node, nested in the one being recorded. Its
+   * props have the z-index.
+   */
+  void beginList(jsi::Runtime &runtime,
+                 const jsi::Value *propsValue = nullptr) {
+    auto &group = _builder.pushGroup();
+    if (propsValue != nullptr && propsValue->isObject()) {
+      auto object = propsValue->asObject(runtime);
+      JsiPropsReader reader(runtime, object, _variables);
+      group.read(reader);
+    }
+  }
+
+  /** Returns the handle of the list for insert(), 0 without a NodeStore. */
+  double endList() {
+    const auto group = _builder.popGroup();
+    return group != nullptr && _nodes != nullptr ? _nodes->add(group) : 0;
+  }
+
+  /** See RecordingBuilder::insert. */
+  bool insert(double *handles, size_t count) {
+    if (_nodes == nullptr) {
+      std::fill_n(handles, count, 0);
+      return count == 0;
+    }
+    return _builder.insert(*_nodes, handles, count);
+  }
+
+private:
+  static Recording::Release
+  releaseOn(const std::shared_ptr<RNSkPlatformContext> &context) {
+    if (context == nullptr) {
+      return nullptr;
+    }
+    return [context](std::shared_ptr<void> resources) {
+      context->runOnMainThread(
+          [resources = std::move(resources)]() mutable { resources.reset(); });
+    };
+  }
+
+  std::shared_ptr<NodeStore> _nodes;
+  RecordingBuilder _builder;
+  Variables _variables{_builder};
+};
 
 } // namespace RNSkia

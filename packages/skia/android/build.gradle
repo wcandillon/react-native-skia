@@ -6,10 +6,12 @@ import java.nio.file.Paths
 // https://github.com/facebookincubator/fbjni/blob/main/docs/android_setup.md
 
 // These defaults should reflect the SDK versions used by
-// the minimum React Native version supported (0.78).
+// the minimum React Native version supported (0.78), except minSdk:
+// the Graphite binaries are built for API level 26 (ndk_api in
+// scripts/skia-configuration.ts).
 def DEFAULT_COMPILE_SDK_VERSION = 35
 def DEFAULT_BUILD_TOOLS_VERSION = '35.0.0'
-def DEFAULT_MIN_SDK_VERSION = 24
+def DEFAULT_MIN_SDK_VERSION = 26
 def DEFAULT_TARGET_SDK_VERSION = 34
 
 def safeExtGet(prop, fallback) {
@@ -42,9 +44,8 @@ static def findNodeModules(baseDir) {
 
 def nodeModules = findNodeModules(projectDir)
 
-// Resolve a node package directory using Node's own module resolution, so we
-// pick up the prebuilt Skia binaries straight from node_modules (no postinstall
-// copy step needed). Mirrors `require.resolve(pkg/package.json)`.
+// Resolve a node package directory using Node's own module resolution.
+// Mirrors `require.resolve(pkg/package.json)`.
 static def resolveNodePackage(packageName, baseDir) {
   def script = "process.stdout.write(require('path').dirname(require.resolve('${packageName}/package.json')))"
   def proc = ["node", "-e", script].execute(null, baseDir)
@@ -58,54 +59,85 @@ static def resolveNodePackage(packageName, baseDir) {
   return proc.text.trim()
 }
 
-// Graphite is detected via a marker file (created by install-skia-graphite for
-// in-repo development, or shipped in the npm tarball for next-channel releases).
-// The prebuilt binaries live in the react-native-skia-android npm package for the
-// default (Ganesh) build and in react-native-skia-graphite-android for Graphite.
-// In-repo Graphite development downloads them directly into libs/android instead,
-// which takes precedence over the npm package when present.
-def useGraphite = file("${projectDir}/../libs/.graphite").exists()
-def localGraphiteLibs = file("${projectDir}/../libs/android")
-def skiaLibsPath = useGraphite
-    ? (localGraphiteLibs.exists()
-        ? "${projectDir}/../libs/android"
-        : "${resolveNodePackage('react-native-skia-graphite-android', projectDir)}/libs")
-    : "${resolveNodePackage('react-native-skia-android', projectDir)}/libs"
+// The Skia Graphite archives and Dawn, the WebGPU implementation Graphite
+// renders with, are assets of the GitHub release binaries-<version> of this
+// repository, one archive per ABI. binaries.json pins that version and the
+// sha256 of every asset. Gradle downloads the archives of the ABIs being built
+// as dependencies (see the repository and prepareSkiaBinaries below), so they
+// sit in the Gradle user home cache like any other dependency, and
+// prepareSkiaBinaries extracts them into build/binaries/<abi>.
+def binaries = new groovy.json.JsonSlurper().parse(file("${projectDir}/../binaries.json"))
+def downloadedLibs = file("${buildDir}/binaries")
 
-// Both packages must link the exact same Dawn artifact: compare this
-// Graphite build's Dawn release tag (libs/.dawn-version) with the tag
-// react-native-webgpu declares in its package.json `dawn` field.
-if (useGraphite) {
-    def dawnMarker = file("${projectDir}/../libs/.dawn-version")
-    def webgpuDir = null
-    try {
-        webgpuDir = resolveNodePackage('react-native-webgpu', projectDir)
-    } catch (Exception ignored) {
-        // react-native-webgpu not installed: nothing to check
-    }
-    if (dawnMarker.exists() && webgpuDir != null) {
-        def skiaDawn = dawnMarker.text.trim()
-        def webgpuJson = new groovy.json.JsonSlurper().parse(file("${webgpuDir}/package.json"))
-        if (webgpuJson.dawn == null) {
-            throw new GradleException(
-                "react-native-skia: the installed react-native-webgpu " +
-                "(${webgpuJson.version}) does not declare a `dawn` field in its " +
-                "package.json, so it predates shared-Dawn support and cannot be " +
-                "paired with this Graphite build (which links ${skiaDawn}). " +
-                "Upgrade react-native-webgpu.")
-        }
-        def webgpuDawn = "dawn-" + webgpuJson.dawn.toString().replace('/', '-')
-        if (skiaDawn != webgpuDawn) {
-            throw new GradleException(
-                "react-native-skia: Dawn version mismatch. This Graphite build links " +
-                "${skiaDawn} but react-native-webgpu links ${webgpuDawn}. " +
-                "Align the two packages so the app contains exactly one Dawn.")
-        }
-        logger.warn("react-native-skia: Dawn versions match (${skiaDawn})")
-    }
+// Where the releases are downloaded from: <url>/binaries-<version>/<asset>.
+// A mirror, or a directory (file:///...) for builds without network access,
+// is set with the reactNativeSkiaBinariesUrl Gradle property or the
+// REACT_NATIVE_SKIA_BINARIES_URL environment variable.
+def binariesUrl = (project.findProperty('reactNativeSkiaBinariesUrl')
+    ?: System.getenv('REACT_NATIVE_SKIA_BINARIES_URL')
+    ?: 'https://github.com/wcandillon/react-native-skia/releases/download').toString()
+
+// Binaries built locally with `yarn build-skia` (libs/android) and
+// `yarn build-dawn` (libs/dawn/android) take precedence when present.
+def localSkiaLibs = file("${projectDir}/../libs/android")
+def localDawnLibs = file("${projectDir}/../libs/dawn/android")
+def skiaLibsPath = (localSkiaLibs.exists() ? localSkiaLibs : downloadedLibs).absolutePath
+def dawnLibsPath = (localDawnLibs.exists() ? localDawnLibs : downloadedLibs).absolutePath
+
+// Fail early rather than with a ninja "missing and no known rule" error. Only
+// the ABIs being built are needed, so a local build for one ABI works.
+// Downloaded archives are checked by prepareSkiaBinaries instead.
+def missingLocalLibs = reactNativeArchitectures().collectMany { abi ->
+    [[localSkiaLibs, 'libskia.a'], [localDawnLibs, 'libwebgpu_dawn.so']]
+        .findAll { dir, lib -> dir.exists() && !new File(dir, "${abi}/${lib}").exists() }
+        .collect { dir, lib -> "${dir}/${abi}/${lib}" }
+}
+if (!missingLocalLibs.isEmpty()) {
+    throw new GradleException(
+        "react-native-skia: the locally built binaries are incomplete, missing " +
+        "${missingLocalLibs.join(', ')}. Build them (yarn build-skia / yarn build-dawn) " +
+        "or remove the directory to use the released binaries.")
 }
 
-logger.warn("react-native-skia: SK_GRAPHITE: ${useGraphite}")
+// Both packages must link the exact same Dawn. react-native-webgpu ships the
+// binaries.json of the release it downloads its Dawn from, which must be the
+// release this package links. Older releases (before 0.24.0) cannot be paired
+// with this one.
+def webgpuDir = null
+try {
+    webgpuDir = resolveNodePackage('react-native-webgpu', projectDir)
+} catch (Exception ignored) {
+    // react-native-webgpu not installed: nothing to check
+}
+// Set once the check below passes: react-native-webgpu then ships the Dawn
+// the app packages and this module leaves its own copy out (see
+// packagingOptions below).
+def dawnShippedByWebgpu = false
+if (webgpuDir != null) {
+    def webgpuJson = new groovy.json.JsonSlurper().parse(file("${webgpuDir}/package.json"))
+    def dawnCommit = binaries.dawn?.commit?.toString()
+    def webgpuBinariesFile = file("${webgpuDir}/binaries.json")
+    if (webgpuBinariesFile.exists()) {
+        def webgpuBinaries = new groovy.json.JsonSlurper().parse(webgpuBinariesFile)
+        def webgpuDawnCommit = webgpuBinaries.dawn?.commit?.toString()
+        if (webgpuBinaries.version != binaries.version || dawnCommit == null || webgpuDawnCommit != dawnCommit) {
+            throw new GradleException(
+                "react-native-skia: Dawn version mismatch. This Graphite build links the Dawn of " +
+                "binaries ${binaries.version} (${dawnCommit?.take(10)}) but react-native-webgpu " +
+                "${webgpuJson.version} links the Dawn of binaries ${webgpuBinaries.version} " +
+                "(${webgpuDawnCommit?.take(10)}). Align the two packages so the app contains exactly one Dawn.")
+        }
+        logger.warn("react-native-skia: Dawn versions match (${binaries.version})")
+    } else {
+        throw new GradleException(
+            "react-native-skia: the installed react-native-webgpu (${webgpuJson.version}) " +
+            "does not ship a binaries.json, so it cannot be paired with this Graphite build. " +
+            "Upgrade react-native-webgpu to 0.24.0 or later.")
+    }
+    dawnShippedByWebgpu = true
+}
+
+logger.warn("react-native-skia: Dawn libs: ${dawnLibsPath}")
 logger.warn("react-native-skia: Skia libs: ${skiaLibsPath}")
 logger.warn("react-native-skia: node_modules/ found at: ${nodeModules}")
 
@@ -138,7 +170,7 @@ logger.warn("react-native-skia: buildDir: ${buildDir}")
 logger.warn("react-native-skia: node_modules: ${nodeModules}")
 
 android {
-    namespace "com.reactnative.skia"
+    namespace = "com.reactnative.skia"
 
     compileSdkVersion safeExtGet('compileSdkVersion', DEFAULT_COMPILE_SDK_VERSION)
     buildToolsVersion safeExtGet('buildToolsVersion', DEFAULT_BUILD_TOOLS_VERSION)
@@ -146,10 +178,10 @@ android {
     // Used to override the NDK path/version on internal CI or by allowing
     // users to customize the NDK path/version from their root project.
     if (rootProject.hasProperty("ndkPath")) {
-        ndkPath rootProject.ext.ndkPath
+        ndkPath = rootProject.ext.ndkPath
     }
     if (rootProject.hasProperty("ndkVersion")) {
-        ndkVersion rootProject.ext.ndkVersion
+        ndkVersion = rootProject.ext.ndkVersion
     }
 
     defaultConfig {
@@ -157,6 +189,8 @@ android {
         targetSdkVersion safeExtGet('targetSdkVersion', DEFAULT_TARGET_SDK_VERSION)
         versionCode 1
         versionName "1.0"
+
+        consumerProguardFiles 'proguard-rules.pro'
 
         externalNativeBuild {
             cmake {
@@ -167,25 +201,26 @@ android {
                           "-DREACT_NATIVE_DIR=${defaultDir}",
                           "-DNODE_MODULES_DIR=${nodeModules}",
                           "-DSKIA_LIBS_PATH=${skiaLibsPath}",
-                          "-DSK_GRAPHITE=${useGraphite ? 'ON' : 'OFF'}",
+                          "-DDAWN_LIBS_PATH=${dawnLibsPath}",
                           "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
 
             }
         }
     }
+    // The Java sources use switch expressions (Java 14+). React Native's Gradle
+    // plugin aligns every module on 17 from the app's plugin block, but a host
+    // that opts out of that alignment must still compile this library.
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
     lintOptions {
-        abortOnError false
+        abortOnError = false
     }
 
     publishing {
         singleVariant("release") {
             withSourcesJar()
-        }
-    }
-
-    sourceSets.main {
-        jniLibs {
-            srcDirs += [skiaLibsPath]
         }
     }
 
@@ -203,15 +238,24 @@ android {
              "**/libreactnative.so",
              "META-INF/**"
         ]
+        // libwebgpu_dawn.so is packaged with this module through the CMake
+        // imported target. The Android Gradle plugin only merges duplicate
+        // native libraries when they are byte-identical, which a locally built
+        // Dawn or an older react-native-webgpu's own copy is not, so once the
+        // check above passed let react-native-webgpu be the one package that
+        // ships it.
+        if (dawnShippedByWebgpu) {
+            excludes += "**/libwebgpu_dawn.so"
+        }
     }
 
     buildFeatures {
-        prefab true
-        prefabPublishing true
+        prefab = true
+        prefabPublishing = true
     }
     prefab {
         rnskia {
-            headers "${project.buildDir}/headers/rnskia/"
+            headers = "${project.buildDir}/headers/rnskia/"
         }
     }
 }
@@ -225,11 +269,110 @@ repositories {
         }
     }
     google()
+    // The assets of the binaries-<version> releases, as a repository: Gradle
+    // then caches them in its user home and resolves them offline. Only this
+    // group is looked up here, and it is looked up nowhere else.
+    exclusiveContent {
+        forRepository {
+            ivy {
+                name = "ReactNativeSkiaBinaries"
+                url = uri(binariesUrl)
+                patternLayout {
+                    artifact "binaries-[revision]/[module](-[classifier]).[ext]"
+                }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeGroup "react-native-skia-binaries" }
+    }
 }
+
+configurations {
+    skiaBinaries {
+        canBeConsumed = false
+        transitive = false
+    }
+}
+
+// The archives to download: nothing for a library built locally.
+def binaryModules = []
+if (!localSkiaLibs.exists()) {
+    binaryModules << 'skia-graphite-android'
+}
+if (!localDawnLibs.exists()) {
+    binaryModules << 'dawn-android'
+}
+def binaryChecksums = [:]
 
 dependencies {
     //noinspection GradleDynamicVersion
     implementation 'com.facebook.react:react-native:+'  // From node_modules
+    testImplementation 'junit:junit:4.13.2'
+
+    binaryModules.each { module ->
+        reactNativeArchitectures().each { abi ->
+            def asset = binaries.assets["${module}-${abi}.zip"]
+            if (asset == null) {
+                throw new GradleException(
+                    "react-native-skia: binaries ${binaries.version} have no ${module} archive for ${abi}.")
+            }
+            binaryChecksums[asset.sha256.toString()] = "${module}-${abi}.zip".toString()
+            skiaBinaries "react-native-skia-binaries:${module}:${binaries.version}:${abi}@zip"
+        }
+    }
+}
+
+// Extracts the downloaded archives into build/binaries/<abi>, where CMake
+// links them from, once each matches the sha256 binaries.json pins for it.
+def prepareSkiaBinaries = tasks.register('prepareSkiaBinaries') {
+    def archives = configurations.skiaBinaries
+    def checksums = binaryChecksums
+    def destination = downloadedLibs
+    def version = binaries.version
+    inputs.files(archives)
+    inputs.property('checksums', checksums)
+    outputs.dir(destination)
+    doLast {
+        destination.deleteDir()
+        destination.mkdirs()
+        def root = destination.canonicalPath + File.separator
+        def pending = new HashMap(checksums)
+        archives.files.each { File archive ->
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            archive.eachByte(1 << 20) { buffer, read -> digest.update(buffer, 0, read) }
+            def sha256 = digest.digest().encodeHex().toString()
+            if (pending.remove(sha256) == null) {
+                throw new GradleException(
+                    "react-native-skia: ${archive} (sha256 ${sha256}) is not one of the " +
+                    "archives of binaries ${version}: its checksum is not in binaries.json. " +
+                    "Build with --refresh-dependencies to download it again.")
+            }
+            new java.util.zip.ZipFile(archive).withCloseable { zip ->
+                Collections.list(zip.entries()).each { entry ->
+                    def target = new File(destination, entry.name)
+                    if (!target.canonicalPath.startsWith(root)) {
+                        throw new GradleException(
+                            "react-native-skia: ${archive.name} has an entry outside of the archive: ${entry.name}")
+                    }
+                    if (entry.directory) {
+                        target.mkdirs()
+                    } else {
+                        target.parentFile.mkdirs()
+                        zip.getInputStream(entry).withCloseable { input ->
+                            target.withOutputStream { output -> output << input }
+                        }
+                    }
+                }
+            }
+        }
+        if (!pending.isEmpty()) {
+            throw new GradleException(
+                "react-native-skia: archives missing from binaries ${version}: ${pending.values().join(', ')}")
+        }
+    }
+}
+if (!binaryModules.isEmpty()) {
+    preBuild.dependsOn(prepareSkiaBinaries)
 }
 
 // Package all the cpp code in a flattened directory structure
