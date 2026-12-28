@@ -367,13 +367,13 @@ describe("Path", () => {
     );
     expect(p1.isInterpolatable(p2)).toBe(false);
     expect(() => interpolatePaths(0.5, [0, 1], [p1, p2])).toThrow(
-      /Not all paths in the output range are interpolable/
+      /interpolatePaths\(\) received paths that are not interpolatable/
     );
     expect(() => interpolatePaths(-1, [0, 1], [p1, p2])).toThrow(
-      /Not all paths in the output range are interpolable/
+      /interpolatePaths\(\) received paths that are not interpolatable/
     );
     expect(() => interpolatePaths(2, [0, 1], [p1, p2])).toThrow(
-      /Not all paths in the output range are interpolable/
+      /interpolatePaths\(\) received paths that are not interpolatable/
     );
   });
 
@@ -388,7 +388,7 @@ describe("Path", () => {
       p2.interpolate(p1, 0.5)!.toCmds()
     );
     expect(() => interpolatePaths(0.75, [0, 0.5, 1], [p1, p2, p3])).toThrow(
-      /Not all paths in the output range are interpolable/
+      /interpolatePaths\(\) received paths that are not interpolatable/
     );
   });
 
