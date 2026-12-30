@@ -4,8 +4,11 @@
  * image. Both decode off the JS thread; the pixels are then copied to a
  * texture of the device that Skia draws with.
  */
+import { SkiaValidationError } from "../types/Errors";
+
 import type { WebContext } from "./Host";
 import { JsiSkImage } from "./JsiSkImage";
+import { createImageTexture } from "./Textures";
 
 /** Whether the browser's image decoders are there (not in Node). */
 export const canDecodeImages = () => typeof createImageBitmap === "function";
@@ -51,17 +54,8 @@ export const textureFrom = (
   width: number,
   height: number
 ) => {
-  const { device } = ctx;
-  const texture = device.createTexture({
-    size: [width, height],
-    format: "rgba8unorm",
-    usage:
-      GPUTextureUsage.TEXTURE_BINDING |
-      GPUTextureUsage.COPY_DST |
-      GPUTextureUsage.COPY_SRC |
-      GPUTextureUsage.RENDER_ATTACHMENT,
-  });
-  device.queue.copyExternalImageToTexture(
+  const texture = createImageTexture(ctx, width, height);
+  ctx.device.queue.copyExternalImageToTexture(
     { source },
     // sk_image_from_texture wraps the texture as premultiplied.
     { texture, premultipliedAlpha: true },
@@ -154,8 +148,12 @@ export const decodeAnimation = async (
     return frames.length === 0
       ? null
       : { frames, repetitionCount: track.repetitionCount };
-  } catch {
+  } catch (e) {
     frames.forEach(({ texture }) => texture.destroy());
+    // Too large for a texture, which is not a failure to decode.
+    if (e instanceof SkiaValidationError) {
+      throw e;
+    }
     return null;
   } finally {
     decoder?.close();

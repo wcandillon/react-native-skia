@@ -36,7 +36,8 @@ export class JsiSkPictureRecorder
         b.y,
         b.width,
         b.height
-      )
+      ),
+      this
     );
     return this.canvas;
   }

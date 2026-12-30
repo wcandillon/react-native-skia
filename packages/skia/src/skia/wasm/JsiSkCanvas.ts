@@ -4,7 +4,6 @@ import type {
   FilterMode,
   MipmapMode,
   PointMode,
-  SaveLayerFlag,
   ImageInfo,
   SkCanvas,
   SkColor,
@@ -26,22 +25,24 @@ import type {
   CubicResampler,
   FilterOptions,
 } from "../types";
-import { isCubicSampling } from "../types";
+import { SaveLayerFlag, isCubicSampling } from "../types";
 import { SkiaValidationError } from "../types/Errors";
 
-import type { WebContext } from "./Host";
-import { HostObject } from "./Host";
+import type { Host, WebContext } from "./Host";
+import { HostObject, throwNotAvailableOnWeb } from "./Host";
 import type { Sampling } from "./JsiSkImage";
 import {
   readImagePixels,
   readbackPixels,
   validateReadInfo,
 } from "./JsiSkImage";
+import { JsiSkImageFilter } from "./JsiSkImageFilter";
 import { JsiSkMatrix } from "./JsiSkMatrix";
 import { JsiSkRect } from "./JsiSkRect";
 import { JsiSkRRect } from "./JsiSkRRect";
 import { JsiSkRSXform } from "./JsiSkRSXform";
 import type { JsiSkShapeBlob } from "./JsiSkShapeBlob";
+import type { JsiSkTextBlob } from "./JsiSkTextBlob";
 
 /**
  * A canvas that the wrapper borrows: from a surface, a picture recorder or a
@@ -50,8 +51,19 @@ import type { JsiSkShapeBlob } from "./JsiSkShapeBlob";
 export class JsiSkCanvas extends HostObject<"Canvas"> implements SkCanvas {
   private detached = false;
 
-  constructor(ctx: WebContext, pointer: number) {
+  /**
+   * `owner` is the wrapper of what the canvas comes from. The canvas keeps it
+   * alive: if it were collected, the canvas would draw through a dangling
+   * pointer.
+   */
+  constructor(
+    ctx: WebContext,
+    pointer: number,
+    protected owner: Host | null
+  ) {
     super(ctx, pointer, "Canvas", null);
+    // Out of an enumeration of the properties, as the context is (see Host).
+    Object.defineProperty(this, "owner", { enumerable: false });
   }
 
   /**
@@ -61,6 +73,7 @@ export class JsiSkCanvas extends HostObject<"Canvas"> implements SkCanvas {
   detach() {
     this.detached = true;
     this.pointer = 0;
+    this.owner = null;
   }
 
   protected get m() {
@@ -86,8 +99,15 @@ export class JsiSkCanvas extends HostObject<"Canvas"> implements SkCanvas {
     paint?: SkPaint,
     bounds?: SkRect | null,
     backdrop?: SkImageFilter | null,
-    _flags?: SaveLayerFlag
-  ) {
+    flags: SaveLayerFlag | 0 = 0
+  ): number {
+    // sk_canvas_save_layer takes no flags.
+    if ((flags & SaveLayerFlag.SaveLayerF16ColorType) !== 0) {
+      throwNotAvailableOnWeb("SaveLayerFlag.SaveLayerF16ColorType");
+    }
+    if ((flags & SaveLayerFlag.SaveLayerInitWithPrevious) !== 0 && !backdrop) {
+      return this.saveLayerWithPrevious(paint, bounds);
+    }
     const { scratch } = this.ctx;
     scratch.reset();
     // sk_canvas_save_layer takes x, y, width and height.
@@ -100,6 +120,20 @@ export class JsiSkCanvas extends HostObject<"Canvas"> implements SkCanvas {
       rect,
       HostObject.fromValueOrNull(backdrop)
     );
+  }
+
+  // A layer that starts with what is behind it is a layer with a backdrop
+  // filter that changes nothing.
+  private saveLayerWithPrevious(paint?: SkPaint, bounds?: SkRect | null) {
+    const identity = new JsiSkImageFilter(
+      this.ctx,
+      this.m._sk_image_filter_offset_rn(0, 0, 0, 0)
+    );
+    try {
+      return this.saveLayer(paint, bounds, identity);
+    } finally {
+      identity.dispose();
+    }
   }
 
   restore() {
@@ -566,6 +600,9 @@ export class JsiSkCanvas extends HostObject<"Canvas"> implements SkCanvas {
   }
 
   drawTextBlob(blob: SkTextBlob, x: number, y: number, paint: SkPaint) {
+    if ((blob as JsiSkTextBlob).empty) {
+      return;
+    }
     this.m._sk_canvas_draw_text_blob(
       this.c,
       HostObject.fromValue(blob),

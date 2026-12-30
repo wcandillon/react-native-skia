@@ -24,6 +24,8 @@ const MIN_SCALE_RATIO = 0.75;
 const MAX_SCALE_RATIO = 1.5;
 const MAX_SPRITE_PIXELS = 2048;
 const ATLAS_ROW_WIDTH = 2048;
+// How many times the scale is lowered for the atlas to fit in a texture.
+const MAX_LAYOUTS = 32;
 
 interface Sprite {
   kind: Kind;
@@ -134,6 +136,8 @@ export class JsiSkShapeBlob
   private texs = new Float32Array(0);
   private colors = new Uint32Array(0);
   private laidOut = false;
+  // False when the GPU could not make the atlas: the blob draws nothing until
+  // it needs another one.
   private hasAtlas = false;
   private requestedScale = 0;
   private rasterScale = 0;
@@ -221,8 +225,11 @@ export class JsiSkShapeBlob
       ? -1
       : shapeBlobDeviceScale(m[0], m[1], m[3], m[4]);
     const scale = this.scaleToRasterize(deviceScale);
-    if (scale > 0 || !this.hasAtlas) {
-      this.rasterize(scale > 0 ? scale : this.rasterScale || 1);
+    if (scale > 0) {
+      this.rasterize(scale);
+    }
+    if (!this.hasAtlas) {
+      return;
     }
     if (this.verticesDirty) {
       scratch.reset();
@@ -353,8 +360,33 @@ export class JsiSkShapeBlob
     if (maxSide * scale > MAX_SPRITE_PIXELS) {
       scale = MAX_SPRITE_PIXELS / maxSide;
     }
+    // Many large sprites stack up to more than a texture can hold: a lower
+    // scale for the whole atlas, as for a sprite that is too large.
+    const limit = this.ctx.device.limits.maxTextureDimension2D;
+    let size = this.layout(scale);
+    for (let i = 0; size.height > limit && i < MAX_LAYOUTS; i++) {
+      // The height goes with the square of the scale, more or less.
+      scale *= Math.min(0.95, Math.sqrt(limit / size.height));
+      size = this.layout(scale);
+    }
     this.requestedScale = requestedScale;
     this.rasterScale = scale;
+    this.laidOut = true;
+    for (let i = 0; i < this.n; i++) {
+      this.writeQuad(i);
+    }
+    this.verticesDirty = true;
+    this.hasAtlas =
+      size.height <= limit && this.uploadAtlas(scale, size.width, size.height);
+    if (!this.hasAtlas) {
+      console.warn(
+        "[react-native-skia] The GPU could not make the atlas of a ShapeBlob: it is not drawn."
+      );
+    }
+  }
+
+  // Places the sprites in the atlas at `scale`, and returns its size.
+  private layout(scale: number) {
     // Shelf packing, in insertion order (Math.fround: the native layout is in
     // float).
     let x = 0;
@@ -383,8 +415,11 @@ export class JsiSkShapeBlob
       rowHeight = Math.max(rowHeight, ch);
       width = Math.max(width, x);
     }
-    const atlasWidth = Math.max(width, 1);
-    const atlasHeight = Math.max(y + rowHeight, 1);
+    return { width: Math.max(width, 1), height: Math.max(y + rowHeight, 1) };
+  }
+
+  // Rasterizes the sprites and uploads them: false if the GPU could not.
+  private uploadAtlas(scale: number, atlasWidth: number, atlasHeight: number) {
     const pixels = new Uint8Array(atlasWidth * atlasHeight * 4);
     for (const s of this.sprites) {
       const w = Math.fround(s.width * scale);
@@ -415,18 +450,14 @@ export class JsiSkShapeBlob
     scratch.reset();
     const atlas = scratch.alloc(pixels.length);
     module.HEAPU8.set(pixels, atlas);
-    this.hasAtlas =
+    return (
       module._sk_shape_blob_set_atlas(
         HostObject.fromValue(this),
         atlas,
         atlasWidth,
         atlasHeight
-      ) !== 0;
-    this.laidOut = true;
-    for (let i = 0; i < this.n; i++) {
-      this.writeQuad(i);
-    }
-    this.verticesDirty = true;
+      ) !== 0
+    );
   }
 
   // Direct writes: setPosition runs per frame and must not allocate.

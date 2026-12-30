@@ -10,19 +10,12 @@ export class JsiSkMaskFilterFactory extends Host implements MaskFilterFactory {
     super(ctx);
   }
 
-  // Skia makes no mask filter for a sigma that is not positive, which a
-  // wrapper cannot hold (native passes it on as no filter).
+  // Skia makes no mask filter for a sigma that is not positive: the wrapper
+  // is empty, and a paint takes it as no filter, as on native.
   MakeBlur(style: BlurStyle, sigma: number, respectCTM: boolean) {
-    const filter = this.ctx.module._sk_mask_filter_blur(
-      style,
-      sigma,
-      respectCTM ? 1 : 0
+    return new JsiSkMaskFilter(
+      this.ctx,
+      this.ctx.module._sk_mask_filter_blur(style, sigma, respectCTM ? 1 : 0)
     );
-    if (filter === 0) {
-      throw new Error(
-        `MaskFilter.MakeBlur: the sigma must be greater than 0 (got ${sigma}).`
-      );
-    }
-    return new JsiSkMaskFilter(this.ctx, filter);
   }
 }

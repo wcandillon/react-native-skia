@@ -13,6 +13,7 @@ import type { WebContext } from "./Host";
 import { Host, throwNotAvailableOnWeb } from "./Host";
 import { JsiSkData } from "./JsiSkData";
 import { JsiSkImage } from "./JsiSkImage";
+import { createImageTexture } from "./Textures";
 
 /**
  * Images on the web are on the GPU: from a GPUTexture, pixels uploaded to
@@ -80,6 +81,8 @@ export class JsiSkImageFactory extends Host implements ImageFactory {
         "Image.MakeRaster: the image info is invalid, or bytesPerRow is less than a row of pixels, or the data is shorter than bytesPerRow * height"
       );
     }
+    // Before the pixels are converted: it throws for a size over the limit.
+    const texture = createImageTexture(this.ctx, width, height);
     const opaque =
       alphaType === AlphaType.Opaque || colorType === ColorType.RGB_888x;
     const rgba = toPremulRGBA(
@@ -91,17 +94,7 @@ export class JsiSkImageFactory extends Host implements ImageFactory {
       // sk_image_from_texture wraps the texture as premultiplied.
       alphaType === AlphaType.Unpremul && !opaque
     );
-    const { device } = this.ctx;
-    const texture = device.createTexture({
-      size: [width, height],
-      format: "rgba8unorm",
-      usage:
-        GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.COPY_DST |
-        GPUTextureUsage.COPY_SRC |
-        GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-    device.queue.writeTexture(
+    this.ctx.device.queue.writeTexture(
       { texture },
       rgba,
       { bytesPerRow: width * 4, rowsPerImage: height },

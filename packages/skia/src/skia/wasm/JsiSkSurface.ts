@@ -51,7 +51,8 @@ export class JsiSkSurface
     if (!this.canvas) {
       this.canvas = new JsiSkCanvas(
         this.ctx,
-        this.ctx.module._sk_offscreen_canvas(HostObject.fromValue(this))
+        this.ctx.module._sk_offscreen_canvas(HostObject.fromValue(this)),
+        this
       );
     }
     return this.canvas;

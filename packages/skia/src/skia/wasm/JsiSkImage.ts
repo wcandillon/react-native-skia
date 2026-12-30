@@ -15,6 +15,11 @@ import type { WebContext } from "./Host";
 import { HostObject, throwNotAvailableOnWeb } from "./Host";
 import { JsiSkMatrix } from "./JsiSkMatrix";
 import { JsiSkShader } from "./JsiSkShader";
+import {
+  createImageTexture,
+  generateMipmaps,
+  mipLevelCountOf,
+} from "./Textures";
 
 /**
  * Reads the pixels of an image of the store: RGBA, unpremultiplied, row by
@@ -183,17 +188,37 @@ export const convertPixels = (
  */
 export type Sampling = [number, number, number, number];
 
+// A handle of the store, which the images that makeRasterImage() resolves to
+// share: the last one releases it.
+class SharedHandle {
+  private count = 1;
+
+  constructor(
+    private readonly ctx: WebContext,
+    readonly value: number
+  ) {}
+
+  retain() {
+    this.count++;
+    return this;
+  }
+
+  release() {
+    this.count--;
+    if (this.count === 0) {
+      this.ctx.module._sk_resource_release(this.value);
+    }
+  }
+}
+
 // The safety net of images. The handle of an image can change (setHandle):
 // the registry holds a cell rather than the handle.
 interface Cell {
-  release: (handle: number) => void;
-  handle: number;
+  handle: SharedHandle | null;
 }
-const registry = new FinalizationRegistry<Cell>((cell) => {
-  if (cell.handle !== 0) {
-    cell.release(cell.handle);
-  }
-});
+const registry = new FinalizationRegistry<Cell>((cell) =>
+  cell.handle?.release()
+);
 
 /**
  * An image is a handle of skia-wasm's store, on the GPU: Graphite draws GPU
@@ -202,43 +227,39 @@ const registry = new FinalizationRegistry<Cell>((cell) => {
  */
 export class JsiSkImage extends HostObject<"Image"> implements SkImage {
   private readonly cell: Cell;
-  // An image of Skia.Image.MakeNull(), until a snapshot fills it.
-  private empty = false;
+  // Whether makeTextureImage() gave it mipmaps.
+  private mipmapped = false;
 
-  constructor(ctx: WebContext, handle: number) {
+  /** `handle` is null for an image without pixels: see MakeNull(). */
+  constructor(ctx: WebContext, handle: number | SharedHandle | null) {
+    const shared =
+      typeof handle === "number" ? new SharedHandle(ctx, handle) : handle;
     // Released through the cell.
-    super(ctx, handle, "Image", null);
-    this.cell = { release: (h) => ctx.module._sk_resource_release(h), handle };
+    super(ctx, shared?.value ?? 0, "Image", null, shared === null);
+    this.cell = { handle: shared };
+    // The cell holds the context, which is not to be enumerated (see Host).
+    Object.defineProperty(this, "cell", { enumerable: false });
     registry.register(this, this.cell, this);
   }
 
   /** An image without pixels, for makeImageSnapshot() to fill. */
   static MakeNull(ctx: WebContext) {
-    // -1 gets past the check of a null pointer, then goes.
-    const image = new JsiSkImage(ctx, -1);
-    image.pointer = 0;
-    image.cell.handle = 0;
-    image.empty = true;
-    return image;
+    return new JsiSkImage(ctx, null);
   }
 
   /** Takes over `handle` in place of the current one (outputImage). */
   setHandle(handle: number) {
-    if (this.cell.handle !== 0) {
-      this.cell.release(this.cell.handle);
-    }
+    this.cell.handle?.release();
     this.pointer = handle;
-    this.cell.handle = handle;
+    this.cell.handle = new SharedHandle(this.ctx, handle);
     this.empty = false;
+    this.mipmapped = false;
   }
 
   [Symbol.dispose](): void {
-    if (this.cell.handle !== 0) {
-      registry.unregister(this);
-      this.cell.release(this.cell.handle);
-      this.cell.handle = 0;
-    }
-    this.empty = false;
+    registry.unregister(this);
+    this.cell.handle?.release();
+    this.cell.handle = null;
     super[Symbol.dispose]();
   }
 
@@ -323,11 +344,15 @@ export class JsiSkImage extends HostObject<"Image"> implements SkImage {
     return this.makeShader(tx, ty, [-1, 0, B, C], localMatrix);
   }
 
-  encodeToBytes(_fmt?: ImageFormat, _quality?: number): Promise<Uint8Array> {
+  // Async: they reject rather than throw.
+  async encodeToBytes(
+    _fmt?: ImageFormat,
+    _quality?: number
+  ): Promise<Uint8Array> {
     return throwNotAvailableOnWeb("Encoding an image");
   }
 
-  encodeToBase64(_fmt?: ImageFormat, _quality?: number): Promise<string> {
+  async encodeToBase64(_fmt?: ImageFormat, _quality?: number): Promise<string> {
     return throwNotAvailableOnWeb("Encoding an image");
   }
 
@@ -351,14 +376,63 @@ export class JsiSkImage extends HostObject<"Image"> implements SkImage {
     );
   }
 
-  makeTextureImage(_opts?: { mipmapped?: boolean }): SkImage {
-    // Already on the GPU.
-    return this;
+  /**
+   * The image is already on the GPU: it is returned as it is, unless it needs
+   * mipmaps. Then it is copied to a texture that has them.
+   */
+  makeTextureImage(opts?: { mipmapped?: boolean }): SkImage {
+    if (opts?.mipmapped !== true || this.mipmapped || this.empty) {
+      return this;
+    }
+    const { width, height } = this.size();
+    const mipLevelCount = mipLevelCountOf(width, height);
+    if (mipLevelCount === 1) {
+      return this;
+    }
+    const { ctx } = this;
+    const { module } = ctx;
+    const handle = HostObject.fromValue(this);
+    const texture = createImageTexture(ctx, width, height, mipLevelCount);
+    const surface = ctx.check(
+      module._sk_surface_from_texture(module.WebGPU.importJsTexture(texture))
+    );
+    const nearest: Sampling = [0, 0, 0, 0];
+    module._sk_canvas_draw_image_sampled(
+      module._sk_offscreen_canvas(surface),
+      handle,
+      0,
+      0,
+      ...nearest,
+      0
+    );
+    // The first level has to be drawn before the others are made from it.
+    module._sk_submit();
+    module._sk_unref(surface);
+    generateMipmaps(ctx, texture);
+    const image = new JsiSkImage(
+      ctx,
+      ctx.check(
+        module._sk_image_from_texture(
+          module.WebGPU.importJsTexture(texture),
+          module._sk_image_is_opaque(handle)
+        )
+      )
+    );
+    image.mipmapped = true;
+    return image;
   }
 
   // There are no CPU images on the web: Graphite only draws GPU images, and
-  // what would need the CPU copy (reading pixels) is asynchronous anyway.
-  makeRasterImage(): Promise<SkImage> {
-    return Promise.resolve(this);
+  // what would need the CPU copy (reading pixels) is asynchronous anyway. The
+  // promise resolves to another image of the same pixels, which is disposed on
+  // its own, as on native.
+  async makeRasterImage(): Promise<SkImage> {
+    const { handle } = this.cell;
+    if (handle === null) {
+      throw new Error(`The Image ${this.empty ? "is empty" : "was disposed"}.`);
+    }
+    const image = new JsiSkImage(this.ctx, handle.retain());
+    image.mipmapped = this.mipmapped;
+    return image;
   }
 }

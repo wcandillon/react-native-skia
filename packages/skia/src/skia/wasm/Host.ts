@@ -137,42 +137,53 @@ export abstract class BaseHostObject<N extends string>
  */
 export abstract class HostObject<N extends string> extends BaseHostObject<N> {
   pointer: number;
+  /**
+   * Whether the wrapper stands for no object: what Skia represents as null (a
+   * text blob without glyphs, a blur of 0), and not a failure.
+   */
+  empty: boolean;
   private readonly release: Release | null;
 
   constructor(
     ctx: WebContext,
     pointer: number,
     typename: N,
-    release: Release | null
+    release: Release | null,
+    empty = false
   ) {
     super(ctx, typename);
-    if (pointer === 0) {
+    if (pointer === 0 && !empty) {
       throw ctx.error(`Skia did not create the ${typename}`);
     }
     this.pointer = pointer;
+    this.empty = empty;
     this.release = release;
-    if (release !== null) {
+    if (release !== null && !empty) {
       registry.register(this, { release, pointer }, this);
     }
   }
 
   /** The pointer of a wrapper, for a call into wasm. */
   static fromValue(value: SkJSIInstance<string>): number {
-    const { pointer, __typename__ } = value as HostObject<string>;
+    const { pointer, empty, __typename__ } = value as HostObject<string>;
     if (typeof pointer !== "number") {
       throw new Error(`Expected a ${__typename__} of the web API.`);
     }
     if (pointer === 0) {
-      throw new Error(`The ${__typename__} was disposed.`);
+      throw new Error(
+        `The ${__typename__} ${empty ? "is empty" : "was disposed"}.`
+      );
     }
     return pointer;
   }
 
-  /** The same for an optional value: 0 is none. */
+  /** The same for an optional value: 0 is none, or an empty wrapper. */
   static fromValueOrNull(
     value: SkJSIInstance<string> | null | undefined
   ): number {
-    return value === null || value === undefined
+    return value === null ||
+      value === undefined ||
+      (value as HostObject<string>).empty
       ? 0
       : HostObject.fromValue(value);
   }
@@ -183,12 +194,13 @@ export abstract class HostObject<N extends string> extends BaseHostObject<N> {
       this.release(this.pointer);
     }
     this.pointer = 0;
+    this.empty = false;
   }
 }
 
 /** A reference counted Skia object: its wrapper holds one reference. */
 export abstract class RefHostObject<N extends string> extends HostObject<N> {
-  constructor(ctx: WebContext, pointer: number, typename: N) {
-    super(ctx, pointer, typename, (p) => ctx.module._sk_unref(p));
+  constructor(ctx: WebContext, pointer: number, typename: N, empty = false) {
+    super(ctx, pointer, typename, (p) => ctx.module._sk_unref(p), empty);
   }
 }
