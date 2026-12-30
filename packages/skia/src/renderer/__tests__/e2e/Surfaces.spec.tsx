@@ -70,8 +70,8 @@ describe("Surfaces", () => {
 
   it("disposing the surface detaches its canvas", async () => {
     // CanvasKit frees the canvas along with the surface: nothing to observe
-    // on node.
-    if (surface.OS === "node") {
+    // on node and on the web.
+    if (surface.OS === "node" || surface.OS === "web") {
       return;
     }
     const result = await surface.eval((Skia) => {

@@ -48,7 +48,7 @@ describe("Paragraphs", () => {
         const provider = Skia.TypefaceFontProvider.Make();
         provider.registerFont(robotoMedium, "Roboto");
         provider.registerFont(robotoRegular, "Roboto");
-        if (ctx.OS === "node") {
+        if (ctx.OS === "node" || ctx.OS === "web") {
           const noto = Skia.Typeface.MakeFromData(
             Skia.Data.fromBytes(new Uint8Array(ctx.Noto))
           )!;
@@ -77,7 +77,7 @@ describe("Paragraphs", () => {
       {
         RobotoRegular,
         RobotoMedium,
-        Noto: surface.OS === "node" ? Noto : [],
+        Noto: surface.OS === "node" || surface.OS === "web" ? Noto : [],
         OS: surface.OS,
         textAlign: TextAlign.Center,
         width: surface.width,

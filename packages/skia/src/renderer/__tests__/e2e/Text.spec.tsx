@@ -3,8 +3,8 @@ import React from "react";
 import {
   checkImage,
   itRunsCIAndNodeOnly,
-  itRunsE2eOnly,
   itSkipsCanvasKit,
+  itRunsE2eAndWeb,
 } from "../../../__tests__/setup";
 import { Fill, Group, Rect, Text, TextPath } from "../../components";
 import { fonts, importSkia, resolveFile, surface } from "../setup";
@@ -92,7 +92,7 @@ describe("Text", () => {
     expect(result.fractional).toBe(true);
     expect(result.width).toBeCloseTo(result.advances, 4);
   });
-  itRunsE2eOnly("Should calculate text width correctly", async () => {
+  itRunsE2eAndWeb("Should calculate text width correctly", async () => {
     const font = fonts.DinMedium;
     const result = await surface.eval(
       (_Skia, ctx) => {
@@ -105,11 +105,14 @@ describe("Text", () => {
     expect(result).toBeLessThan(1000);
   });
 
-  itRunsE2eOnly("should draw the text bound measure correctly", async () => {
+  itRunsE2eAndWeb("should draw the text bound measure correctly", async () => {
     const font = fonts.DinMedium;
     const bounds = await surface.eval(
       (_Skia, ctx) => {
-        return ctx.font.measureText("Lorem ipsum");
+        // Plain numbers: on the web, the ones of a rect are getters, which do
+        // not travel back.
+        const { x, y, width, height } = ctx.font.measureText("Lorem ipsum");
+        return { x, y, width, height };
       },
       { font }
     );
