@@ -100,6 +100,14 @@ export interface CanvasProps extends ViewProps {
    */
   deviceIndependentFonts?: boolean;
   /**
+   * Renders the children in the commit of the views around the canvas. By
+   * default they are rendered right after that commit, so these views can be on
+   * screen first: a new canvas is still empty then, and a mounted one shows its
+   * previous content. With `renderSync` the views wait for the children to
+   * render, so it is off by default. Can be changed at any time.
+   */
+  renderSync?: boolean;
+  /**
    * Android-only rendering options: the native view behind the canvas and its
    * options, see {@link AndroidCanvasProps}. The view is created when the
    * canvas mounts and kept: a change of `backingView` is ignored, with a
@@ -117,8 +125,12 @@ export interface CanvasProps extends ViewProps {
 const useCanvasRoot = ({
   children,
   deviceIndependentFonts,
+  renderSync,
   ref,
-}: Pick<CanvasProps, "children" | "deviceIndependentFonts" | "ref">) => {
+}: Pick<
+  CanvasProps,
+  "children" | "deviceIndependentFonts" | "renderSync" | "ref"
+>) => {
   const viewRef = useRef<NativeView>(null);
   // Native ID
   const nativeId = useMemo(() => SkiaViewApi.allocateNativeID(), []);
@@ -137,8 +149,12 @@ const useCanvasRoot = ({
 
   // Render effects
   useLayoutEffect(() => {
-    root.render(children);
-  }, [children, root, nativeId]);
+    if (renderSync) {
+      root.renderSync(children);
+    } else {
+      root.render(children);
+    }
+  }, [children, root, nativeId, renderSync]);
 
   useEffect(() => {
     return () => {
@@ -204,6 +220,7 @@ export const Canvas = ({
   children,
   highBitDepth = false,
   deviceIndependentFonts = false,
+  renderSync = false,
   colorSpace,
   android,
   ref,
@@ -212,6 +229,7 @@ export const Canvas = ({
   const { nativeId, viewRef } = useCanvasRoot({
     children,
     deviceIndependentFonts,
+    renderSync,
     ref,
   });
   useBackingViewWarning({ highBitDepth, android });

@@ -136,6 +136,27 @@ describe("SkiaSGRoot", () => {
     await root.unmount();
   });
 
+  it("commits and records the scene before renderSync returns", async () => {
+    const { Skia } = importSkia();
+    const root = new SkiaSGRoot(Skia);
+    const { container } = root as unknown as {
+      container: { redraw: () => void };
+    };
+    const redraw = jest.spyOn(container, "redraw");
+    const scene = () => root.sg.children.map(({ props }) => props);
+    root.renderSync(<skCircle r={5} color="red" />);
+    expect(scene()).toMatchObject([{ color: "red" }]);
+    expect(redraw).toHaveBeenCalledTimes(1);
+    const element = <skCircle r={5} color="blue" />;
+    root.renderSync(element);
+    expect(scene()).toMatchObject([{ color: "blue" }]);
+    expect(redraw).toHaveBeenCalledTimes(2);
+    // The same element again is recorded too, see render().
+    root.renderSync(element);
+    expect(redraw).toHaveBeenCalledTimes(3);
+    await root.unmount();
+  });
+
   it("keeps the committed scene while a transition that suspends is pending", async () => {
     const { Skia } = importSkia();
     const pending = new Promise<never>(() => {});
