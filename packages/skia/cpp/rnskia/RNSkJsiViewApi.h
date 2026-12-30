@@ -32,6 +32,7 @@ using RNSkViewInfo = struct RNSkViewInfo {
   RNSkViewInfo() { view = nullptr; }
   std::shared_ptr<RNSkView> view;
   std::unordered_map<std::string, RNJsi::ViewProperty> props;
+  bool retained = false;
 };
 
 class ViewRegistry {
@@ -53,8 +54,21 @@ public:
   // tombstone and show nothing until its next one (#4312).
   size_t allocateId() { return _nextId.fetch_add(1); }
 
-  void removeViewInfo(size_t id) {
+  bool removeViewInfo(size_t id, const RNSkView *view) {
     std::unique_lock<std::shared_mutex> lock(_mutex);
+    auto it = _registry.find(id);
+    if (it != _registry.end()) {
+      // A newer view already owns this id: the late teardown of the one it
+      // replaced must not detach it.
+      if (it->second->view != nullptr && it->second->view.get() != view) {
+        return false;
+      }
+      // The canvas is still mounted: keep its props for the next view.
+      if (it->second->retained) {
+        it->second->view = nullptr;
+        return true;
+      }
+    }
     _registry.erase(id);
     // Remember that this id was explicitly unregistered. Property updates
     // can arrive after unregistration (e.g. a Reanimated worklet setting the
@@ -62,6 +76,40 @@ public:
     // the entry and its props (an SkPicture retaining every image it draws)
     // would stay in this global registry forever.
     _unregistered.insert(id);
+    return true;
+  }
+
+  void detachView(size_t id, const RNSkView *view) {
+    std::unique_lock<std::shared_mutex> lock(_mutex);
+    auto it = _registry.find(id);
+    if (it != _registry.end() && it->second->view.get() == view) {
+      it->second->view = nullptr;
+    }
+  }
+
+  // Keeps the entry, and the props a recreated view needs, for as long as
+  // the canvas is mounted, whether or not a native view is attached.
+  void retainViewInfo(size_t id) {
+    std::unique_lock<std::shared_mutex> lock(_mutex);
+    _unregistered.erase(id);
+    auto &info = _registry[id];
+    if (info == nullptr) {
+      info = std::make_shared<RNSkViewInfo>();
+    }
+    info->retained = true;
+  }
+
+  void releaseViewInfo(size_t id) {
+    std::unique_lock<std::shared_mutex> lock(_mutex);
+    auto it = _registry.find(id);
+    if (it == _registry.end()) {
+      return;
+    }
+    it->second->retained = false;
+    if (it->second->view == nullptr) {
+      _registry.erase(it);
+      _unregistered.insert(id);
+    }
   }
 
   // Execute a function while holding the registry lock.
@@ -171,14 +219,32 @@ public:
               name, RNJsi::ViewProperty(runtime, arguments[2]));
           // Now let's see if we have a view that we can update
           if (info->view != nullptr) {
-            // Update view!
+            std::unordered_map<std::string, RNJsi::ViewProperty> changed{
+                {name, info->props.at(name)}};
             info->view->setNativeId(nativeId);
-            info->view->setJsiProperties(info->props);
-            info->props.clear();
+            info->view->setJsiProperties(changed);
           }
           return nullptr; // Return type for template deduction
         });
 
+    return jsi::Value::undefined();
+  }
+
+  JSI_HOST_FUNCTION(retainView) {
+    if (count != 1 || !arguments[0].isNumber()) {
+      throw jsi::JSError(runtime, "retainView: expected (nativeId)");
+    }
+    ViewRegistry::getInstance().retainViewInfo(
+        static_cast<size_t>(arguments[0].asNumber()));
+    return jsi::Value::undefined();
+  }
+
+  JSI_HOST_FUNCTION(releaseView) {
+    if (count != 1 || !arguments[0].isNumber()) {
+      throw jsi::JSError(runtime, "releaseView: expected (nativeId)");
+    }
+    ViewRegistry::getInstance().releaseViewInfo(
+        static_cast<size_t>(arguments[0].asNumber()));
     return jsi::Value::undefined();
   }
 
@@ -416,6 +482,10 @@ public:
                       &RNSkJsiViewApi::setJsiProperty);
     installHostMethod(runtime, prototype, "requestRedraw",
                       &RNSkJsiViewApi::requestRedraw);
+    installHostMethod(runtime, prototype, "retainView",
+                      &RNSkJsiViewApi::retainView);
+    installHostMethod(runtime, prototype, "releaseView",
+                      &RNSkJsiViewApi::releaseView);
     installHostMethod(runtime, prototype, "applyUpdates",
                       &RNSkJsiViewApi::applyUpdates);
     installHostMethod(runtime, prototype, "makeImageSnapshotAsync",
@@ -449,12 +519,12 @@ public:
     ViewRegistry::getInstance().withViewInfo(
         nativeId,
         [&](std::shared_ptr<RNSkViewInfo> info) {
+          if (info->view == view) {
+            return nullptr;
+          }
           info->view = view;
           info->view->setNativeId(nativeId);
-
           info->view->setJsiProperties(info->props);
-          info->props.clear();
-
           return nullptr;
         },
         /* revive= */ true);
@@ -464,8 +534,12 @@ public:
    * Unregisters a Skia draw view
    * @param nativeId View id
    */
-  void unregisterSkiaView(size_t nativeId) {
-    ViewRegistry::getInstance().removeViewInfo(nativeId);
+  void unregisterSkiaView(size_t nativeId, const RNSkView *view) {
+    ViewRegistry::getInstance().removeViewInfo(nativeId, view);
+  }
+
+  void detachSkiaView(size_t nativeId, const RNSkView *view) {
+    ViewRegistry::getInstance().detachView(nativeId, view);
   }
 
   /**
@@ -479,10 +553,12 @@ public:
         nativeId,
         [&](std::shared_ptr<RNSkViewInfo> info) {
           if (view != nullptr) {
+            if (info->view == view) {
+              return nullptr;
+            }
             info->view = view;
             info->view->setNativeId(nativeId);
             info->view->setJsiProperties(info->props);
-            info->props.clear();
           } else {
             info->view = view; // Set to nullptr
           }

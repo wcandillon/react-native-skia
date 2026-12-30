@@ -2,7 +2,9 @@
 // owns the native recorder) and drives animations through the view id only.
 // These tests pin down that no recorder or picture is captured by a worklet,
 // that the wrapper is disposed once the view owns the recording, and that
-// unmount leaves the view's last frame in place.
+// unmount leaves the view's last frame in place. They also check that the
+// container keeps its registry entry for as long as it is mounted, so a
+// recreated native view gets the recording back.
 
 type MockRecorder = { id: number; getId: () => number; dispose: jest.Mock };
 
@@ -55,10 +57,13 @@ jest.mock("../Recorder/Visitor", () => ({ visit: jest.fn() }));
 jest.mock("../../skia/NativeSetup", () => ({}));
 jest.mock("../../views/api", () => ({}));
 
-const setup = () => {
+const setup = (api: Record<string, jest.Mock> = {}) => {
   const SkiaViewApi = {
     setJsiProperty: jest.fn(),
     applyUpdates: jest.fn(),
+    retainView: jest.fn(),
+    releaseView: jest.fn(),
+    ...api,
   };
   (globalThis as unknown as { SkiaViewApi: unknown }).SkiaViewApi = SkiaViewApi;
   // The module reads SkiaViewApi from globalThis when it loads.
@@ -74,6 +79,7 @@ setup.createContainer = null as unknown as (
   nativeId: number
 ) => {
   redraw: () => void;
+  mount: () => void;
   unmount: () => void;
   unmounted: boolean;
 };
@@ -160,5 +166,31 @@ describe("NativeReanimatedContainer", () => {
     container.redraw();
     expect(mockRecorders).toHaveLength(1);
     expect(mockStartMapper).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains the view's entry once while mounted and releases it on unmount", () => {
+    const { SkiaViewApi, container } = setup();
+    // Every render mounts the container again.
+    container.mount();
+    container.mount();
+    expect(SkiaViewApi.retainView).toHaveBeenCalledTimes(1);
+    expect(SkiaViewApi.retainView).toHaveBeenCalledWith(7);
+    container.unmount();
+    expect(SkiaViewApi.releaseView).toHaveBeenCalledTimes(1);
+    expect(SkiaViewApi.releaseView).toHaveBeenCalledWith(7);
+    container.unmount();
+    expect(SkiaViewApi.releaseView).toHaveBeenCalledTimes(1);
+  });
+
+  it("mounts on a native build without retainView", () => {
+    const { SkiaViewApi, container } = setup({
+      retainView: undefined as unknown as jest.Mock,
+      releaseView: undefined as unknown as jest.Mock,
+    });
+    expect(() => {
+      container.mount();
+      container.unmount();
+    }).not.toThrow();
+    expect(SkiaViewApi.setJsiProperty).not.toHaveBeenCalled();
   });
 });

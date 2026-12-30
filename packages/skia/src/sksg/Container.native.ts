@@ -32,6 +32,7 @@ const { SkiaViewApi } = globalThis;
  */
 class NativeReanimatedContainer extends Container {
   private mapperId: number | null = null;
+  private retained = false;
 
   constructor(
     Skia: Skia,
@@ -47,9 +48,21 @@ class NativeReanimatedContainer extends Container {
     }
   }
 
+  mount() {
+    super.mount();
+    if (!this.retained && typeof SkiaViewApi.retainView === "function") {
+      this.retained = true;
+      SkiaViewApi.retainView(this.nativeId);
+    }
+  }
+
   unmount() {
     super.unmount();
     this.stopMapper();
+    if (this.retained) {
+      this.retained = false;
+      SkiaViewApi.releaseView?.(this.nativeId);
+    }
   }
 
   redraw() {

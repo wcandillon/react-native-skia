@@ -41,6 +41,8 @@ export interface ISkiaViewApi {
   allocateNativeId: () => number;
   setJsiProperty: <T>(nativeId: number, name: string, value: T) => void;
   requestRedraw: (nativeId: number) => void;
+  retainView?: (nativeId: number) => void;
+  releaseView?: (nativeId: number) => void;
   /**
    * Reads the shared values into the recording held for the view and
    * schedules a redraw. Native only; called from a worklet on every frame.
