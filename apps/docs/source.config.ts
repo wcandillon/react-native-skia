@@ -20,6 +20,8 @@ export const docs = defineDocs({
       // The label of the page in the sidebar, when shorter than its title.
       sidebarLabel: z.string().optional(),
     }),
+    // The Markdown of the pages, for agents: see src/lib/markdown.ts.
+    postprocess: { includeProcessedMarkdown: { headingIds: false } },
   },
 });
 
