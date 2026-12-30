@@ -69,19 +69,19 @@ describe("visit", () => {
 });
 
 describe("visit with a recorder that keeps the nodes", () => {
-  // Records which nodes are visited (by their id) and which are retained.
+  // Records which nodes are visited (by their id) and which are inserted.
   const setup = () => {
     const gone = new Set<number>();
     const log: string[] = [];
     let lastHandle = 0;
-    const retain = jest.fn((buffer: ArrayBuffer, count: number) => {
+    const insert = jest.fn((buffer: ArrayBuffer, count: number) => {
       const handles = new Float64Array(buffer, 0, count);
       const known = handles.every((handle) => !gone.has(handle));
       handles.forEach((handle, i) => {
         if (gone.has(handle)) {
           handles[i] = 0;
         } else if (known) {
-          log.push(`retain ${handle}`);
+          log.push(`insert ${handle}`);
         }
       });
       return known;
@@ -89,9 +89,9 @@ describe("visit with a recorder that keeps the nodes", () => {
     const recorder = new Proxy({} as Record<string, unknown>, {
       get: (_, name) => {
         switch (name) {
-          case "retain":
-            return retain;
-          case "restoreGroup":
+          case "insert":
+            return insert;
+          case "endList":
             return () => ++lastHandle;
           case "drawRect":
             return ({ id }: { id: number }) => log.push(`record ${id}`);
@@ -101,32 +101,32 @@ describe("visit with a recorder that keeps the nodes", () => {
       },
     }) as unknown as JSIRecorder;
     const take = () => log.splice(0, log.length);
-    return { recorder, retain, gone, take };
+    return { recorder, insert, gone, take };
   };
   const rects = (count: number) =>
     Array.from({ length: count }, (_, id) => node(NodeType.Rect, { id }));
 
-  it("retains the nodes that are the same, a run in one call", () => {
-    const { recorder, retain, take } = setup();
+  it("inserts the nodes that are the same, a run in one call", () => {
+    const { recorder, insert, take } = setup();
     const root = rects(5);
     visit(recorder, root);
-    expect(retain).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
     expect(take()).toHaveLength(5);
     // React clones the node it changes.
     const next = [...root];
     next[2] = node(NodeType.Rect, { id: 20 });
     visit(recorder, next);
     expect(take()).toEqual([
-      "retain 1",
-      "retain 2",
+      "insert 1",
+      "insert 2",
       "record 20",
-      "retain 4",
-      "retain 5",
+      "insert 4",
+      "insert 5",
     ]);
-    expect(retain).toHaveBeenCalledTimes(2);
+    expect(insert).toHaveBeenCalledTimes(2);
   });
 
-  it("retains the siblings of a node that changed below a parent", () => {
+  it("inserts the siblings of a node that changed below a parent", () => {
     const { recorder, take } = setup();
     const [a, b, c] = rects(3);
     visit(recorder, [node(NodeType.Group, {}, [a, b]), c]);
@@ -136,9 +136,9 @@ describe("visit with a recorder that keeps the nodes", () => {
       c,
     ]);
     expect(take()).toEqual([
-      `retain ${a.handle}`,
+      `insert ${a.handle}`,
       "record 9",
-      `retain ${c.handle}`,
+      `insert ${c.handle}`,
     ]);
   });
 
@@ -149,19 +149,19 @@ describe("visit with a recorder that keeps the nodes", () => {
     take();
     gone.add(root[1].handle!);
     visit(recorder, root);
-    expect(take()).toEqual(["retain 1", "record 1", "retain 3", "retain 4"]);
+    expect(take()).toEqual(["insert 1", "record 1", "insert 3", "insert 4"]);
     // It has a handle again.
     visit(recorder, root);
-    expect(take()).toEqual(["retain 1", "retain 5", "retain 3", "retain 4"]);
+    expect(take()).toEqual(["insert 1", "insert 5", "insert 3", "insert 4"]);
   });
 
-  it("retains more nodes than fit in one call", () => {
-    const { recorder, retain, take } = setup();
+  it("inserts more nodes than fit in one call", () => {
+    const { recorder, insert, take } = setup();
     const root = rects(2500);
     visit(recorder, root);
     take();
     visit(recorder, root);
-    expect(take()).toEqual(root.map(({ handle }) => `retain ${handle}`));
-    expect(retain).toHaveBeenCalledTimes(3);
+    expect(take()).toEqual(root.map(({ handle }) => `insert ${handle}`));
+    expect(insert).toHaveBeenCalledTimes(3);
   });
 });

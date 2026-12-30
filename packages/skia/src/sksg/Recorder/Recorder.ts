@@ -129,7 +129,7 @@ export class Recorder implements BaseRecorder {
     this.cursors[this.cursors.length - 1].push(command);
   }
 
-  saveGroup(props?: AnimatedProps<Pick<DrawingNodeProps, "zIndex">>) {
+  beginList(props?: AnimatedProps<Pick<DrawingNodeProps, "zIndex">>) {
     const children: Command[] = [];
     const group: Command = { type: CommandType.Group, children };
     if (props) {
@@ -139,7 +139,7 @@ export class Recorder implements BaseRecorder {
     this.cursors.push(children);
   }
 
-  restoreGroup() {
+  endList() {
     this.cursors.pop();
   }
 

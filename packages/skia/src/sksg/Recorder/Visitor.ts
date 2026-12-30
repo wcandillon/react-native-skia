@@ -227,16 +227,16 @@ const getStackingContextProps = (
   return { zIndex };
 };
 
-type VisitedRecorder = BaseRecorder & Partial<Pick<JSIRecorder, "retain">>;
+type VisitedRecorder = BaseRecorder & Partial<Pick<JSIRecorder, "insert">>;
 
 const handles = new Float64Array(1024);
 
 /**
- * Adds the nodes from `start` to `end`, which all have a handle, in one call.
+ * Inserts the nodes from `start` to `end`, which all have a handle, in one call.
  * A handle the recorder has no node for anymore is cleared; returns whether
- * there was none, otherwise nothing was added.
+ * there was none, otherwise nothing was inserted.
  */
-const retainNodes = (
+const insertNodes = (
   recorder: VisitedRecorder,
   nodes: Node<any>[],
   start: number,
@@ -245,7 +245,7 @@ const retainNodes = (
   for (let i = start; i < end; i++) {
     handles[i - start] = nodes[i].handle!;
   }
-  if (recorder.retain!(handles.buffer, end - start)) {
+  if (recorder.insert!(handles.buffer, end - start)) {
     return true;
   }
   for (let i = start; i < end; i++) {
@@ -263,7 +263,7 @@ const visitNodes = (recorder: VisitedRecorder, nodes: Node<any>[]) => {
   while (index < nodes.length) {
     let end = index;
     while (
-      recorder.retain !== undefined &&
+      recorder.insert !== undefined &&
       end < nodes.length &&
       end - index < handles.length &&
       nodes[end].handle
@@ -273,7 +273,7 @@ const visitNodes = (recorder: VisitedRecorder, nodes: Node<any>[]) => {
     if (end === index) {
       visitNode(recorder, nodes[index]);
       index++;
-    } else if (retainNodes(recorder, nodes, index, end)) {
+    } else if (insertNodes(recorder, nodes, index, end)) {
       index = end;
     }
     // Otherwise again from the same node, without the handles cleared.
@@ -285,7 +285,7 @@ const visitNode = (recorder: VisitedRecorder, node: Node<any>) => {
   const stackingContextProps = getStackingContextProps(
     props as AnimatedProps<DrawingNodeProps>
   );
-  recorder.saveGroup(stackingContextProps);
+  recorder.beginList(stackingContextProps);
   const {
     colorFilters,
     maskFilters,
@@ -404,7 +404,7 @@ const visitNode = (recorder: VisitedRecorder, node: Node<any>) => {
   if (shouldRestore) {
     recorder.restoreCTM();
   }
-  const handle = recorder.restoreGroup();
+  const handle = recorder.endList();
   if (handle) {
     node.handle = handle;
   }

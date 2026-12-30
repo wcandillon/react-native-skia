@@ -44,7 +44,7 @@ namespace jsi = facebook::jsi;
 /**
  * The native side of a Skia view. Frames come from one of two producers: JS
  * records them itself through the view's target
- * (SkiaViewApi.makeGraphiteContext), or <Canvas> hands over a recorder (or a
+ * (SkiaViewApi.makeGraphiteContext), or <Canvas> hands over a recording (or a
  * picture) that the render thread pool records for the view. Either way the
  * recordings are queued on the target; the view presents them onto its window
  * surface when its frame scheduler says so (rnsurface::FrameScheduler, one
@@ -157,7 +157,7 @@ public:
   }
 
   /**
-   Declarative content: the recorder of <Canvas>, or a picture; and the
+   Declarative content: the recording of <Canvas>, or a picture; and the
    deviceIndependentFonts option, set on the target (the view's recordings
    and those JS makes for it) before its content, so that a canvas mounting
    with it records its first frame with it. Called after setNativeID.
@@ -174,9 +174,9 @@ public:
       }
     }
     for (auto &prop : props) {
-      if (prop.first == "recorder") {
-        _producer->setRecorder(
-            prop.second.isRecorder() ? prop.second.getRecorder() : nullptr);
+      if (prop.first == "recording") {
+        _producer->setRecording(
+            prop.second.isRecording() ? prop.second.getRecording() : nullptr);
       } else if (prop.first == "picture") {
         _producer->setPicture(prop.second.isPicture() ? prop.second.getPicture()
                                                       : nullptr);

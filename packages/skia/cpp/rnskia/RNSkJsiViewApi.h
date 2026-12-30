@@ -88,6 +88,22 @@ public:
     return func(info);
   }
 
+  // Passes a property on to the view, or keeps it until the view registers.
+  void setProperty(size_t id, const std::string &name,
+                   RNJsi::ViewProperty property) {
+    withViewInfo(id, [&](std::shared_ptr<RNSkViewInfo> info) {
+      info->props.insert_or_assign(name, std::move(property));
+      // Now let's see if we have a view that we can update
+      if (info->view != nullptr) {
+        // Update view!
+        info->view->setNativeID(id);
+        info->view->setJSIProperties(info->props);
+        info->props.clear();
+      }
+      return nullptr; // Return type for template deduction
+    });
+  }
+
   // Runs func on an existing entry under the registry's shared lock. Unlike
   // withViewInfo(), this never creates an entry: func is not called for an
   // unknown id. Other readers may hold the entry at the same time, so func
@@ -177,21 +193,9 @@ public:
 
     auto nativeId = arguments[0].asNumber();
 
-    // Safely execute operations while holding the registry lock
-    ViewRegistry::getInstance().withViewInfo(
-        nativeId, [&](std::shared_ptr<RNSkViewInfo> info) {
-          auto name = arguments[1].asString(runtime).utf8(runtime);
-          info->props.insert_or_assign(
-              name, RNJsi::ViewProperty(runtime, arguments[2]));
-          // Now let's see if we have a view that we can update
-          if (info->view != nullptr) {
-            // Update view!
-            info->view->setNativeID(nativeId);
-            info->view->setJSIProperties(info->props);
-            info->props.clear();
-          }
-          return nullptr; // Return type for template deduction
-        });
+    ViewRegistry::getInstance().setProperty(
+        nativeId, arguments[1].asString(runtime).utf8(runtime),
+        RNJsi::ViewProperty(runtime, arguments[2]));
 
     return jsi::Value::undefined();
   }
@@ -256,9 +260,9 @@ public:
           // cannot slip in between; the recording would otherwise wait,
           // unready (it reads no value while recording), until the next
           // change, and the view would show nothing until then.
-          auto it = info->props.find("recorder");
-          if (it != info->props.end() && it->second.isRecorder()) {
-            RNSkGraphiteProducer::applyUpdatesTo(it->second.getRecorder(),
+          auto it = info->props.find("recording");
+          if (it != info->props.end() && it->second.isRecording()) {
+            RNSkGraphiteProducer::applyUpdatesTo(it->second.getRecording(),
                                                  runtime, readerId, values);
           }
         });

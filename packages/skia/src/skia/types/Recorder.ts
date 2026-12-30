@@ -34,12 +34,13 @@ import type { AnimatedProps } from "../../renderer/processors/Animations/Animati
 import type { SkPicture } from "./Picture";
 
 export interface BaseRecorder {
-  saveGroup(props?: AnimatedProps<Pick<DrawingNodeProps, "zIndex">>): void;
+  /** Starts the display list of a node, nested in the one being recorded. */
+  beginList(props?: AnimatedProps<Pick<DrawingNodeProps, "zIndex">>): void;
   /**
-   * Closes the group of a node. Returns its handle for `retain()`, when the
-   * recorder keeps the nodes for the next recording.
+   * Ends the display list of a node. Returns its handle for `insert()`, when
+   * the recorder keeps the nodes for the next recording.
    */
-  restoreGroup(): number | void;
+  endList(): number | void;
   savePaint(props: AnimatedProps<PaintProps>, standalone: boolean): void;
   restorePaint(): void;
   restorePaintDeclaration(): void;
@@ -93,65 +94,72 @@ export interface BaseRecorder {
   drawAtlas(props: AnimatedProps<AtlasProps>): void;
 }
 
+/** What reads the shared values of the display list a canvas shows. */
+export interface SharedValueReader {
+  /**
+   * To pass to `SkiaViewApi.applyUpdates` with the shared values. It reads
+   * them for the display lists presented later too, for as long as `present()`
+   * returns no other reader.
+   */
+  readonly id: number;
+  /** In the order `SkiaViewApi.applyUpdates` expects them. */
+  readonly sharedValues: SharedValue<unknown>[];
+}
+
 /**
- * What the recordings of a canvas share: the current values of its shared
- * values, and its nodes. Native only.
+ * What a recorder produces: a tree of display lists, one per node, which
+ * nothing can change. Native only.
+ */
+export interface JSIDisplayList {
+  /**
+   * Plays the display list into a picture, on the calling thread, with the
+   * current values of its shared values, read here. On Reanimated 4 each read
+   * is a blocking round trip to the UI thread: this is for a display list that
+   * is not presented. Presenting it takes its shared values: this then throws
+   * until `SkiaViewApi.applyUpdates` has read them.
+   */
+  makePicture(): SkPicture;
+  /**
+   * Releases the wrapper's reference to the display list. One that a view
+   * shows stays alive until the view replaces it or is torn down.
+   */
+  dispose(): void;
+}
+
+/**
+ * What the recordings of a canvas share (the current values of its shared
+ * values, and its nodes), and what puts them on screen. Native only.
  */
 export interface JSICanvasStore {
+  /** Of the display list on screen; null when it reads no shared value. */
+  readonly reader: SharedValueReader | null;
+  /**
+   * Shows a display list, made by a recorder of this store, on a view, which
+   * owns it from here on. The next recorder can insert its nodes. The view
+   * draws it at once if the store has the value of every shared value it
+   * reads, and otherwise once `SkiaViewApi.applyUpdates` has read them.
+   *
+   * Returns a reader when the mapper must restart: start one for its shared
+   * values, or only stop the current one if there are none. Returns null when
+   * there is nothing to do. When it throws, nothing changed.
+   */
+  present(nativeId: number, list: JSIDisplayList): SharedValueReader | null;
+  /** Lets go of the nodes, the values and the shared values. */
   dispose(): void;
 }
 
 export interface JSIRecorder extends BaseRecorder {
   /**
-   * Adds nodes of earlier recordings as they were recorded: the first `count`
-   * handles, doubles, of the buffer. When some of them have to be recorded
-   * again, it adds none, sets their handles to 0 and returns false.
+   * Inserts nodes of the last display list as they were recorded: the first
+   * `count` handles, doubles, of the buffer. When some of them have to be
+   * recorded again, it inserts none, sets their handles to 0 and returns false.
    */
-  retain(handles: ArrayBuffer, count: number): boolean;
+  insert(handles: ArrayBuffer, count: number): boolean;
   /**
-   * To call once the view has the recording: the next one can retain its
-   * nodes. Nothing can be recorded after.
+   * Returns what was recorded. Recording read no shared value. Nothing can be
+   * recorded after.
    */
-  finish(): void;
-  /**
-   * Whether a reader (see `openReader()`) reads the shared values of the
-   * recording, and no other.
-   */
-  isReading(readerId: number): boolean;
-  /**
-   * Plays the recording into a picture, on the calling thread, with the
-   * current values of the shared values it still holds, read here. On
-   * Reanimated 4 each read is a blocking round trip to the UI thread: this
-   * is for a recording that no view and no mapper will update. Throws once
-   * `getSharedValues()` has taken the shared values and nothing has passed
-   * their values back through `SkiaViewApi.applyUpdates` yet.
-   */
-  makePicture(): SkPicture;
-  /**
-   * The shared values the recording reads, in the order
-   * `SkiaViewApi.applyUpdates` expects them. The recording hands them out
-   * once and lets go of them: recording a shared value after this throws.
-   * Recording read none of them (see `useCurrentValues()`). `known` are those
-   * of the last recording, for the nodes retained from it.
-   */
-  getSharedValues(known?: SharedValue<unknown>[]): SharedValue<unknown>[];
-  /**
-   * To call once everything is recorded. Whether the value store holds the
-   * value of every shared value of the recording, read for an earlier one,
-   * so that the view draws it at once. Otherwise the view does once
-   * `SkiaViewApi.applyUpdates` has read every one of them.
-   */
-  useCurrentValues(): boolean;
-  /**
-   * Registers the shared values of the recording, in the order of
-   * `getSharedValues()`, and returns the id to pass to
-   * `SkiaViewApi.applyUpdates` with them. It reads them for every recording
-   * of the value store, those that follow included.
-   */
-  openReader(): number;
-  /**
-   * Releases the wrapper's reference to the native recorder. A recording
-   * that a view owns stays alive until the view replaces it or is torn down.
-   */
+  finish(): JSIDisplayList;
+  /** Releases what an unfinished recorder holds. */
   dispose(): void;
 }

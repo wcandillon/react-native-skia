@@ -1,4 +1,4 @@
-// Everything that needs a complete Recorder lives here rather than in
+// Everything that needs a complete Recording lives here rather than in
 // RNSkGraphiteProducer.h (which the view headers include on their own).
 #include "RNSkGraphiteProducer.h"
 
@@ -11,8 +11,9 @@
 #include "RNDawnContext.h"
 #include "RNSkGraphiteTarget.h"
 #include "RNSkThreadPool.h"
+#include "api/recorder/Convertor.h"
 #include "api/recorder/DrawingCtx.h"
-#include "api/recorder/RNRecorder.h"
+#include "api/recorder/RNRecording.h"
 #include "rnsurface/FrameClock.h"
 #include "utils/RNSkLog.h"
 
@@ -70,15 +71,16 @@ RNSkGraphiteProducer::~RNSkGraphiteProducer() {
   pool.requestIdleTask();
 }
 
-void RNSkGraphiteProducer::drawContent(SkCanvas *canvas, Recorder *recorder,
+void RNSkGraphiteProducer::drawContent(SkCanvas *canvas,
+                                       const Recording *content,
                                        const sk_sp<SkPicture> &picture,
                                        float pixelDensity) {
   canvas->clear(SK_ColorTRANSPARENT);
   canvas->save();
   canvas->scale(pixelDensity, pixelDensity);
-  if (recorder != nullptr) {
+  if (content != nullptr) {
     DrawingCtx ctx(canvas);
-    recorder->play(&ctx);
+    content->play(&ctx);
   } else if (picture != nullptr) {
     canvas->drawPicture(picture);
   }
@@ -107,27 +109,28 @@ void RNSkGraphiteProducer::setTarget(
   }
 }
 
-void RNSkGraphiteProducer::setRecorder(std::shared_ptr<Recorder> recorder) {
+void RNSkGraphiteProducer::setRecording(
+    std::shared_ptr<const Recording> content) {
   sk_sp<SkPicture> picture;
-  if (recorder != nullptr && !recorder->isAnimated()) {
-    picture = recorder->makePicture();
-    recorder = nullptr;
+  if (content != nullptr && !content->isAnimated()) {
+    picture = content->makePicture();
+    content = nullptr;
   }
-  replaceContent(std::move(recorder), std::move(picture), /* dirty= */ true);
+  replaceContent(std::move(content), std::move(picture), /* dirty= */ true);
 }
 
 void RNSkGraphiteProducer::setPicture(sk_sp<SkPicture> picture) {
   replaceContent(nullptr, std::move(picture), /* dirty= */ true);
 }
 
-void RNSkGraphiteProducer::replaceContent(std::shared_ptr<Recorder> recorder,
-                                          sk_sp<SkPicture> picture,
-                                          bool dirty) {
-  std::shared_ptr<Recorder> retiredRecorder;
+void RNSkGraphiteProducer::replaceContent(
+    std::shared_ptr<const Recording> content, sk_sp<SkPicture> picture,
+    bool dirty) {
+  std::shared_ptr<const Recording> retiredContent;
   sk_sp<SkPicture> retiredPicture;
   {
     std::lock_guard<std::mutex> lock(_mutex);
-    retiredRecorder = std::exchange(_recorder, std::move(recorder));
+    retiredContent = std::exchange(_content, std::move(content));
     retiredPicture = std::exchange(_picture, std::move(picture));
     _dirty = dirty;
     if (dirty) {
@@ -153,13 +156,13 @@ bool RNSkGraphiteProducer::hasContentLocked() const {
   // its animated properties are unset, and replaying it would draw them wrong.
   // The view keeps showing the previous frame until the mapper has read them,
   // which schedules the frame that draws it (applyUpdates).
-  return (_recorder != nullptr && _recorder->isReady()) || _picture != nullptr;
+  return (_content != nullptr && _content->isReady()) || _picture != nullptr;
 }
 
 bool RNSkGraphiteProducer::applyUpdatesTo(
-    const std::shared_ptr<Recorder> &recorder, jsi::Runtime &runtime,
+    const std::shared_ptr<const Recording> &content, jsi::Runtime &runtime,
     double readerId, const jsi::Array &values) {
-  if (recorder == nullptr) {
+  if (content == nullptr) {
     return false;
   }
   // The values are published for the next replay to draw with, which the
@@ -168,7 +171,7 @@ bool RNSkGraphiteProducer::applyUpdatesTo(
   // reported here, once: an error escaping into the mapper would be fatal
   // and take the other mappers of that frame down with it.
   const auto [isKnown, error] =
-      recorder->readUpdates(runtime, readerId, values);
+      readUpdates(runtime, content->store(), readerId, values);
   if (error) {
     const auto message = "React Native Skia: a shared value could not be "
                          "read, its property stays as it was: " +
@@ -184,15 +187,15 @@ bool RNSkGraphiteProducer::applyUpdatesTo(
 
 bool RNSkGraphiteProducer::applyUpdates(jsi::Runtime &runtime, double readerId,
                                         const jsi::Array &values) {
-  std::shared_ptr<Recorder> recorder;
+  std::shared_ptr<const Recording> content;
   {
     std::lock_guard<std::mutex> lock(_mutex);
-    recorder = _recorder;
+    content = _content;
   }
-  // Outside the lock: a commit replacing the recorder must not wait for the
-  // read. Should it land while this runs, the values are for the new recorder
+  // Outside the lock: a commit replacing the recording must not wait for the
+  // read. Should it land while this runs, the values are for the new one
   // too: both read them from the value store of the canvas.
-  if (!applyUpdatesTo(recorder, runtime, readerId, values)) {
+  if (!applyUpdatesTo(content, runtime, readerId, values)) {
     return false;
   }
   std::lock_guard<std::mutex> lock(_mutex);
@@ -302,7 +305,7 @@ void RNSkGraphiteProducer::produce() {
   // measures against a frame of the display.
   const auto startedAt = rnsurface::frameClockNow();
   std::shared_ptr<RNSkGraphiteTarget> target;
-  std::shared_ptr<Recorder> recorder;
+  std::shared_ptr<const Recording> content;
   sk_sp<SkPicture> picture;
   {
     std::lock_guard<std::mutex> lock(_mutex);
@@ -311,13 +314,13 @@ void RNSkGraphiteProducer::produce() {
     // recording that has not read its values yet: nothing to replay until it
     // has (the read schedules the job), and the content stays dirty below.
     if (hasContentLocked()) {
-      recorder = _recorder;
+      content = _content;
       picture = _picture;
     }
     _dirty = false;
   }
   std::shared_ptr<RNSkGraphiteRecording> recording;
-  if (target && (recorder || picture)) {
+  if (target && (content || picture)) {
     SkCanvas *canvas = nullptr;
     // Without a GPU nothing records, and Skia.gpu says why.
     if (auto *context = DawnContext::tryGetInstance()) {
@@ -334,7 +337,7 @@ void RNSkGraphiteProducer::produce() {
     if (canvas != nullptr) {
       try {
         // The deferred canvas already draws in points.
-        drawContent(canvas, recorder.get(), picture, /* pixelDensity= */ 1.0f);
+        drawContent(canvas, content.get(), picture, /* pixelDensity= */ 1.0f);
       } catch (const std::exception &e) {
         RNSkLogger::logToConsole("Canvas: replaying the scene failed: %s",
                                  e.what());
@@ -385,16 +388,16 @@ void RNSkGraphiteProducer::produce() {
 }
 
 void RNSkGraphiteProducer::renderInto(SkCanvas *canvas, float pixelDensity) {
-  std::shared_ptr<Recorder> recorder;
+  std::shared_ptr<const Recording> content;
   sk_sp<SkPicture> picture;
   {
     std::lock_guard<std::mutex> lock(_mutex);
     if (hasContentLocked()) {
-      recorder = _recorder;
+      content = _content;
       picture = _picture;
     }
   }
-  drawContent(canvas, recorder.get(), picture, pixelDensity);
+  drawContent(canvas, content.get(), picture, pixelDensity);
 }
 
 } // namespace RNSkia

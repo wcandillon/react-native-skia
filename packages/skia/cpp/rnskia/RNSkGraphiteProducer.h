@@ -18,12 +18,12 @@ namespace RNSkia {
 
 namespace jsi = facebook::jsi;
 
-class Recorder;
+class Recording;
 class RNSkGraphiteRecording;
 class RNSkGraphiteTarget;
 
 /**
- * Records the declarative content of a view (a Recorder handed over by
+ * Records the declarative content of a view (a Recording handed over by
  * <Canvas>, or a picture) into Graphite recordings, on the render thread
  * pool.
  *
@@ -41,7 +41,7 @@ class RNSkGraphiteTarget;
  * value store of the canvas, which its recordings share. A recording whose
  * shared values were all read for an earlier one is replayed at once. One
  * that reads a new shared value is not before the mapper has read it
- * (Recorder::isReady): the view keeps showing its previous frame until then,
+ * (Recording::isReady): the view keeps showing its previous frame until then,
  * one UI frame at most, rather than a frame with unset properties.
  *
  * Pacing: the view's frame scheduler (rnsurface::FrameScheduler) lives here,
@@ -78,15 +78,15 @@ public:
   void setTarget(std::shared_ptr<RNSkGraphiteTarget> target);
 
   /**
-   Takes ownership of the recorder (or releases it with nullptr). A recording
+   Shares ownership of the recording (or releases it with nullptr). One
    without shared values is played once into a picture: nothing will ever
    update it, and drawing a picture is cheaper than replaying commands. The
-   recorder is owned here rather than by a JS wrapper: its commands hold
+   recording is owned here rather than by a JS wrapper: its commands hold
    every native resource the canvas draws (images, pictures, paths), and
    tying their lifetime to the garbage collector of a runtime that rarely
    allocates (the UI runtime) kept them resident long after unmount.
    */
-  void setRecorder(std::shared_ptr<Recorder> recorder);
+  void setRecording(std::shared_ptr<const Recording> content);
 
   /** Content from the static container: a picture to replay. */
   void setPicture(sk_sp<SkPicture> picture);
@@ -103,8 +103,8 @@ public:
 
   /**
    Reads the shared values on the calling runtime into the value store of
-   the recorder and schedules a frame. Returns false when there is no
-   recorder, or its store does not know the reader (a stale mapper, see
+   the recording and schedules a frame. Returns false when there is no
+   recording, or its store does not know the reader (a stale mapper, see
    ValueStore::openReader).
    */
   bool applyUpdates(jsi::Runtime &runtime, double readerId,
@@ -114,7 +114,7 @@ public:
    Same as applyUpdates(), for a recording that no view owns yet (one queued
    in the view registry until its view registers).
    */
-  static bool applyUpdatesTo(const std::shared_ptr<Recorder> &recorder,
+  static bool applyUpdatesTo(const std::shared_ptr<const Recording> &content,
                              jsi::Runtime &runtime, double readerId,
                              const jsi::Array &values);
 
@@ -181,23 +181,23 @@ public:
 
 private:
   /**
-   Replays declarative content, a recorder if there is one, else a picture,
+   Replays declarative content, a recording if there is one, else a picture,
    into a canvas: clears it and applies the density.
    */
-  static void drawContent(SkCanvas *canvas, Recorder *recorder,
+  static void drawContent(SkCanvas *canvas, const Recording *content,
                           const sk_sp<SkPicture> &picture, float pixelDensity);
 
   /**
    Swaps the content under the lock and releases the previous one outside of
    it: a pool thread still replaying it keeps it alive until it is done, and
    the last owner, whichever thread that is, releases its resources. Pending
-   writes go away with their recorder.
+   writes go away with their recording.
    */
-  void replaceContent(std::shared_ptr<Recorder> recorder,
+  void replaceContent(std::shared_ptr<const Recording> content,
                       sk_sp<SkPicture> picture, bool dirty);
   /**
-   Whether there is something to replay: a picture, or a recorder that has
-   read its shared values (see Recorder::isReady). Under the lock.
+   Whether there is something to replay: a picture, or a recording that has
+   read its shared values (see Recording::isReady). Under the lock.
    */
   bool hasContentLocked() const;
   /**
@@ -223,7 +223,7 @@ private:
   // Content and scheduling state.
   std::mutex _mutex;
   std::shared_ptr<RNSkGraphiteTarget> _target;
-  std::shared_ptr<Recorder> _recorder;
+  std::shared_ptr<const Recording> _content;
   sk_sp<SkPicture> _picture;
   bool _dirty = false;
   // When the view's jobs start and its frames go to the window (see the

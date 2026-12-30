@@ -299,7 +299,7 @@ public:
   /**
    * Whether the z-index of a child group is animated. The children are then
    * ordered at each replay; otherwise they were when the group was recorded
-   * (see Recording::popGroup).
+   * (see RecordingBuilder::popGroup).
    */
   bool ordersAtReplay = false;
 

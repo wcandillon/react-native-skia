@@ -118,7 +118,7 @@ export interface ISkiaViewApi {
    * the view and schedules a redraw. Native only; called from a worklet on
    * every frame. Until the view registers, the recording is queued for it and
    * kept current all the same. `readerId` and the order of the values are
-   * those of `JSIRecorder.openReader()`; ignored for another value store.
+   * those of the `SharedValueReader` of the canvas; ignored for another value store.
    */
   applyUpdates: (
     nativeId: number,
