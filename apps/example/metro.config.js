@@ -39,6 +39,23 @@ function resolveThree(moduleName) {
   return null;
 }
 
+// In a build that reports to Rétine, the examples get the Canvas of
+// src/monitoring, which observes the one of React Native Skia.
+const srcPath = path.resolve(__dirname, "src") + path.sep;
+const monitoringPath = path.resolve(__dirname, "src/monitoring") + path.sep;
+function resolveMonitoredSkia({ originModulePath }, moduleName, platform) {
+  if (
+    process.env.RETINE_PROJECT_ID &&
+    platform !== "web" &&
+    moduleName === "react-native-skia" &&
+    originModulePath.startsWith(srcPath) &&
+    !originModulePath.startsWith(monitoringPath)
+  ) {
+    return { filePath: monitoringPath + "skia.ts", type: "sourceFile" };
+  }
+  return null;
+}
+
 const baseConfig = makeMetroConfig({
   transformer: {
     getTransformOptions: async () => ({
@@ -68,6 +85,7 @@ const metroConfig = {
     ],
     resolveRequest: (context, moduleName, platform) =>
       resolveThree(moduleName) ??
+      resolveMonitoredSkia(context, moduleName, platform) ??
       baseResolveRequest(context, moduleName, platform),
   },
 };
