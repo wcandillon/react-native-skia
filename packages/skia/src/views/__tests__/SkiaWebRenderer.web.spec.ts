@@ -42,7 +42,7 @@ describe("WebGLRenderer", () => {
 
   it("throws a SkiaSurfaceUnavailableError without a WebGL context", () => {
     const { CanvasKitMock } = installCanvasKit();
-    CanvasKitMock.GetWebGLContext.mockImplementationOnce(() => 0);
+    CanvasKitMock.GetWebGLContext.mockImplementation(() => 0);
     const error = construct(document.createElement("canvas"));
     expect(error).toBeInstanceOf(SkiaSurfaceUnavailableError);
     expect((error as SkiaSurfaceUnavailableError).context).toBe("webgl");

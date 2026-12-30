@@ -233,7 +233,9 @@ export const createCanvasKitMock = () => {
     // handle, lost or not (#3976), so the "Could not create a WebGL context"
     // guard never fires for a lost context.
     GetWebGLContext: jest.fn((canvas: MockOffscreenCanvas) => {
-      canvas.getContext("webgl2");
+      if (!canvas.getContext("webgl2")) {
+        return 0;
+      }
       const handle = nextHandle++;
       registry.set(handle, canvas);
       return handle;
