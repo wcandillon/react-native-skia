@@ -6230,6 +6230,25 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@retine/react-native@npm:0.8.2":
+  version: 0.8.2
+  resolution: "@retine/react-native@npm:0.8.2"
+  dependencies:
+    "@retine/sdk": 0.8.2
+  peerDependencies:
+    react: ">=18"
+    react-native: ">=0.79"
+  checksum: 36a8211a00e1465a32794bcc79b561997456b262f38dc17b5346d664624d5210c51835e02111eda954de3eebfb81f4eae8a5f3f66c1b1c57f9dc080a45f37228
+  languageName: node
+  linkType: hard
+
+"@retine/sdk@npm:0.8.2":
+  version: 0.8.2
+  resolution: "@retine/sdk@npm:0.8.2"
+  checksum: 4716659d6b40d9578cf756dd395a12742c4bfbac61a6f7a4d809d385bec6084fb56dc895af7f2f6b9bc94ad9448f077fbdf04f4f1f0c2e64718d9a68faa28867
+  languageName: node
+  linkType: hard
+
 "@rnx-kit/metro-config@npm:^2.0.0":
   version: 2.2.6
   resolution: "@rnx-kit/metro-config@npm:2.2.6"
@@ -11868,6 +11887,8 @@ __metadata:
     "@react-navigation/native": ^7.5.2
     "@react-navigation/native-stack": ^7.21.1
     "@react-navigation/stack": 7.12.2
+    "@retine/react-native": 0.8.2
+    "@retine/sdk": 0.8.2
     "@rnx-kit/metro-config": ^2.0.0
     "@testing-library/react-native": ^13.1.0
     "@types/jest": ^29.5.13

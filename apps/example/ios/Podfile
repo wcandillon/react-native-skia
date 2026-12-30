@@ -47,8 +47,11 @@ end
 # display link at 60 Hz on iPhone, so a ProMotion iPhone would never show the
 # canvases above 60 fps (see the docs, "High refresh rate displays").
 opt_in_promotion = ->(_installer) do
-  plist_path = "#{ws_dir}/node_modules/.generated/ios/Info.plist"
-  return unless File.exist?(plist_path)
+  # Generated in the node_modules closest to the app: apps/example/node_modules
+  # when it exists, the one of the workspace root otherwise.
+  modules_dir = Pathname.new(__dir__).ascend.map { |dir| dir + 'node_modules' }.find(&:directory?)
+  plist_path = "#{modules_dir}/.generated/ios/Info.plist"
+  raise "#{plist_path} is missing: iOS would cap the canvases at 60 fps" unless File.exist?(plist_path)
 
   info = Xcodeproj::Plist.read_from_path(plist_path)
   info['CADisableMinimumFrameDurationOnPhone'] = true

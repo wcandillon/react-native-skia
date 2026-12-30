@@ -10,11 +10,9 @@
   </picture>
 </div>
 
-React Native Skia bring Skia, the rendering engine behind Google Chrome to React Native to React Native.
+React Native Skia brings Skia, the rendering engine behind Google Chrome, to React Native.
 
-We use Graphite, Skia’s new GPU backend built on WebGPU (Dawn). It plugs directly into [React Native WebGPU](https://wcandillon.dev/article/hello-graphite-webgpu), so 2D drawings, 3D scenes, and machine learning models share the same GPU device and the same canvas, at zero cost. The result is a unified GPU runtime for React Native.  See [Documentation](https://wcandillon.github.io/react-native-skia/).
-
-React Native Skia has been downloaded more than 60 millions times on npm. And today, it powers the user-experiences of some of the top apps on the App Store and Google Play, including several that have won awards from Apple, Google, and Expo.
+We use Graphite, Skia’s new GPU backend built on WebGPU (Dawn). It plugs directly into [React Native WebGPU](https://wcandillon.dev/article/hello-graphite-webgpu), so 2D drawings, 3D scenes, and machine learning models share the same GPU device and the same canvas, at zero cost. The result is a unified GPU runtime for React Native. See the [documentation](https://wcandillon.github.io/react-native-skia/).
 
 ## Platinum Sponsors
 
@@ -31,6 +29,14 @@ React Native Skia has been downloaded more than 60 millions times on npm. And to
     <img width="80" height="80" alt="Hark" src="https://firebasestorage.googleapis.com/v0/b/start-react-native.appspot.com/o/hark.png?alt=media&token=936e04d3-2cdb-4350-bbc6-13c99bc135f3" />
   </a>
 </div>
+
+## Monitoring & Debugging
+
+[Rétine](https://retine.dev) is a GPU monitoring tool and agentic debugger I created to help me fix bugs in my own GPU user experiences, and to help catch bugs in React Native WebGPU and React Native Skia.
+The Rétine SDK is built for React Native and can monitor crashes and performance hotspots in production.
+It is enabled by default in release builds of `apps/example`.
+
+You can read more about it in this [blog post](https://wcandillon.dev/articles/know-your-gpu-fleet).
 
 ## Getting Started
 

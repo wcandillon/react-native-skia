@@ -188,12 +188,14 @@ For example, a 1024 × 1024 target takes 4 MiB per buffer in `rgba8unorm` or `rg
 This is the size of one tightly packed color buffer. It excludes padding, additional swap chain buffers, temporary surfaces and shared resources.
 For cache usage across canvases, see `Skia.getGPUMemory()`.
 
+To compare these statistics across your users' devices, see [Debugging & Monitoring](/docs/getting-started/debugging-and-monitoring).
+
 ## High refresh rate displays
 
 The view presents at the rate of the display it is on, 120 Hz on a ProMotion iPhone or iPad.
 Reanimated values and worklets run at the display's rate, so a canvas animated with them shows every frame the display can.
 
-An app created from an Expo or React Native template before React Native 0.82 may still carry iOS's 60 Hz cap for iPhone: [Reanimated's performance guide](https://docs.swmansion.com/react-native-reanimated/docs/guides/performance/#-enable-120-fps) covers the `Info.plist` opt-in.
+An app created from an Expo or React Native template before React Native 0.82 may still carry iOS's 60 Hz cap for iPhone: [Reanimated's performance guide](https://docs.swmansion.com/react-native-reanimated/docs/guides/performance/#-enable-120-fps) covers the `Info.plist` opt-in, `CADisableMinimumFrameDurationOnPhone`.
 
 On Android, the canvas asks for the display's highest refresh rate while it animates, and lets the rate drop again once the animation stops: from Android 11 on a `SurfaceView`, from Android 12 on a `TextureView`.
 On a `TextureView`, a refresh rate the app sets on the window (`preferredRefreshRate` or `preferredDisplayModeId`) takes precedence.
