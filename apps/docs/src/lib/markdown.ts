@@ -30,6 +30,8 @@ const cleanProse = (text: string, page: Page) =>
       (_, before: string, src: string) =>
         `${before}${siteUrl}${src.startsWith(`${basePath}/`) ? src.slice(basePath.length) : src}`
     )
+    // A button that copies a prompt is the prompt.
+    .replace(/<CopyPrompt\s+prompt="([^"]*)"\s*\/>/g, "> $1")
     // A video is what its label says.
     .replace(
       /<LoopVideo[^>]*?\slabel="([^"]*)"[^>]*>\s*([\s\S]*?)\s*<\/LoopVideo>/g,

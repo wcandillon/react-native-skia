@@ -12,7 +12,11 @@ You can read more about it in this [blog post](https://wcandillon.dev/articles/k
 
 ## Set up
 
-Create a project on [retine.dev](https://retine.dev), then add the SDK to your app. It adds no native code.
+Your coding agent can do the whole setup, from creating the project to checking that the reports arrive. Run this prompt in your app's repository:
+
+<CopyPrompt prompt="Set up Rétine in this app with the 'React Native Skia setup prompt' of https://wcandillon.github.io/retine.dev/docs/getting-started/index.md" />
+
+To do it yourself, create a project on [retine.dev](https://retine.dev), then add the SDK to your app. It adds no native code.
 
 ```sh
 npm install @retine/sdk @retine/react-native
@@ -52,7 +56,7 @@ export const Chart = () => {
 
 The errors of the GPU device come from [`Skia.getGPUErrors()`](/docs/webgpu#errors): pass the new ones to `retine.captureError()`, as [the example app does](https://github.com/wcandillon/react-native-skia/blob/main/apps/example/src/monitoring/retine.ts).
 
-The [React Native guide of Rétine](https://wcandillon.github.io/retine.dev/docs/react-native/) covers the rest, including a prompt to have a coding agent do this setup and [what is collected](https://wcandillon.github.io/retine.dev/docs/what-is-collected/).
+The [React Native guide of Rétine](https://wcandillon.github.io/retine.dev/docs/react-native/) covers the rest, including [what is collected](https://wcandillon.github.io/retine.dev/docs/what-is-collected/).
 
 ## Examples
 
