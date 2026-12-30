@@ -20,11 +20,11 @@ In the example below, we monitored a crash reported by Rétine that an agent was
 </LoopVideo>
 
 Rétine also measures how smoothly each example runs on each GPU.
-Below, the Breathe example runs at 117 fps on a Galaxy S25 Edge but only at 33 fps on a Nokia 6.2, and an agent looks for the reason.
+Below, it showed that our examples stopped at 60 fps on an iPhone 14 Pro, whose screen runs at 120 Hz, and an agent looked for the reason.
 
 <LoopVideo
-  name="breathe-slow"
-  label="The Performance page of Rétine opens the frame intervals by GPU configuration: the slowest is the Adreno 509 of a Nokia 6.2. An agent finds that Breathe blurs six circles on every frame, and draws the blurred circle once into a texture instead. Two phones then play Breathe side by side, at 33 and at 60 frames per second"
+  name="severance-120fps"
+  label="The Performance page of Rétine opens the frame intervals by GPU configuration: half of the examples take 16.7 ms on the Apple A16 of an iPhone 14 Pro. An agent finds that Info.plist lacks the key CADisableMinimumFrameDurationOnPhone, and fixes the Podfile that writes it. Two phones then play the Severance example side by side at half speed, at 60 and at 120 frames per second"
 >
-  A slow demo, fixed. The timings before the fix are measured, the ones after it are illustrative
+  From 60 to 120 fps on an iPhone 14 Pro, measured before and after the fix
 </LoopVideo>
