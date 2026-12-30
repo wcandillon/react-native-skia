@@ -18,7 +18,7 @@ import type {
 } from "../types";
 
 import type { WebContext } from "./Host";
-import { Host, HostObject } from "./Host";
+import { Host, HostObject, toBlendMode } from "./Host";
 import { JsiSkImageFilter } from "./JsiSkImageFilter";
 import { JsiSkMatrix } from "./JsiSkMatrix";
 import { JsiSkRect } from "./JsiSkRect";
@@ -285,7 +285,7 @@ export class JsiSkImageFilterFactory
     this.begin();
     return this.filter(
       this.m._sk_image_filter_blend_rn(
-        mode,
+        toBlendMode(mode),
         HostObject.fromValue(background),
         HostObject.fromValueOrNull(foreground),
         this.crop(cropRect)

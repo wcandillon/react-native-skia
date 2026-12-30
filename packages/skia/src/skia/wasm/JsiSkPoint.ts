@@ -11,4 +11,8 @@ export class JsiSkPoint extends BaseHostObject<"Point"> implements SkPoint {
   ) {
     super(ctx, "Point");
   }
+
+  equals(other: JsiSkPoint): boolean {
+    return this.x === other.x && this.y === other.y;
+  }
 }

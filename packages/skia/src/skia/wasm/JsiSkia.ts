@@ -1,10 +1,11 @@
 import type { Skia as SkiaWasm } from "skia-wasm";
 
 import type {
-  JsiRecorder,
+  JSIRecorder,
+  JSICanvasStore,
   ShapeBlobOptions,
   SkContourMeasureIter,
-  SkGpuLostInfo,
+  SkGPULostInfo,
   Skia,
   SkPath,
   SkRect,
@@ -112,15 +113,19 @@ export const JsiSkApi = (sk: SkiaWasm): Skia => {
     ParagraphBuilder: new JsiSkParagraphBuilderFactory(ctx),
     Skottie: new JsiSkottieFactory(ctx),
     // The web records with the JS recorder (sksg/Recorder).
-    Recorder: () => throwNotImplementedOnRNWeb<JsiRecorder>(),
+    CanvasStore: () => throwNotImplementedOnRNWeb<JSICanvasStore>(),
+    Recorder: () => throwNotImplementedOnRNWeb<JSIRecorder>(),
     // Graphite keeps its caches within its own budget.
-    purgeGpuResources: () => {},
-    setGpuBudgets: () => {},
-    getGpuMemory: () => ({
+    purgeGPUResources: () => {},
+    setGPUBudgets: () => {},
+    getGPUMemory: () => ({
       context: { bytes: 0, budget: 0 },
       recorders: { bytes: 0, budget: 0 },
       imageCache: { bytes: 0, budget: 0 },
     }),
+    // No GPU error is collected on the web.
+    getGPUErrors: () => [],
+    getGPUCapabilities: () => null,
     getNativeDevice: () => {
       throw new Error(
         "On the web, Skia draws with the GPUDevice given to LoadSkiaWeb()."
@@ -133,10 +138,11 @@ export const JsiSkApi = (sk: SkiaWasm): Skia => {
       architecture: sk?.device?.adapterInfo?.architecture ?? "",
       device: sk?.device?.adapterInfo?.device ?? "",
       description: sk?.device?.adapterInfo?.description ?? "",
+      isFallbackAdapter: sk?.device?.adapterInfo?.isFallbackAdapter ?? false,
       featureLevel: "",
       error: null,
       lost: (sk?.device?.lost ?? new Promise<never>(() => {})).then(
-        (info): SkGpuLostInfo => ({
+        (info): SkGPULostInfo => ({
           reason: info.reason ?? "unknown",
           message: info.message,
         })

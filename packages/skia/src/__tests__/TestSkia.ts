@@ -9,11 +9,19 @@ export const WASM = process.env.SKIA_BACKEND === "wasm";
 
 export const loadTestSkia = async (): Promise<Skia> => {
   if (WASM) {
-    const { loadSkiaOnNode } = require("./LoadSkiaNode");
-    await loadSkiaOnNode();
-    require("./TestImages").installTestEncoder();
-    const { JsiSkApi } = require("../skia/wasm");
-    return JsiSkApi(global.SkiaWasm);
+    try {
+      const { loadSkiaOnNode } = require("./LoadSkiaNode");
+      await loadSkiaOnNode();
+      require("./TestImages").installTestEncoder();
+      const { JsiSkApi } = require("../skia/wasm");
+      return JsiSkApi(global.SkiaWasm);
+    } catch (e) {
+      // jest prints the type errors ts-jest throws from a hook as an empty
+      // message: an error of our own keeps them readable.
+      throw new Error(
+        `Could not load skia-wasm: ${e instanceof Error ? e.message : e}`
+      );
+    }
   }
   const { LoadSkiaWeb } = require("../web/LoadSkiaWeb");
   await LoadSkiaWeb();

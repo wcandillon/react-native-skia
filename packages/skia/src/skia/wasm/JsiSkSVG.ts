@@ -3,7 +3,7 @@ import type { SkSVG } from "../types";
 import type { WebContext } from "./Host";
 import { HostObject, RefHostObject } from "./Host";
 
-/** An SkSVGDOM, which drawSvg() draws. */
+/** An SkSVGDOM, which drawSVG() draws. */
 export class JsiSkSVG extends RefHostObject<"SVG"> implements SkSVG {
   constructor(ctx: WebContext, pointer: number) {
     super(ctx, pointer, "SVG");

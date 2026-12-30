@@ -604,7 +604,7 @@ export class JsiSkCanvas extends HostObject<"Canvas"> implements SkCanvas {
     (blob as JsiSkShapeBlob).drawOn(this.c, HostObject.fromValueOrNull(paint));
   }
 
-  drawSvg(svg: SkSVG, width?: number, height?: number) {
+  drawSVG(svg: SkSVG, width?: number, height?: number) {
     // Without both sizes, the SVG takes the size of the canvas, as on native.
     const sized = width !== undefined && height !== undefined;
     this.m._sk_canvas_draw_svg(
