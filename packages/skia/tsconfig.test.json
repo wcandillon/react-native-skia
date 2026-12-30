@@ -2,6 +2,13 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "jsx": "react",
-    "noImplicitAny": false
+    "noImplicitAny": false,
+    // ts-jest compiles to CommonJS and resolves modules as Node 10 does,
+    // without the "exports" of skia-wasm's package.json.
+    "paths": {
+      "skia-wasm/skia-wasm.js": [
+        "../../node_modules/skia-wasm/dist/lib/skia-wasm.d.ts"
+      ]
+    }
   }
 }
