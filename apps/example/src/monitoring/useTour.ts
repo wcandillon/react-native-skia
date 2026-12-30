@@ -15,6 +15,8 @@ interface Stop {
 }
 
 const port = process.env.RETINE_TOUR_PORT;
+// An iPhone reaches the Mac by its address, not as localhost.
+const host = process.env.RETINE_TOUR_HOST || "localhost";
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Seconds a screen gets to load before its canvases are first read. */
@@ -37,7 +39,7 @@ const focusedRoutes = () => {
 
 /** Opens the screen monitoring/tour.mjs asks for, then reports and says so. */
 const visit = async () => {
-  const url = `http://localhost:${port}`;
+  const url = `http://${host}:${port}`;
   const stop: Stop = await (await fetch(`${url}/next`)).json();
   if (stop.crash) {
     retine?.captureError(stop.crash, { source: "system log" });

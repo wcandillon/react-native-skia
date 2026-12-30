@@ -19,6 +19,8 @@ const { values: args } = parseArgs({
     // on Android it is forwarded, so that several phones can run at once.
     port: { type: "string", default: "4260" },
     "app-port": { type: "string", default: "4260" },
+    // The address to listen on: for an iPhone, the RETINE_TOUR_HOST of its bundle.
+    host: { type: "string", default: "127.0.0.1" },
     seconds: { type: "string", default: "8" },
     screens: { type: "string" },
     label: { type: "string", default: "local" },
@@ -38,7 +40,9 @@ mkdirSync(out, { recursive: true });
 const port = Number(args.port);
 const seconds = Number(args.seconds);
 if (!device) {
-  throw new Error("--device is required: an adb serial or a simulator UDID");
+  throw new Error(
+    "--device is required: an adb serial, or the UDID of a simulator or iPhone"
+  );
 }
 
 // The screens that need a person, another app or the web are left out.
@@ -155,7 +159,38 @@ const ios = {
   screenshot: (file) => simctl("io", device, "screenshot", file),
   crash: async () => ({ reason: "", log: "" }),
 };
-const target = platform === "android" ? android : ios;
+const devicectl = (...rest) => run("xcrun", "devicectl", "device", ...rest);
+const iphone = {
+  start: async () => {},
+  async launch() {
+    const lock = await devicectl("info", "lockState", "--device", device);
+    if (!lock.includes("passcodeRequired: false")) {
+      throw new Error(`${device} is locked, or not connected`);
+    }
+    const launch = `xcrun devicectl device process launch --device ${device} ${app}`;
+    const answer = await sh(`${launch} 2>&1; true`);
+    if (!answer.includes("Launched application")) {
+      throw new Error(answer);
+    }
+  },
+  // devicectl lists processes by path, and ends them by pid.
+  async pid() {
+    const list = await devicectl("info", "processes", "--device", device);
+    return list.match(/(\d+)\s+\S*\.app\/ReactTestApp\s/)?.[1];
+  },
+  alive: async () => (await iphone.pid()) !== undefined,
+  async stop() {
+    const pid = await iphone.pid();
+    if (pid) {
+      await devicectl("process", "terminate", "--device", device, "--pid", pid);
+    }
+  },
+  touch: async () => {},
+  // devicectl has no screenshots.
+  screenshot: async () => {},
+  crash: async () => ({ reason: "", log: "" }),
+};
+const target = { android, ios, iphone }[platform];
 
 const relay = async ({ method, headers }, body, response) => {
   const forwarded = Object.fromEntries(
@@ -207,7 +242,7 @@ const server = createServer(async (request, response) => {
     response.end("{}");
     onDone(body.length ? JSON.parse(body.toString()) : {});
   }
-}).listen(port, "127.0.0.1");
+}).listen(port, args.host);
 
 /** Resolves to what the app sent, or to null when it died or went quiet. */
 const visit = async (next) => {

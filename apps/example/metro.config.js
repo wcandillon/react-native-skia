@@ -39,13 +39,13 @@ function resolveThree(moduleName) {
   return null;
 }
 
-// In a build that reports to Rétine, the examples get the Canvas of
-// src/monitoring, which observes the one of React Native Skia.
+// The examples get the Canvas of src/monitoring, which observes the one of React
+// Native Skia in the builds that report to Rétine (see src/monitoring/retine.ts).
 const srcPath = path.resolve(__dirname, "src") + path.sep;
 const monitoringPath = path.resolve(__dirname, "src/monitoring") + path.sep;
 function resolveMonitoredSkia({ originModulePath }, moduleName, platform) {
   if (
-    process.env.RETINE_PROJECT_ID &&
+    process.env.CI !== "true" &&
     platform !== "web" &&
     moduleName === "react-native-skia" &&
     originModulePath.startsWith(srcPath) &&
