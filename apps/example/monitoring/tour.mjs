@@ -81,10 +81,16 @@ const simctl = (...rest) => run("xcrun", "simctl", ...rest);
 const android = {
   async start() {
     await adb("reverse", `tcp:${args["app-port"]}`, `tcp:${port}`);
-    this.size = (await adb("shell", "wm", "size"))
-      .match(/(\d+)x(\d+)\s*$/)
-      ?.slice(1)
-      .map(Number) ?? [1080, 1920];
+    const scale = await adb(
+      "shell",
+      "settings get global transition_animation_scale"
+    );
+    if (Number(scale) === 0) {
+      console.error(
+        `${device} has its animations off: Reanimated skips them, so the ` +
+          "examples it drives stay still"
+      );
+    }
   },
   async launch() {
     // Behind the lock screen a canvas has no window and presents nothing.
@@ -108,7 +114,11 @@ const android = {
   stop: () => adb("shell", "am", "force-stop", app),
   // Up and down in the middle of the screen, for the examples that follow a finger.
   async touch(until) {
-    const [w, h] = this.size;
+    // As the screen is held: `wm size` stays the one in portrait.
+    const [w, h] = (await adb("shell", "dumpsys", "window", "displays"))
+      .match(/cur=(\d+)x(\d+)/)
+      ?.slice(1)
+      .map(Number) ?? [1080, 1920];
     const [x, a, b] = [w / 2, h * 0.6, h * 0.4].map(Math.round);
     for (let up = true; Date.now() < until; up = !up) {
       await adb("shell", "input", "swipe", x, up ? a : b, x, up ? b : a, "400");
@@ -229,7 +239,10 @@ const visit = async (next) => {
       return { status: "crashed" };
     }
   }
-  return result ? { status: "ok", ...result } : { status: "hung" };
+  if (!result) {
+    return { status: "hung" };
+  }
+  return { status: result.opened === false ? "not opened" : "ok", ...result };
 };
 
 /** Frames per second, and milliseconds per recording, over the measured part. */

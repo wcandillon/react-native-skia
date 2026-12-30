@@ -34,6 +34,9 @@ node monitoring/tour.mjs --device <adb serial> --label pixel8
 node monitoring/tour.mjs --platform ios --app <bundle id> --device <simulator UDID>
 ```
 
+Turn the animations of the phone on first: Reanimated skips them when the system
+has them off, and the examples it drives stay still.
+
 `--screens Breathe,API/Shapes` picks screens, `--seconds` how long each one
 stays open. To run two Android devices at once, give each its own `--port`.
 `--screenshots` saves a screenshot of each screen instead of touching it. Leave
