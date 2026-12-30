@@ -1,0 +1,30 @@
+---
+title: Debugging & Monitoring
+description: Agentic debugging in dev. GPU monitoring in prod.
+slug: /getting-started/debugging-and-monitoring
+---
+
+[retine.dev](https://retine.dev) is a GPU monitoring and agentic debugger I created to help me fix bugs in my own GPU user-experiences.
+The Rétine SDK is built for React Native WebGPU & Skia, in production it can monitor crashes and performance hotspots.
+The SDK is currently enabled by default in `apps/example`.
+
+You can read more about it in this [blog post](https://wcandillon.dev/articles/know-your-gpu-fleet).
+
+In the example below, we monitored a crash reported by Rétine that an agent was quickly able to fix.
+
+<LoopVideo
+  name="adreno-crash"
+  label="The Rétine dashboard shows a crash of the Path Effects example in the Adreno Vulkan driver, in vkCreateFramebuffer. The report is handed to an agent. It finds that Dawn creates the window without a flag that MSAARenderToSingleSampled needs, and stops requesting this feature on Android. The example then draws instead of crashing, and the issue is resolved with a note"
+>
+  From a crash in the Adreno driver to its fix, [#4177](https://github.com/wcandillon/react-native-skia/pull/4177)
+</LoopVideo>
+
+Rétine also measures how smoothly each example runs on each GPU.
+Below, the Breathe example runs at 117 fps on a Galaxy S25 Edge but only at 33 fps on a Nokia 6.2, and an agent looks for the reason.
+
+<LoopVideo
+  name="breathe-slow"
+  label="The Performance page of Rétine opens the frame intervals by GPU configuration: the slowest is the Adreno 509 of a Nokia 6.2. An agent finds that Breathe blurs six circles on every frame, and draws the blurred circle once into a texture instead. Two phones then play Breathe side by side, at 33 and at 60 frames per second"
+>
+  A slow demo, fixed. The timings before the fix are measured, the ones after it are illustrative
+</LoopVideo>
