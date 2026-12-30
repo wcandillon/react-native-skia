@@ -36,6 +36,11 @@ node monitoring/tour.mjs --platform ios --app <bundle id> --device <simulator UD
 
 `--screens Breathe,API/Shapes` picks screens, `--seconds` how long each one
 stays open. To run two Android devices at once, give each its own `--port`.
+`--screenshots` saves a screenshot of each screen instead of touching it. Leave
+`--relay` out for that pass: a canvas can report good frame times and still
+draw the wrong thing. `--note` is put before the crashes reported, for a build
+made to reproduce a bug.
+
 For a phone without network, bundle with
 `RETINE_ENDPOINT=http://localhost:4260/ingest` and pass the real endpoint as
 `--relay`: the reports then travel over USB and the script forwards them.

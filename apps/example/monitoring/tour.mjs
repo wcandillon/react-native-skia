@@ -25,6 +25,8 @@ const { values: args } = parseArgs({
     // Where to forward the reports of an app bundled with
     // RETINE_ENDPOINT=http://localhost:4260/ingest, for a phone without network.
     relay: { type: "string" },
+    // Put before the crashes reported, to tell a build made to reproduce one.
+    note: { type: "string", default: "" },
     // Take a screenshot of each screen instead of touching it. Without --relay
     // nothing is reported, so that it does not weigh on the timings.
     screenshots: { type: "boolean", default: false },
@@ -277,7 +279,7 @@ for (const screen of screens) {
     // The next launch reports a crash: this one is gone. An app that went quiet
     // stays out of the project, the phone or this script can be the reason.
     if (result.status === "crashed") {
-      crash = `Crash on ${screen}${reason ? `: ${reason}` : ""}`;
+      crash = `${args.note}Crash on ${screen}${reason ? `: ${reason}` : ""}`;
     }
     writeFileSync(
       join(out, `${args.label}-${screen.replace("/", "-")}.log`),
