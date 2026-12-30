@@ -33,7 +33,7 @@ We use Graphite, Skia’s new GPU backend built on WebGPU (Dawn). It plugs direc
 ## Monitoring & Debugging
 
 [Rétine](https://retine.dev) is a GPU monitoring tool and agentic debugger I created to help me fix bugs in my own GPU user experiences, and to help catch bugs in React Native WebGPU and React Native Skia.
-The Rétine SDK is built for React Native and can monitor crashes and performance hotspots in production.
+The Rétine SDK is built for React Native and monitors GPU errors, lost devices, and performance hotspots in production.
 It is enabled by default in release builds of `apps/example`.
 
 You can read more about it in this [blog post](https://wcandillon.dev/articles/know-your-gpu-fleet).
