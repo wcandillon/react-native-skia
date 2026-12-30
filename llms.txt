@@ -1,0 +1,94 @@
+# React Native Skia
+
+> 2D graphics for React Native with Skia, the rendering engine of Google Chrome, on iOS, Android, macOS, tvOS and the web. Version 3 renders with Skia Graphite on WebGPU (Dawn).
+
+Version 3 is the npm package `react-native-skia`. Version 2 is `@shopify/react-native-skia`, [documented separately](https://wcandillon.github.io/react-native-skia/v2/): do not mix the two.
+
+## Getting started
+
+- [Installation](https://wcandillon.github.io/react-native-skia/docs/getting-started/installation/index.md)
+- [Debugging & Monitoring](https://wcandillon.github.io/react-native-skia/docs/getting-started/debugging-and-monitoring/index.md): Agentic debugging in dev. GPU monitoring in prod.
+- [Hello World](https://wcandillon.github.io/react-native-skia/docs/getting-started/hello-world/index.md)
+- [Migrating to v3](https://wcandillon.github.io/react-native-skia/docs/getting-started/migration/index.md)
+- [Web Support](https://wcandillon.github.io/react-native-skia/docs/getting-started/web/index.md)
+- [Headless](https://wcandillon.github.io/react-native-skia/docs/getting-started/headless/index.md)
+
+## Canvas
+
+- [Canvas](https://wcandillon.github.io/react-native-skia/docs/canvas/overview/index.md)
+- [Rendering Modes](https://wcandillon.github.io/react-native-skia/docs/canvas/rendering-modes/index.md)
+- [Contexts](https://wcandillon.github.io/react-native-skia/docs/canvas/contexts/index.md)
+- [Graphite View](https://wcandillon.github.io/react-native-skia/docs/canvas/graphite/index.md)
+
+## Painting
+
+- [Painting](https://wcandillon.github.io/react-native-skia/docs/paint/overview/index.md)
+- [Painting Properties](https://wcandillon.github.io/react-native-skia/docs/paint/properties/index.md)
+
+## Shapes
+
+- [Path](https://wcandillon.github.io/react-native-skia/docs/shapes/path/index.md)
+- [Polygons](https://wcandillon.github.io/react-native-skia/docs/shapes/polygons/index.md)
+- [Ellipses](https://wcandillon.github.io/react-native-skia/docs/shapes/ellipses/index.md)
+- [Atlas](https://wcandillon.github.io/react-native-skia/docs/shapes/atlas/index.md)
+- [Shape Blob](https://wcandillon.github.io/react-native-skia/docs/shapes/shape-blob/index.md)
+- [Vertices](https://wcandillon.github.io/react-native-skia/docs/shapes/vertices/index.md)
+- [Patch](https://wcandillon.github.io/react-native-skia/docs/shapes/patch/index.md)
+
+## Images
+
+- [Images](https://wcandillon.github.io/react-native-skia/docs/images/index.md)
+- [Animated Images](https://wcandillon.github.io/react-native-skia/docs/animated-images/index.md)
+- [SVG Images](https://wcandillon.github.io/react-native-skia/docs/images-svg/index.md)
+
+## Text
+
+- [Paragraph](https://wcandillon.github.io/react-native-skia/docs/text/paragraph/index.md)
+- [Text](https://wcandillon.github.io/react-native-skia/docs/text/text/index.md)
+- [Glyphs](https://wcandillon.github.io/react-native-skia/docs/text/glyphs/index.md)
+- [Text Path](https://wcandillon.github.io/react-native-skia/docs/text/path/index.md)
+- [Text Blob](https://wcandillon.github.io/react-native-skia/docs/text/blob/index.md)
+
+## Shaders
+
+- [Shading Language](https://wcandillon.github.io/react-native-skia/docs/shaders/overview/index.md)
+- [Image Shaders](https://wcandillon.github.io/react-native-skia/docs/shaders/images/index.md)
+- [Gradients](https://wcandillon.github.io/react-native-skia/docs/shaders/gradients/index.md)
+- [Perlin Noise Shaders](https://wcandillon.github.io/react-native-skia/docs/shaders/perlin-noise/index.md)
+- [Blending and Colors](https://wcandillon.github.io/react-native-skia/docs/shaders/colors/index.md)
+
+## Image Filters
+
+- [Image Filters](https://wcandillon.github.io/react-native-skia/docs/image-filters/overview/index.md)
+- [Shadows](https://wcandillon.github.io/react-native-skia/docs/image-filters/shadows/index.md)
+- [Blur](https://wcandillon.github.io/react-native-skia/docs/image-filters/blur/index.md)
+- [Displacement Map](https://wcandillon.github.io/react-native-skia/docs/image-filters/displacement-map/index.md)
+- [Offset](https://wcandillon.github.io/react-native-skia/docs/image-filters/offset/index.md)
+- [Morphology](https://wcandillon.github.io/react-native-skia/docs/image-filters/morphology/index.md)
+- [Runtime Shader](https://wcandillon.github.io/react-native-skia/docs/image-filters/runtime-shader/index.md)
+
+## Animations
+
+- [Animations](https://wcandillon.github.io/react-native-skia/docs/animations/animations/index.md)
+- [Gestures](https://wcandillon.github.io/react-native-skia/docs/animations/gestures/index.md)
+- [Hooks](https://wcandillon.github.io/react-native-skia/docs/animations/hooks/index.md)
+- [Textures](https://wcandillon.github.io/react-native-skia/docs/animations/textures/index.md)
+
+## More
+
+- [WebGPU](https://wcandillon.github.io/react-native-skia/docs/webgpu/index.md)
+- [Errors](https://wcandillon.github.io/react-native-skia/docs/errors/index.md)
+- [Group](https://wcandillon.github.io/react-native-skia/docs/group/index.md)
+- [Pictures](https://wcandillon.github.io/react-native-skia/docs/shapes/pictures/index.md)
+- [Skottie](https://wcandillon.github.io/react-native-skia/docs/skottie/index.md)
+- [Backdrop Filters](https://wcandillon.github.io/react-native-skia/docs/backdrops-filters/index.md)
+- [Mask Filters](https://wcandillon.github.io/react-native-skia/docs/mask-filters/index.md)
+- [Color Filters](https://wcandillon.github.io/react-native-skia/docs/color-filters/index.md)
+- [Mask](https://wcandillon.github.io/react-native-skia/docs/mask/index.md)
+- [Path Effects](https://wcandillon.github.io/react-native-skia/docs/path-effects/index.md)
+- [Tutorials](https://wcandillon.github.io/react-native-skia/docs/tutorials/index.md)
+
+## Optional
+
+- [All the documentation in one file](https://wcandillon.github.io/react-native-skia/llms-full.txt)
+- [Source code and issues](https://github.com/wcandillon/react-native-skia)

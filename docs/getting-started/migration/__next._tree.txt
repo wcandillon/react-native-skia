@@ -1,5 +1,5 @@
-:HL["/react-native-skia/_next/static/chunks/1vtbn5rtazm7v.css","style"]
+:HL["/react-native-skia/_next/static/chunks/43n-nq9sm6vug.css","style"]
 3:[["children",{"s":"__PAGE__","h":160}]]
 2:[["children",{"s":{"n":"slug","t":"oc","k":"getting-started/migration","s":[]},"h":64,"c":"$Q3"}]]
 1:[["children",{"s":"docs","h":32,"c":"$Q2"}]]
-0:{"b":"C-k-1_M4maAZgi-XO18yQ","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"pgC6HWPr6PRV3GkpdbzOV","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
