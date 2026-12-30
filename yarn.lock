@@ -20664,7 +20664,7 @@ __metadata:
     rimraf: 3.0.2
     semantic-release: ^24.1.0
     semantic-release-yarn: ^3.0.2
-    tar: ^8.1.9
+    tar: ^8.2.2
     ts-jest: 29.4.3
     tsx: ^4.21.0
     typescript: ^5.2.2
@@ -23104,10 +23104,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tar@npm:^8.1.9":
-  version: 8.1.9
-  resolution: "tar@npm:8.1.9"
-  checksum: 67af2e3e637026df3e72fd5382d2025fa63b627906855086f8572fd71e549233819dd1fe4f5464f67e8ebe60509cf749e4cf6e73bac76c33a2809cd2a823e2d9
+"tar@npm:^8.2.2":
+  version: 8.2.2
+  resolution: "tar@npm:8.2.2"
+  checksum: 3a1d9ad5d40126289521bbd402002ea11b3647b2e15c22531cc74da16442bda7d535a4ae2b8242f28bf2389fa98a43d74038d0ccd109d7946923b3faa4da1b14
   languageName: node
   linkType: hard
 
