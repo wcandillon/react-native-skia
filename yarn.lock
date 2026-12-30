@@ -20664,7 +20664,7 @@ __metadata:
     rimraf: 3.0.2
     semantic-release: ^24.1.0
     semantic-release-yarn: ^3.0.2
-    tar: ^8.0.2
+    tar: ^8.2.2
     ts-jest: 29.4.3
     tsx: ^4.21.0
     typescript: ^5.2.2
@@ -23104,10 +23104,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tar@npm:^8.0.2":
-  version: 8.0.2
-  resolution: "tar@npm:8.0.2"
-  checksum: 4c5051e88906e3728ec1fde7d66eb9a1084d27373fda9fb547e8dad2a646187007bb5e34befba155242e90f132406990f6326a7748bfa1b26f809a959df2e69b
+"tar@npm:^8.2.2":
+  version: 8.2.2
+  resolution: "tar@npm:8.2.2"
+  checksum: 3a1d9ad5d40126289521bbd402002ea11b3647b2e15c22531cc74da16442bda7d535a4ae2b8242f28bf2389fa98a43d74038d0ccd109d7946923b3faa4da1b14
   languageName: node
   linkType: hard
 
@@ -23813,11 +23813,11 @@ __metadata:
   linkType: hard
 
 "ua-parser-js@npm:^1.0.35":
-  version: 1.0.41
-  resolution: "ua-parser-js@npm:1.0.41"
+  version: 1.0.42
+  resolution: "ua-parser-js@npm:1.0.42"
   bin:
     ua-parser-js: script/cli.js
-  checksum: a57c258ea3a242ade7601460ddf9a7e990d8d8bffc15df2ca87057a81993ca19f5045432c744d07bf2d9f280665d84aebb08630c5af5bea3922fdbe8f6fe6cb0
+  checksum: 99dade6ad9205fbea14a6b8bdfad49e0f00f0550eda4c88d6097cb5b5973c970a2955d86922ef2b6bc6d4cb70705f6a0e4c1b26e49ab3524cbca765633ad937f
   languageName: node
   linkType: hard
 
