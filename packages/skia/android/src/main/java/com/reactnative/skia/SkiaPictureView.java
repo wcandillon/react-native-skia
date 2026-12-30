@@ -73,6 +73,9 @@ public class SkiaPictureView extends SkiaBaseView {
 
     protected native void surfaceDestroyed();
 
+    @Override
+    public native boolean isContentDrawn();
+
     protected native void setBgColor(int color);
 
     protected native void setDebugMode(boolean show);

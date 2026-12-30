@@ -13,4 +13,9 @@ public interface SkiaViewAPI {
     void onSurfaceTextureChanged(SurfaceTexture surface, int width, int height);
 
     void onSurfaceDestroyed();
+
+    // True once the current surface has shown a frame with content.
+    default boolean isContentDrawn() {
+        return true;
+    }
 }

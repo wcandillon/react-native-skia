@@ -13,6 +13,18 @@ public class SkiaSurfaceView extends SurfaceView implements SurfaceHolder.Callba
     SkiaViewAPI mApi;
     boolean mDebug;
 
+    // A surface is black until its first frame, so the view stays transparent until then.
+    private final Runnable mShowOnceDrawn = new Runnable() {
+        @Override
+        public void run() {
+            if (mApi.isContentDrawn()) {
+                setAlpha(1f);
+            } else {
+                postOnAnimation(this);
+            }
+        }
+    };
+
     public SkiaSurfaceView(Context context, SkiaViewAPI api, boolean debug, boolean zOrderOnTop, boolean opaque) {
         super(context);
         mApi = api;
@@ -20,6 +32,7 @@ public class SkiaSurfaceView extends SurfaceView implements SurfaceHolder.Callba
         // Must be set before the surface is created.
         setZOrderOnTop(zOrderOnTop);
         setOpaque(opaque);
+        setAlpha(0f);
         getHolder().addCallback(this);
     }
 
@@ -38,6 +51,7 @@ public class SkiaSurfaceView extends SurfaceView implements SurfaceHolder.Callba
     @Override
     public void surfaceCreated(@NonNull SurfaceHolder holder) {
         mApi.onSurfaceCreated(holder.getSurface(), getWidth(), getHeight());
+        postOnAnimation(mShowOnceDrawn);
     }
 
     @Override
@@ -47,6 +61,8 @@ public class SkiaSurfaceView extends SurfaceView implements SurfaceHolder.Callba
 
     @Override
     public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
+        removeCallbacks(mShowOnceDrawn);
+        setAlpha(0f);
         mApi.onSurfaceDestroyed();
     }
 }
