@@ -59,19 +59,6 @@ export const deleteContextHandle = (
   CanvasKit.MakeWebGLContext(handle);
 };
 
-// A render target is a texture of its own and a view's frame is handed over
-// right after it is drawn: the canvas only has to exist, its size is set by
-// whatever is being drawn.
-const makeSharedCanvas = (): SharedCanvas | null => {
-  if (typeof OffscreenCanvas !== "undefined") {
-    return new OffscreenCanvas(1, 1);
-  }
-  if (typeof document !== "undefined") {
-    return document.createElement("canvas");
-  }
-  return null;
-};
-
 // The WebGL context getters of the two canvas kinds are the same.
 const getGL = (canvas: SharedCanvas): GL | null => {
   const element = canvas as HTMLCanvasElement;
@@ -307,6 +294,31 @@ export class SharedWebGLContext {
   }
 }
 
+// A render target is a texture of its own and a view's frame is handed over
+// right after it is drawn: the canvas only has to exist, its size is set by
+// whatever is being drawn.
+const makeSharedWebGLContext = (CanvasKit: CanvasKit) => {
+  if (typeof OffscreenCanvas !== "undefined") {
+    try {
+      return new SharedWebGLContext(CanvasKit, new OffscreenCanvas(1, 1));
+    } catch (error) {
+      // Safari has no WebGL on OffscreenCanvas before macOS 14 and iOS 17,
+      // but it has it on a canvas element.
+      if (
+        typeof document === "undefined" ||
+        !(error instanceof SkiaSurfaceUnavailableError) ||
+        error.context !== "webgl"
+      ) {
+        throw error;
+      }
+    }
+  }
+  if (typeof document !== "undefined") {
+    return new SharedWebGLContext(CanvasKit, document.createElement("canvas"));
+  }
+  return null;
+};
+
 const contexts = new WeakMap<CanvasKit, SharedWebGLContext>();
 
 /**
@@ -314,13 +326,12 @@ const contexts = new WeakMap<CanvasKit, SharedWebGLContext>();
  * can be made (Node), throws where WebGL is unavailable.
  */
 export const getSharedWebGLContext = (CanvasKit: CanvasKit) => {
-  let shared = contexts.get(CanvasKit);
-  if (!shared) {
-    const canvas = makeSharedCanvas();
-    if (!canvas) {
-      return null;
-    }
-    shared = new SharedWebGLContext(CanvasKit, canvas);
+  const known = contexts.get(CanvasKit);
+  if (known) {
+    return known;
+  }
+  const shared = makeSharedWebGLContext(CanvasKit);
+  if (shared) {
     contexts.set(CanvasKit, shared);
   }
   return shared;
