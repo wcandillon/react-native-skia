@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 import { Canvas } from "../Canvas";
+import { Platform } from "../../Platform";
 
 jest.mock("../../specs/SkiaViewNativeComponent", () => ({
   __esModule: true,
@@ -77,6 +78,16 @@ describe("Canvas renderSync", () => {
 
   it("commits them after these views by default", () => {
     expect(mountCanvas()).toEqual({
+      withTheViews: ["views"],
+      inTheEnd: ["views", "canvas"],
+    });
+  });
+
+  it("is ignored on web", () => {
+    const platform = jest.replaceProperty(Platform, "OS", "web");
+    const onWeb = mountCanvas(true);
+    platform.restore();
+    expect(onWeb).toEqual({
       withTheViews: ["views"],
       inTheEnd: ["views", "canvas"],
     });
