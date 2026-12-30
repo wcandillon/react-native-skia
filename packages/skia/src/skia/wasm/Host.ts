@@ -15,7 +15,13 @@ export class WebContext {
 
   // `sk` may be missing (a server render imports the API without loading
   // skia-wasm): only a call into wasm needs it.
-  constructor(readonly sk: SkiaWasm) {}
+  //
+  // `codecs` is for Node: whether images encode, and decode, with the codecs of
+  // skia-wasm (see Codecs.ts).
+  constructor(
+    readonly sk: SkiaWasm,
+    readonly codecs = false
+  ) {}
 
   private loaded() {
     if (this.sk === undefined) {

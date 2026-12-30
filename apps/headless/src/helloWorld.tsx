@@ -1,24 +1,21 @@
+import { writeFileSync } from "node:fs";
+
+import React from "react";
 import {
 	Circle,
 	drawOffscreen,
-	getSkiaExports,
 	Group,
+	LoadSkiaHeadless,
 	makeOffscreenSurface,
 } from "react-native-skia/src/headless";
-import { LoadSkiaWeb } from "react-native-skia/src/web/LoadSkiaWeb";
-import React from "react";
 
 // https://wcandillon.github.io/react-native-skia/docs/getting-started/headless/
 (async () => {
-	const width = 256;
-	const height = 256;
-	const size = 60;
+	const size = 256;
 	const r = size * 0.33;
-	await LoadSkiaWeb();
-	// Once that CanvasKit is loaded, you can access Skia via getSkiaExports()
-	// Alternatively you can do const {Skia} = require("react-native-skia")
-	const { Skia: _ } = getSkiaExports();
-	const surface = makeOffscreenSurface(width, height);
+	// Skia Graphite, on the GPU: the packages skia-wasm and webgpu.
+	await LoadSkiaHeadless();
+	const surface = makeOffscreenSurface(size, size);
 	const image = await drawOffscreen(
 		surface,
 		<Group blendMode="multiply">
@@ -27,8 +24,9 @@ import React from "react";
 			<Circle cx={size / 2} cy={size - r} r={r} color="yellow" />
 		</Group>,
 	);
-	console.log(image.encodeToBase64());
-	// Cleaning up CanvasKit resources
+	const output = process.argv[2] ?? "hello-world.png";
+	writeFileSync(output, await image.encodeToBytes());
+	console.log(`Wrote ${output}`);
 	image.dispose();
 	surface.dispose();
 })();

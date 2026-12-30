@@ -11,6 +11,7 @@ import type {
 import { AlphaType, ColorType } from "../types";
 import { SkiaInternalError, SkiaValidationError } from "../types/Errors";
 
+import { encodeWithSkia, toBase64 } from "./Codecs";
 import type { WebContext } from "./Host";
 import { HostObject, throwNotAvailableOnWeb } from "./Host";
 import { JsiSkMatrix } from "./JsiSkMatrix";
@@ -223,7 +224,7 @@ const registry = new FinalizationRegistry<Cell>((cell) =>
 /**
  * An image is a handle of skia-wasm's store, on the GPU: Graphite draws GPU
  * images only. Decoding and encoding (codecs) are not available on the web
- * yet: images come from a GPUTexture, a surface or a picture.
+ * yet, only in Node (see Codecs.ts): images come from a GPUTexture, a surface or a picture.
  */
 export class JsiSkImage extends HostObject<"Image"> implements SkImage {
   private readonly cell: Cell;
@@ -346,14 +347,22 @@ export class JsiSkImage extends HostObject<"Image"> implements SkImage {
 
   // Async: they reject rather than throw.
   async encodeToBytes(
-    _fmt?: ImageFormat,
-    _quality?: number
+    fmt?: ImageFormat,
+    quality?: number
   ): Promise<Uint8Array> {
-    return throwNotAvailableOnWeb("Encoding an image");
+    if (!this.ctx.codecs) {
+      return throwNotAvailableOnWeb("Encoding an image");
+    }
+    return encodeWithSkia(
+      this.ctx,
+      () => readImagePixels(this.ctx, HostObject.fromValue(this)),
+      fmt,
+      quality
+    );
   }
 
-  async encodeToBase64(_fmt?: ImageFormat, _quality?: number): Promise<string> {
-    return throwNotAvailableOnWeb("Encoding an image");
+  async encodeToBase64(fmt?: ImageFormat, quality?: number): Promise<string> {
+    return toBase64(await this.encodeToBytes(fmt, quality));
   }
 
   async readPixels(srcX?: number, srcY?: number, imageInfo?: ImageInfo) {

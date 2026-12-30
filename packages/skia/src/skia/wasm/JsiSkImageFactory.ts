@@ -8,6 +8,7 @@ import type {
 import { AlphaType, ColorType } from "../types";
 import { SkiaDecodeError, SkiaValidationError } from "../types/Errors";
 
+import { decodeWithSkia } from "./Codecs";
 import { canDecodeImages, decodeImage, imageOf } from "./Decode";
 import type { WebContext } from "./Host";
 import { Host, throwNotAvailableOnWeb } from "./Host";
@@ -33,7 +34,13 @@ export class JsiSkImageFactory extends Host implements ImageFactory {
     return throwNotAvailableOnWeb("An image from a native buffer");
   }
 
-  MakeFromEncoded(_encoded: SkData): SkImage {
+  MakeFromEncoded(encoded: SkData): SkImage {
+    if (this.ctx.codecs) {
+      return new JsiSkImage(
+        this.ctx,
+        decodeWithSkia(this.ctx, JsiSkData.fromValue(encoded))
+      );
+    }
     return throwNotAvailableOnWeb(
       "Decoding an image synchronously",
       "See Skia.Image.MakeFromEncodedAsync."

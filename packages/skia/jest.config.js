@@ -10,7 +10,10 @@ const canvasKitOnly = [
   "<rootDir>/src/views/__tests__/",
   "<rootDir>/src/mock/__tests__/",
 ];
-const wasmOnly = ["<rootDir>/src/skia/wasm/__tests__/"];
+const wasmOnly = [
+  "<rootDir>/src/skia/wasm/__tests__/",
+  "<rootDir>/src/headless/__tests__/",
+];
 
 module.exports = {
   preset: "ts-jest",
@@ -31,7 +34,7 @@ module.exports = {
   testPathIgnorePatterns: [
     "/node_modules/",
     // Helpers of the tests, not tests.
-    "/__tests__/(LoadSkiaNode|TestImages|TestSkia|webPage)\\.ts$",
+    "/__tests__/(LoadSkiaNode|TestSkia|webPage)\\.ts$",
     ...(WASM ? canvasKitOnly : wasmOnly),
   ],
   // The source reads __DEV__, which react-native defines (its jest preset

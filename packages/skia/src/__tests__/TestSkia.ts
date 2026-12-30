@@ -12,9 +12,8 @@ export const loadTestSkia = async (): Promise<Skia> => {
     try {
       const { loadSkiaOnNode } = require("./LoadSkiaNode");
       await loadSkiaOnNode();
-      require("./TestImages").installTestEncoder();
       const { JsiSkApi } = require("../skia/wasm");
-      return JsiSkApi(global.SkiaWasm);
+      return JsiSkApi(global.SkiaWasm, { codecs: true });
     } catch (e) {
       // jest prints the type errors ts-jest throws from a hook as an empty
       // message: an error of our own keeps them readable.

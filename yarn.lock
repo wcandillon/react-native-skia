@@ -13473,9 +13473,12 @@ __metadata:
     jest: ^29.7.0
     react: ^19.0.0
     react-native-skia: "workspace:*"
+    skia-wasm: 0.3.0
     ts-jest: ^29.1.1
     ts-node: ^10.9.2
+    tsx: ^4.21.0
     typescript: ^5.2.2
+    webgpu: 0.6.2
   languageName: unknown
   linkType: soft
 
@@ -20700,12 +20703,18 @@ __metadata:
     react-native: ">=0.79"
     react-native-reanimated: ">=4.0.0"
     react-native-worklets: ">=0.7.0"
+    skia-wasm: 0.3.0
+    webgpu: ">=0.6.2"
   peerDependenciesMeta:
     react-native:
       optional: true
     react-native-reanimated:
       optional: true
     react-native-worklets:
+      optional: true
+    skia-wasm:
+      optional: true
+    webgpu:
       optional: true
   bin:
     setup-skia-web: scripts/setup-canvaskit.js

@@ -48,8 +48,11 @@ import { WebContext, throwNotImplementedOnRNWeb } from "./Host";
 import { JsiSkRuntimeShaderBuilder } from "./JsiSkRuntimeShaderBuilder";
 import { JsiSkottieFactory } from "./JsiSkottieFactory";
 
-export const JsiSkApi = (sk: SkiaWasm): Skia => {
-  const ctx = new WebContext(sk);
+export const JsiSkApi = (
+  sk: SkiaWasm,
+  { codecs = false }: { codecs?: boolean } = {}
+): Skia => {
+  const ctx = new WebContext(sk, codecs);
   return {
     Point: (x: number, y: number) => new JsiSkPoint(ctx, x, y),
     RuntimeShaderBuilder: (effect: SkRuntimeEffect) =>

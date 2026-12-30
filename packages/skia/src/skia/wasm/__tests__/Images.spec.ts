@@ -9,7 +9,7 @@ import {
 import type { Skia as SkiaApi, SkImage, SkSurface } from "../../types";
 import type { WebContext } from "../Host";
 import { textureFrom } from "../Decode";
-import { JsiSkImage } from "../JsiSkImage";
+import { JsiSkApi } from "../JsiSkia";
 
 const pixelAt = async (surface: SkSurface, x: number, y: number) =>
   Array.from(
@@ -101,18 +101,14 @@ describe("Images", () => {
   });
 
   it("rejects, rather than throws, when it cannot encode", async () => {
-    // The setup of the tests replaces both methods: the ones of the class.
-    let Original!: typeof JsiSkImage;
-    jest.isolateModules(() => {
-      Original = require("../JsiSkImage").JsiSkImage;
-    });
-    expect(Original).not.toBe(JsiSkImage);
-    const { encodeToBytes, encodeToBase64 } = Original.prototype;
-    const image = {} as JsiSkImage;
+    // As in a browser: without the codecs that Node uses.
+    const image = JsiSkApi(global.SkiaWasm)
+      .Surface.MakeOffscreen(4, 4)
+      .makeImageSnapshot();
     const unsupported = { name: "NotSupportedError" };
-    const bytes = encodeToBytes.call(image);
+    const bytes = image.encodeToBytes();
     await expect(bytes).rejects.toMatchObject(unsupported);
-    const base64 = encodeToBase64.call(image);
+    const base64 = image.encodeToBase64();
     await expect(base64).rejects.toMatchObject(unsupported);
   });
 });
