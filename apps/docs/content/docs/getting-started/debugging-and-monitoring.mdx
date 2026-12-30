@@ -10,6 +10,52 @@ The SDK is currently enabled by default in `apps/example`.
 
 You can read more about it in this [blog post](https://wcandillon.dev/articles/know-your-gpu-fleet).
 
+## Set up
+
+Create a project on [retine.dev](https://retine.dev), then add the SDK to your app. It adds no native code.
+
+```sh
+npm install @retine/sdk @retine/react-native
+```
+
+Initialize it once, outside of your components, and pass it `Skia`.
+
+```tsx
+import { init, useObserveCanvas } from "@retine/react-native";
+import { observeSkia } from "@retine/react-native/skia";
+import { Canvas, Circle, Skia, useCanvasRef } from "react-native-skia";
+
+const retine = init({
+  projectId: "<project id>",
+  key: "<write key>",
+  app: { name: "my-app", version: "1.0.0" },
+  // Debug builds send nothing.
+  development: __DEV__,
+  // Also send the time to the first frame and the frame statistics.
+  performance: true,
+});
+
+// Reports the GPU and its driver, and the loss of the GPU device.
+observeSkia(retine, Skia);
+
+export const Chart = () => {
+  const ref = useCanvasRef();
+  // Reports this canvas under a name that is the same on every phone.
+  useObserveCanvas(retine, ref, { label: "chart" });
+  return (
+    <Canvas ref={ref} style={{ flex: 1 }}>
+      <Circle cx={128} cy={128} r={64} color="cyan" />
+    </Canvas>
+  );
+};
+```
+
+The errors of the GPU device come from [`Skia.getGPUErrors()`](/docs/webgpu#errors): pass the new ones to `retine.captureError()`, as [the example app does](https://github.com/wcandillon/react-native-skia/blob/main/apps/example/src/monitoring/retine.ts).
+
+The [React Native guide of Rétine](https://wcandillon.github.io/retine.dev/docs/react-native/) covers the rest, including a prompt to have a coding agent do this setup and [what is collected](https://wcandillon.github.io/retine.dev/docs/what-is-collected/).
+
+## A crash in vkCreateFramebuffer on Adreno GPUs
+
 In the example below, we monitored a crash reported by Rétine that an agent was quickly able to fix.
 
 <LoopVideo
@@ -18,6 +64,16 @@ In the example below, we monitored a crash reported by Rétine that an agent was
 >
   From a crash in the Adreno driver to its fix, [#4177](https://github.com/wcandillon/react-native-skia/pull/4177)
 </LoopVideo>
+
+- **Symptom:** the app dies with a `SIGSEGV` in `vkCreateFramebuffer`, in the Vulkan driver of an Adreno GPU, when a canvas draws an antialiased path. We saw it on an Adreno 830, and it was [first reported](https://github.com/wcandillon/react-native-skia/issues/4158) on an Adreno 840.
+- **Cause:** Dawn creates the images of the window without a flag that the `MSAARenderToSingleSampled` feature needs. Other drivers tolerate it.
+- **Fix:** React Native Skia no longer requests this feature on Android, from version 3.4.2 on.
+
+A crash of the driver ends the app before JavaScript can report it.
+The report in the video comes from a build made to reproduce the crash: [the script that tours our examples](https://github.com/wcandillon/react-native-skia/tree/main/apps/example/monitoring) read the signal and the native stack in the system log, and the next launch sent them to Rétine.
+In production, pair Rétine with a native crash reporter.
+
+## Animations capped at 60 fps on a 120 Hz iPhone
 
 Rétine also measures how smoothly each example runs on each GPU.
 Below, it showed that our examples stopped at 60 fps on an iPhone 14 Pro, whose screen runs at 120 Hz, and an agent looked for the reason.
@@ -28,3 +84,9 @@ Below, it showed that our examples stopped at 60 fps on an iPhone 14 Pro, whose 
 >
   From 60 to 120 fps on an iPhone 14 Pro, measured before and after the fix
 </LoopVideo>
+
+- **Symptom:** frames are 16.7 ms apart on an iPhone with a ProMotion display, where 8.3 ms is expected.
+- **Cause:** the `Info.plist` of the app lacks `CADisableMinimumFrameDurationOnPhone`, so iOS caps the app at 60 Hz.
+- **Fix:** set the key to `true` and build the app again. In our example app, this took the same animation from 59.9 to 119.9 fps.
+
+See [High refresh rate displays](/docs/canvas/overview#high-refresh-rate-displays) for the apps that need it.

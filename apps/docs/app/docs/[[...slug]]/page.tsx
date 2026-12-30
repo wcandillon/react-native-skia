@@ -9,6 +9,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
 import { getMDXComponents } from "@/components/mdx";
+import { basePath } from "@/lib/base-path";
 import { source } from "@/lib/source";
 
 export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
@@ -32,6 +33,12 @@ export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
         path: `apps/docs/content/docs/${page.path}`,
       }}
     >
+      <link rel="describedby" href={`${basePath}/llms.txt`} />
+      <link
+        rel="alternate"
+        type="text/markdown"
+        href={`${basePath}${page.url}/index.md`}
+      />
       <DocsTitle>{page.data.title}</DocsTitle>
       <DocsDescription>{page.data.description}</DocsDescription>
       <DocsBody>
