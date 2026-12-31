@@ -13,18 +13,17 @@ import {
   makeOffscreenSurface,
 } from "..";
 
-// Headless rendering as a Node program does it: on skia-wasm and Dawn, with
-// its own codecs.
-describe("Headless", () => {
+// Headless rendering on skia-wasm and Dawn, with its own codecs.
+describe("Headless on Graphite", () => {
   beforeAll(async () => {
     expect(() => getSkiaExports()).toThrow("await LoadSkiaHeadless() first");
-    await LoadSkiaHeadless();
+    await LoadSkiaHeadless({ backend: "graphite" });
   }, 60000);
 
   it("draws React elements and encodes them", async () => {
     // Again: a no-op, which keeps the same API.
     const { Skia } = getSkiaExports();
-    await LoadSkiaHeadless();
+    await LoadSkiaHeadless({ backend: "graphite" });
     expect(getSkiaExports().Skia === Skia).toBe(true);
 
     const surface = makeOffscreenSurface(64, 64);
@@ -58,6 +57,10 @@ describe("Headless", () => {
     expect(Buffer.from(base64, "base64").toString("latin1", 8, 12)).toBe(
       "WEBP"
     );
+  });
+
+  it("refuses another backend once loaded", async () => {
+    await expect(LoadSkiaHeadless()).rejects.toThrow("already uses graphite");
   });
 
   it("decodes a file, and rejects what is not an image", async () => {

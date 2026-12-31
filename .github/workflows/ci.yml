@@ -103,7 +103,9 @@ jobs:
       # In plain Node, as a program does it, rather than in jest.
       - name: Render headless
         working-directory: apps/headless
-        run: yarn start "$RUNNER_TEMP/hello-world.png"
+        run: |
+          yarn start "$RUNNER_TEMP/canvaskit.png"
+          yarn start "$RUNNER_TEMP/graphite.png" --graphite
 
   test-web:
     runs-on: ubuntu-latest

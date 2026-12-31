@@ -9,10 +9,11 @@ const canvasKitOnly = [
   "<rootDir>/src/web/__tests__/",
   "<rootDir>/src/views/__tests__/",
   "<rootDir>/src/mock/__tests__/",
+  "<rootDir>/src/headless/__tests__/CanvasKit",
 ];
 const wasmOnly = [
   "<rootDir>/src/skia/wasm/__tests__/",
-  "<rootDir>/src/headless/__tests__/",
+  "<rootDir>/src/headless/__tests__/Graphite",
 ];
 
 module.exports = {

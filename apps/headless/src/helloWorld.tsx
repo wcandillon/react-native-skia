@@ -13,8 +13,10 @@ import {
 (async () => {
 	const size = 256;
 	const r = size * 0.33;
-	// Skia Graphite, on the GPU: the packages skia-wasm and webgpu.
-	await LoadSkiaHeadless();
+	// CanvasKit, on the CPU, or Skia Graphite with the packages skia-wasm and
+	// webgpu.
+	const backend = process.argv.includes("--graphite") ? "graphite" : "canvaskit";
+	await LoadSkiaHeadless({ backend });
 	const surface = makeOffscreenSurface(size, size);
 	const image = await drawOffscreen(
 		surface,
@@ -24,9 +26,10 @@ import {
 			<Circle cx={size / 2} cy={size - r} r={r} color="yellow" />
 		</Group>,
 	);
-	const output = process.argv[2] ?? "hello-world.png";
+	const output = process.argv.slice(2).find((arg) => !arg.startsWith("--")) ??
+		"hello-world.png";
 	writeFileSync(output, await image.encodeToBytes());
-	console.log(`Wrote ${output}`);
+	console.log(`Wrote ${output} with ${backend}`);
 	image.dispose();
 	surface.dispose();
 })();
