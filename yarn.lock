@@ -20694,7 +20694,7 @@ __metadata:
     tsx: ^4.21.0
     typescript: ^5.2.2
     webgpu: 0.6.2
-    ws: 8.23.0
+    ws: 8.23.4
   peerDependencies:
     react: ">=19.0"
     react-native: ">=0.79"
@@ -24739,9 +24739,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ws@npm:8.23.0":
-  version: 8.23.0
-  resolution: "ws@npm:8.23.0"
+"ws@npm:8.23.4":
+  version: 8.23.4
+  resolution: "ws@npm:8.23.4"
   peerDependencies:
     bufferutil: ^4.0.1
     utf-8-validate: ">=5.0.2"
@@ -24750,7 +24750,7 @@ __metadata:
       optional: true
     utf-8-validate:
       optional: true
-  checksum: 7d7d872a7a2a23a5e4e0cff30327c3dc571f04284ee2117455bdd4c3c35432d5851d9472d1a41c999c759eb593f8ea3f5755763100b26ca6d7d00b66324841c2
+  checksum: fc456ecec26b637610eea10e41be946d0f87e756430c41b311064a07f8410f4311f178a0a897b192925235c199bc04a0d9702ed733015b00fdaa9bd7d4cd1ba9
   languageName: node
   linkType: hard
 
