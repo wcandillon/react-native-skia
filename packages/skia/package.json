@@ -159,7 +159,7 @@
     "tsx": "^4.21.0",
     "typescript": "^5.2.2",
     "webgpu": "0.6.2",
-    "ws": "8.23.0"
+    "ws": "8.23.4"
   },
   "dependencies": {
     "canvaskit-wasm": "0.41.1",
