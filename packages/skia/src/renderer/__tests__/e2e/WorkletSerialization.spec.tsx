@@ -10,7 +10,7 @@ import { surface } from "../setup";
 // helper, and the device harness hands the worklet helpers over in `ctx`.
 describe("Worklet serialization", () => {
   it("claims Skia objects and nothing else", async () => {
-    if (surface.OS === "node") {
+    if (surface.OS === "node" || surface.OS === "web") {
       return;
     }
     const result = await surface.eval((Skia, ctx) => {
@@ -76,7 +76,7 @@ describe("Worklet serialization", () => {
   });
 
   it("round-trips a rect through a worklet runtime", async () => {
-    if (surface.OS === "node") {
+    if (surface.OS === "node" || surface.OS === "web") {
       return;
     }
     const result = await surface.eval((Skia, ctx) => {
@@ -100,7 +100,7 @@ describe("Worklet serialization", () => {
   });
 
   it("leaves an object inheriting from a Skia prototype to worklets", async () => {
-    if (surface.OS === "node") {
+    if (surface.OS === "node" || surface.OS === "web") {
       return;
     }
     const result = await surface.eval((Skia, ctx) => {

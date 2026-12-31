@@ -1,5 +1,5 @@
 name: Run CI
-# Pushes to main/next only run the cheap ubuntu jobs (lint, test, test-web,
+# Pushes to main/next only run the cheap ubuntu jobs (lint, test, test-wasm, test-web, e2e-web,
 # build-library), the Android build (with its emulator and device runs on main
 # only), the SwiftPM build, the Apple SDK check, and (on main only) the macOS
 # build. The native builds and the emulator/simulator runs happen on pull
@@ -76,6 +76,30 @@ jobs:
         working-directory: packages/skia
         run: yarn test-cpp
 
+  # The tests of the API on skia-wasm (Skia Graphite compiled to wasm), which
+  # the web does not draw with yet: Dawn's bindings for Node need a GPU
+  # adapter, and the runner has none. lavapipe, Mesa's software Vulkan
+  # driver, provides one.
+  test-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
+        with:
+          submodules: recursive
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install a software Vulkan driver (lavapipe)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+
+      - name: Test on skia-wasm
+        working-directory: packages/skia
+        run: yarn test:wasm
+
   test-web:
     runs-on: ubuntu-latest
     steps:
@@ -109,6 +133,61 @@ jobs:
         with:
           name: web-example-test-results
           path: apps/example/test-results/
+          if-no-files-found: ignore
+
+  # The e2e suite on the web: the Tests screen of the example app, in
+  # Chromium, draws with the CanvasKit that the web ships, on WebGL. Two
+  # shards share the dev server, each with a page of its own.
+  e2e-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
+        with:
+          submodules: recursive
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Playwright Chromium
+        run: yarn playwright install --with-deps chromium
+
+      - name: Start the web example
+        working-directory: apps/example
+        run: |
+          yarn web > "$RUNNER_TEMP/metro.log" 2>&1 &
+          timeout 120 sh -c 'until curl -sf http://localhost:8081/status; do sleep 1; done'
+          # Builds the bundle before the shards ask for it.
+          curl -sf -o /dev/null "http://localhost:8081/index.bundle?platform=web&dev=true&hot=false&lazy=true&transform.engine=hermes&transform.routerRoot=app&unstable_transformProfile=hermes-stable"
+
+      - name: Run e2e tests
+        working-directory: packages/skia
+        run: |
+          E2E_PORT=4242 yarn e2e:web --shard=1/2 > "$RUNNER_TEMP/shard1.log" 2>&1 & first=$!
+          E2E_PORT=4243 yarn e2e:web --shard=2/2 > "$RUNNER_TEMP/shard2.log" 2>&1 & second=$!
+          status=0
+          wait $first || status=1
+          wait $second || status=1
+          cat "$RUNNER_TEMP/shard1.log" "$RUNNER_TEMP/shard2.log"
+          exit $status
+
+      - name: Upload Metro's log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
+        with:
+          name: e2e-web-metro-log
+          path: ${{ runner.temp }}/metro.log
+
+      - name: Upload the images that did not match
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0
+        with:
+          name: e2e-web-images
+          path: |
+            apps/docs/public/img/**/*.test.png
+            packages/skia/src/**/*.test.png
           if-no-files-found: ignore
 
   build-library:

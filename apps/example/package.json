@@ -23,6 +23,8 @@
     "@react-navigation/elements": "^2.9.46",
     "@react-navigation/native": "^7.5.2",
     "@react-navigation/native-stack": "^7.21.1",
+    "@retine/react-native": "0.8.2",
+    "@retine/sdk": "0.8.2",
     "@testing-library/react-native": "^13.1.0",
     "@webgpu/types": "^0.1.69",
     "babel-plugin-transform-inline-environment-variables": "^0.4.4",

@@ -2,7 +2,12 @@ import fs from "fs";
 
 import React from "react";
 
-import { checkImage, docPath, itRunsE2eOnly } from "../../../__tests__/setup";
+import {
+  checkImage,
+  docPath,
+  itRunsE2eOnly,
+  itRunsE2eAndWeb,
+} from "../../../__tests__/setup";
 import { importSkia, resolveFile, surface } from "../setup";
 import { AlphaType, ColorType } from "../../../skia/types";
 import type { SkFontMgr } from "../../../skia/types";
@@ -59,7 +64,7 @@ const svgWithoutSize = new SVGAsset(
 );
 
 describe("Displays SVGs", () => {
-  itRunsE2eOnly(
+  itRunsE2eAndWeb(
     "should return the with and height of the SVG canvas",
     async () => {
       const [width, height] = await surface.eval((Skia) => {
@@ -74,7 +79,7 @@ describe("Displays SVGs", () => {
     }
   );
 
-  itRunsE2eOnly(
+  itRunsE2eAndWeb(
     "should throw a SkiaDecodeError for malformed SVG strings",
     async () => {
       const error = await surface.eval((Skia) => {
@@ -90,7 +95,7 @@ describe("Displays SVGs", () => {
     }
   );
 
-  itRunsE2eOnly(
+  itRunsE2eAndWeb(
     "should throw a SkiaDecodeError for malformed SVG data",
     async () => {
       const error = await surface.eval((Skia) => {
@@ -171,7 +176,7 @@ describe("Displays SVGs", () => {
     }
   );
 
-  itRunsE2eOnly("should apply an image filter to the svg", async () => {
+  itRunsE2eAndWeb("should apply an image filter to the svg", async () => {
     const { rect } = importSkia();
     const { width, height } = surface;
 

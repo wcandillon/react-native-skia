@@ -48,10 +48,15 @@ import { Chess } from "./Examples/Chess";
 import { apiScreenPaths } from "./Examples/API/linking";
 import { Benchmark } from "./Examples/Benchmark";
 import { BAKED_PLAN } from "./Examples/Benchmark/plan";
+import { navigationRef } from "./monitoring/navigation";
+import { startMonitoring } from "./monitoring/retine";
+import { useTour } from "./monitoring/useTour";
 import "./resolveAssetSourcePolyfill";
 // The two lines below are needed by three.js
 import "fast-text-encoding";
 window.parent = window;
+
+startMonitoring();
 
 // A benchmark build (benchmarks/run.mjs) opens straight on its screen.
 const initialRoute = (() => {
@@ -134,6 +139,11 @@ const HeaderLeft = (props: HeaderBackButtonProps) => {
 // The desktop stack renders React Native views without native Screens support.
 enableScreens(Platform.OS !== "macos");
 
+const Tour = () => {
+  useTour();
+  return null;
+};
+
 const App = () => {
   const Stack = createStackNavigator<StackParamList>();
   const assets = useAssets();
@@ -142,9 +152,10 @@ const App = () => {
   }
   return (
     <FiberProvider>
+      <Tour />
       <GestureHandlerRootView style={{ flex: 1 }}>
         <StatusBar hidden />
-        <NavigationContainer linking={linking}>
+        <NavigationContainer ref={navigationRef} linking={linking}>
           <Stack.Navigator
             screenOptions={{
               headerLeft: HeaderLeft,

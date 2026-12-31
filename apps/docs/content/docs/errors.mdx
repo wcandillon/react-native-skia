@@ -64,6 +64,11 @@ const onError = (e: unknown) => {
 };
 ```
 
+### Errors on your users' devices
+
+Some failures only happen on some GPUs and drivers, and the ones of the GPU device do not throw: read them with [`Skia.getGPUErrors()`](/docs/webgpu#errors) and follow [`Skia.gpu.lost`](/docs/webgpu#device-loss).
+To collect them from production by GPU and driver, send them to your monitoring service, or see [Debugging & Monitoring](/docs/getting-started/debugging-and-monitoring) for a setup with Rétine, the GPU monitoring tool made by the author of React Native Skia.
+
 ### An unavailable drawing surface on the web
 
 A browser can refuse a view its drawing surface: WebGL turned off or blocked, or too many WebGL contexts on the page. Catch it with an error boundary and show an empty state. Check the class, not the message, which may change:
