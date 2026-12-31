@@ -17,6 +17,7 @@ Behind the scenes, it is using its own React renderer.
 | opaque? | `boolean` | Declares that the canvas covers every pixel of its bounds. Defaults to `false`. On Android it selects the cheapest backing view (see [Android rendering options](#android-rendering-options)) |
 | android? | `AndroidCanvasProps` | Android-only rendering options, ignored on iOS and web (see [Android rendering options](#android-rendering-options)) |
 | highBitDepth? | `boolean` | Render into a surface with more than 8 bits per channel (see [high bit depth](#high-bit-depth)) |
+| renderSync? | `boolean` | Render the children in the commit of the views around the canvas, ignored on web (see [below](#rendering-with-the-views-around-the-canvas)) |
 | androidWarmup? | `boolean` | Draw the first frame directly on the Android compositor. Use it for static icons or fully opaque drawings—animated or translucent canvases can misrender, so it remains opt-in. |
 
 ## Canvas size
@@ -182,6 +183,30 @@ On Android, `highBitDepth` requires the Graphite backend; with the default OpenG
 It also requires an opaque `SurfaceView` (the default for `opaque`): the 10-bit format only has 2 bits of alpha, and a `TextureView` composites through an 8-bit pass anyway.
 
 :::
+
+## Rendering with the views around the canvas
+
+By default, the children of a canvas are rendered right after the commit of the React Native views around it.
+These views can be on screen first: a new canvas is still empty then, and a mounted one shows its previous content.
+With `renderSync`, the children are rendered in that commit, and recorded before these views are on screen.
+
+```tsx twoslash
+import {Text, View} from "react-native";
+import {Canvas, Fill} from "@shopify/react-native-skia";
+
+const Page = ({ title, color }: { title: string; color: string }) => (
+  <View style={{ flex: 1 }}>
+    <Text>{title}</Text>
+    <Canvas style={{ flex: 1 }} renderSync>
+      <Fill color={color} />
+    </Canvas>
+  </View>
+);
+```
+
+The views wait for the children to render and for their effects, so keep the default for a canvas with a lot of content that can come a moment later.
+The canvas is drawn on the UI thread after that, so it can follow the views by a frame.
+The prop is ignored on web.
 
 ## Getting a Canvas Snapshot
 

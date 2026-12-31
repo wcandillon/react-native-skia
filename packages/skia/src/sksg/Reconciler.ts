@@ -88,6 +88,22 @@ export class SkiaSGRoot {
     this.container.redraw();
   }
 
+  /**
+   * Like render(), but the element is committed and recorded when this
+   * returns. render() only schedules the work: called from a layout effect of
+   * the views around the canvas, it lets them be on screen first.
+   */
+  renderSync(element: ReactNode) {
+    this.container.mount();
+    const root = this.getRoot();
+    // The scene is recorded in resetAfterCommit(). React calls it for every
+    // commit with a callback, also for the one of the same element again.
+    // @ts-expect-error DefinitelyTyped is not up to date
+    getReconciler().updateContainerSync(element, root, null, () => {});
+    // @ts-expect-error DefinitelyTyped is not up to date
+    getReconciler().flushSyncWork();
+  }
+
   drawOnCanvas(canvas: SkCanvas) {
     this.container.drawOnCanvas(canvas);
   }

@@ -81,6 +81,15 @@ export interface CanvasProps extends Omit<ViewProps, "onLayout"> {
    * before the canvas is mounted.
    */
   highBitDepth?: boolean;
+  /**
+   * Renders the children in the commit of the views around the canvas. By
+   * default they are rendered right after that commit, so these views can be on
+   * screen first: a new canvas is still empty then, and a mounted one shows its
+   * previous content. With `renderSync` the views wait for the children to
+   * render and for their effects, so it is off by default. Can be changed at
+   * any time. Native only, ignored on web.
+   */
+  renderSync?: boolean;
   /** Android-only rendering options. Ignored on iOS and web. */
   android?: AndroidCanvasProps;
   ref?: React.Ref<CanvasRef>;
@@ -105,6 +114,7 @@ export const Canvas = ({
   onSize,
   colorSpace = "p3",
   highBitDepth = false,
+  renderSync = false,
   androidWarmup = false,
   android,
   ref,
@@ -149,8 +159,14 @@ export const Canvas = ({
 
   // Render effects
   useLayoutEffect(() => {
-    root.render(children);
-  }, [children, root, nativeId]);
+    // Not on web: in Strict Mode, React runs the effects twice, and the web view
+    // would paint the first picture again after it is deleted (#4354).
+    if (renderSync && Platform.OS !== "web") {
+      root.renderSync(children);
+    } else {
+      root.render(children);
+    }
+  }, [children, root, nativeId, renderSync]);
 
   useEffect(() => {
     return () => {
