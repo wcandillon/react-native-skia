@@ -4,6 +4,7 @@ import {
   Circle,
   Fill,
   LoadSkiaHeadless,
+  LoadSkiaViaCanvasKitHeadless,
   drawOffscreen,
   getSkiaExports,
   makeOffscreenSurface,
@@ -17,20 +18,23 @@ jest.mock("webgpu", () => {
   throw new Error("Cannot find module 'webgpu'");
 });
 
-// Headless rendering as a Node program does it by default: on CanvasKit.
+// Headless rendering on CanvasKit, as a Node program does it.
 describe("Headless on CanvasKit", () => {
-  it("doesn't replace graphite when its packages are missing", async () => {
-    const load = LoadSkiaHeadless({ backend: "graphite" });
+  it("doesn't replace Graphite when its packages are missing", async () => {
+    const load = LoadSkiaHeadless();
     await expect(load).rejects.toThrow("npm install skia-wasm webgpu");
-    await expect(load).rejects.toThrow("LoadSkiaHeadless() without a backend");
+    await expect(load).rejects.toThrow("LoadSkiaViaCanvasKitHeadless()");
     expect(() => getSkiaExports()).toThrow("await LoadSkiaHeadless() first");
   });
 
   it("draws without the optional packages", async () => {
     // Together: they share one API.
-    await Promise.all([LoadSkiaHeadless(), LoadSkiaHeadless()]);
+    await Promise.all([
+      LoadSkiaViaCanvasKitHeadless(),
+      LoadSkiaViaCanvasKitHeadless(),
+    ]);
     const { Skia } = getSkiaExports();
-    await LoadSkiaHeadless({ backend: "canvaskit" });
+    await LoadSkiaViaCanvasKitHeadless();
     expect(getSkiaExports().Skia === Skia).toBe(true);
 
     const image = await drawOffscreen(
@@ -52,8 +56,6 @@ describe("Headless on CanvasKit", () => {
   });
 
   it("refuses another backend once loaded", async () => {
-    await expect(LoadSkiaHeadless({ backend: "graphite" })).rejects.toThrow(
-      "already uses canvaskit"
-    );
+    await expect(LoadSkiaHeadless()).rejects.toThrow("already uses CanvasKit");
   });
 });

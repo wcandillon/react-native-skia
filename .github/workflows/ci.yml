@@ -104,8 +104,8 @@ jobs:
       - name: Render headless
         working-directory: apps/headless
         run: |
-          yarn start "$RUNNER_TEMP/canvaskit.png"
-          yarn start "$RUNNER_TEMP/graphite.png" --graphite
+          yarn start "$RUNNER_TEMP/graphite.png"
+          yarn start "$RUNNER_TEMP/canvaskit.png" --canvaskit
 
   test-web:
     runs-on: ubuntu-latest

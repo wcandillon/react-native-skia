@@ -6,6 +6,7 @@ import {
 	drawOffscreen,
 	Group,
 	LoadSkiaHeadless,
+	LoadSkiaViaCanvasKitHeadless,
 	makeOffscreenSurface,
 } from "react-native-skia/src/headless";
 
@@ -13,10 +14,14 @@ import {
 (async () => {
 	const size = 256;
 	const r = size * 0.33;
-	// CanvasKit, on the CPU, or Skia Graphite with the packages skia-wasm and
-	// webgpu.
-	const backend = process.argv.includes("--graphite") ? "graphite" : "canvaskit";
-	await LoadSkiaHeadless({ backend });
+	const canvasKit = process.argv.includes("--canvaskit");
+	if (canvasKit) {
+		// On the CPU.
+		await LoadSkiaViaCanvasKitHeadless();
+	} else {
+		// Skia Graphite, on the GPU: the packages skia-wasm and webgpu.
+		await LoadSkiaHeadless();
+	}
 	const surface = makeOffscreenSurface(size, size);
 	const image = await drawOffscreen(
 		surface,
@@ -29,7 +34,7 @@ import {
 	const output = process.argv.slice(2).find((arg) => !arg.startsWith("--")) ??
 		"hello-world.png";
 	writeFileSync(output, await image.encodeToBytes());
-	console.log(`Wrote ${output} with ${backend}`);
+	console.log(`Wrote ${output} with ${canvasKit ? "CanvasKit" : "Graphite"}`);
 	image.dispose();
 	surface.dispose();
 })();

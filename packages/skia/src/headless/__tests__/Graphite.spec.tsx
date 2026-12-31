@@ -8,6 +8,7 @@ import {
   Fill,
   ImageFormat,
   LoadSkiaHeadless,
+  LoadSkiaViaCanvasKitHeadless,
   drawOffscreen,
   getSkiaExports,
   makeOffscreenSurface,
@@ -17,13 +18,13 @@ import {
 describe("Headless on Graphite", () => {
   beforeAll(async () => {
     expect(() => getSkiaExports()).toThrow("await LoadSkiaHeadless() first");
-    await LoadSkiaHeadless({ backend: "graphite" });
+    await LoadSkiaHeadless();
   }, 60000);
 
   it("draws React elements and encodes them", async () => {
     // Again: a no-op, which keeps the same API.
     const { Skia } = getSkiaExports();
-    await LoadSkiaHeadless({ backend: "graphite" });
+    await LoadSkiaHeadless();
     expect(getSkiaExports().Skia === Skia).toBe(true);
 
     const surface = makeOffscreenSurface(64, 64);
@@ -60,7 +61,9 @@ describe("Headless on Graphite", () => {
   });
 
   it("refuses another backend once loaded", async () => {
-    await expect(LoadSkiaHeadless()).rejects.toThrow("already uses graphite");
+    await expect(LoadSkiaViaCanvasKitHeadless()).rejects.toThrow(
+      "already uses Graphite"
+    );
   });
 
   it("decodes a file, and rejects what is not an image", async () => {

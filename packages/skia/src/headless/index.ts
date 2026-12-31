@@ -7,57 +7,38 @@ import { SkiaSGRoot } from "../sksg/Reconciler";
 export * from "../renderer/components";
 export * from "../skia/types";
 
-export type HeadlessBackend = "canvaskit" | "graphite";
-
-export interface LoadSkiaHeadlessOptions {
-  /**
-   * What draws:
-   * - `canvaskit` (the default): CanvasKit, on the CPU. Nothing to install.
-   * - `graphite`: Skia Graphite, the backend of native platforms, through
-   *   WebGPU. It needs the packages skia-wasm and webgpu, and a GPU or a
-   *   software Vulkan driver.
-   */
-  backend?: HeadlessBackend;
-}
+type Backend = "Graphite" | "CanvasKit";
 
 let Skia: SkiaApi | undefined;
-let loading: { backend: HeadlessBackend; api: Promise<SkiaApi> } | undefined;
+let loading: { backend: Backend; api: Promise<SkiaApi> } | undefined;
 
 // Imported on demand: the packages of Graphite are optional, and a program
 // only needs one of the two backends.
-const loadApi = async (backend: HeadlessBackend) => {
-  if (backend === "graphite") {
-    const { loadSkiaWasm } = await import("./LoadSkiaNode");
-    const sk = await loadSkiaWasm();
-    const { JsiSkApi: makeApi } = await import("../skia/wasm");
-    return makeApi(sk, { codecs: true });
-  }
+const loadGraphite = async () => {
+  const { loadSkiaWasm } = await import("./LoadSkiaNode");
+  const sk = await loadSkiaWasm();
+  const { JsiSkApi: makeApi } = await import("../skia/wasm");
+  return makeApi(sk, { codecs: true });
+};
+
+const loadCanvasKit = async () => {
   const { LoadSkiaWeb } = await import("../web/LoadSkiaWeb");
   await LoadSkiaWeb();
   return JsiSkApi(global.CanvasKit);
 };
 
-/**
- * Loads Skia for Node. Await it before anything else of this module. Calling
- * it again with the same backend is a no-op.
- *
- * It never switches to another backend by itself: the two don't draw exactly
- * the same pixels.
- */
-export const LoadSkiaHeadless = async ({
-  backend = "canvaskit",
-}: LoadSkiaHeadlessOptions = {}) => {
+const load = async (backend: Backend, loadApi: () => Promise<SkiaApi>) => {
   // Without loading, Skia comes from LoadSkiaWeb(): see getSkia().
-  const current = loading?.backend ?? (Skia ? "canvaskit" : undefined);
+  const current = loading?.backend ?? (Skia ? "CanvasKit" : undefined);
   if (current !== undefined && current !== backend) {
     throw new Error(
-      `[react-native-skia] LoadSkiaHeadless() can't load ${backend}: this program already uses ${current}.`
+      `[react-native-skia] Can't load ${backend}: this program already uses ${current}.`
     );
   }
   if (Skia !== undefined) {
     return;
   }
-  const attempt = loading ?? { backend, api: loadApi(backend) };
+  const attempt = loading ?? { backend, api: loadApi() };
   loading = attempt;
   try {
     const api = await attempt.api;
@@ -71,6 +52,24 @@ export const LoadSkiaHeadless = async ({
     throw e;
   }
 };
+
+/**
+ * Loads Skia for Node: Skia Graphite, the backend of native platforms, through
+ * WebGPU. It needs the packages skia-wasm and webgpu, and a GPU or a software
+ * Vulkan driver. Await it before anything else of this module. Calling it
+ * again is a no-op.
+ *
+ * It throws when Graphite can't run, and never switches to CanvasKit by
+ * itself: the two don't draw exactly the same pixels.
+ */
+export const LoadSkiaHeadless = () => load("Graphite", loadGraphite);
+
+/**
+ * Loads CanvasKit in place of Graphite: it draws on the CPU, and needs neither
+ * a GPU nor another package.
+ */
+export const LoadSkiaViaCanvasKitHeadless = () =>
+  load("CanvasKit", loadCanvasKit);
 
 const getSkia = () => {
   if (Skia === undefined) {

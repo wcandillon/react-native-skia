@@ -10,9 +10,9 @@ let gpu: GPU | undefined;
 const describe = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const cpuHint =
-  "Or call LoadSkiaHeadless() without a backend, to draw with CanvasKit on the CPU: it needs neither.";
+  "Or call LoadSkiaViaCanvasKitHeadless(), which draws on the CPU and needs neither.";
 
-// The packages are optional: only the graphite backend needs them.
+// The packages are optional: only Graphite needs them.
 const importPackages = async () => {
   try {
     const [webgpu, { Skia }, { default: factory }] = await Promise.all([
@@ -23,7 +23,7 @@ const importPackages = async () => {
     return { webgpu, Skia, factory };
   } catch (e) {
     throw new Error(
-      "[react-native-skia] The graphite backend needs the packages skia-wasm and webgpu, on Node 22.12 or later: " +
+      "[react-native-skia] LoadSkiaHeadless() needs the packages skia-wasm and webgpu, on Node 22.12 or later: " +
         `install them with "npm install skia-wasm webgpu". ${cpuHint} (${describe(e)})`
     );
   }
@@ -41,7 +41,7 @@ export const loadSkiaWasm = async (): Promise<SkiaWasm> => {
   const adapter = await gpu.requestAdapter();
   if (!adapter) {
     throw new Error(
-      "[react-native-skia] The graphite backend found no GPU. On a Linux machine without one, install a software Vulkan driver: " +
+      "[react-native-skia] LoadSkiaHeadless() found no GPU. On a Linux machine without one, install a software Vulkan driver: " +
         `apt-get install -y mesa-vulkan-drivers. ${cpuHint}`
     );
   }

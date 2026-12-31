@@ -6,7 +6,26 @@ slug: /getting-started/headless
 React Native Skia runs in Node: you can draw with the same components and the same Skia API as in your app, and save the result as an image.
 This is useful to generate images on a server, to check a drawing in CI, or to let a coding agent look at what it draws without an emulator.
 
-It needs nothing else than `react-native-skia`, and no GPU. [Graphite](#graphite), an optional backend, draws closer to what a device does.
+Headless drawings run on Skia Graphite, the backend of native platforms.
+There, it is compiled to WebAssembly ([skia-wasm](https://github.com/wcandillon/skia-wasm)) and draws through [Dawn's WebGPU bindings for Node](https://github.com/dawn-gpu/node-webgpu).
+If you don't want to use a GPU or to install these packages, you can draw with [CanvasKit](#canvaskit) on the CPU.
+
+## Installation
+
+Graphite needs Node 22.12 or later and two more packages, of which `webgpu` takes about 130 MB:
+
+```bash
+npm install react-native-skia skia-wasm@0.3.0 webgpu
+```
+
+They are optional peer dependencies: your package manager only installs them if you add them.
+`skia-wasm` has to be the version that `react-native-skia` lists there.
+
+Graphite also needs a GPU or a software Vulkan driver. On a Linux machine without a GPU, such as a CI runner or a container, install one:
+
+```bash
+apt-get install -y mesa-vulkan-drivers
+```
 
 ## Hello World
 
@@ -66,41 +85,29 @@ const typeface = Skia.Typeface.MakeFromData(load("./Roboto-Medium.ttf"));
 const font = Skia.Font(typeface, 32);
 ```
 
-## Graphite
+## CanvasKit
 
-By default, headless drawings run on the CPU with CanvasKit, the build of Skia that the [Web](/docs/getting-started/web) uses.
-They can also run on Skia Graphite, the backend of native platforms.
-Choose it when the result has to look like your app does on a device, for instance in visual regression tests.
+CanvasKit is the build of Skia that the [Web](/docs/getting-started/web) uses.
+It comes with `react-native-skia` and draws on the CPU: there is nothing else to install, and no GPU is needed.
+Its rendering is further from the one of native platforms, so prefer Graphite when the result has to look like your app does on a device, for instance in visual regression tests.
 
-Graphite is compiled to WebAssembly ([skia-wasm](https://github.com/wcandillon/skia-wasm)) and draws through [Dawn's WebGPU bindings for Node](https://github.com/dawn-gpu/node-webgpu).
-These two packages are optional peer dependencies: your package manager only installs them if you add them. They need Node 22.12 or later, and `webgpu` takes about 130 MB.
-
-```bash
-npm install skia-wasm@0.3.0 webgpu
-```
-
-`skia-wasm` has to be the version that `react-native-skia` lists in its peer dependencies.
-Then ask for the backend. The rest of the program stays the same:
+Load it with `LoadSkiaViaCanvasKitHeadless()`, in place of `LoadSkiaHeadless()`. The rest of the program stays the same:
 
 ```tsx
-import { LoadSkiaHeadless } from "react-native-skia/lib/commonjs/headless";
+import { LoadSkiaViaCanvasKitHeadless } from "react-native-skia/lib/commonjs/headless";
 
 (async () => {
-  await LoadSkiaHeadless({ backend: "graphite" });
+  await LoadSkiaViaCanvasKitHeadless();
   // ...
 })();
 ```
 
-Graphite needs a GPU or a software Vulkan driver. On a Linux machine without a GPU, such as a CI runner or a container, install one:
-
-```bash
-apt-get install -y mesa-vulkan-drivers
-```
-
 If the packages or the GPU are missing, `LoadSkiaHeadless()` throws. It doesn't switch to CanvasKit by itself, as the same program would then draw different pixels from one machine to another.
-A program uses one backend: it can't load the other one afterwards.
+A program uses one of the two: it can't load the other one afterwards.
 
-### Limitations
+## Limitations
+
+These are the limitations of Graphite in Node. CanvasKit doesn't have the first one.
 
 - Animated images can't be decoded. `Skia.Image.MakeFromEncoded()` gives you the first frame.
 - WebP images are always encoded with loss, at a quality of 100 too.
