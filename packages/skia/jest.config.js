@@ -31,7 +31,7 @@ module.exports = {
   testPathIgnorePatterns: [
     "/node_modules/",
     // Helpers of the tests, not tests.
-    "/__tests__/(LoadSkiaNode|TestImages|TestSkia)\\.ts$",
+    "/__tests__/(LoadSkiaNode|TestImages|TestSkia|webPage)\\.ts$",
     ...(WASM ? canvasKitOnly : wasmOnly),
   ],
   // The source reads __DEV__, which react-native defines (its jest preset

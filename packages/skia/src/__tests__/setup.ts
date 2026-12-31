@@ -15,7 +15,10 @@ export const CI = process.env.CI === "true";
 export const WEB = process.env.WEB === "true";
 export const itFailsE2e = E2E ? it.failing : it;
 export const itSkipsCanvasKit = WEB || !E2E ? it.skip : it;
+// On devices: what the web does not do, or does its own way.
 export const itRunsE2eOnly = E2E && !WEB ? it : it.skip;
+// On devices and in the browser, and not in Node.
+export const itRunsE2eAndWeb = E2E ? it : it.skip;
 export const itRunsNodeOnly = E2E ? it.skip : it;
 export const itRunsCIAndNodeOnly = CI || !E2E ? it : it.skip;
 export { WASM };
@@ -116,7 +119,15 @@ const defaultCheckImageOptions = {
 // Graphite (skia-wasm) and CanvasKit can differ by a few pixels, in the
 // sampling of a downscaled image for instance. With SKIA_BACKEND=wasm, a
 // reference foo.wasm.png next to foo.png takes its place.
+//
+// The web runs the same CanvasKit as Node: a reference per platform, foo-web.png,
+// is only there when WebGL draws it differently (the edges of glyphs), and is
+// foo-node.png otherwise.
 const referencePath = (p: string) => {
+  if (WEB && p.endsWith("-web.png")) {
+    const node = p.replace(/-web\.png$/, "-node.png");
+    return !fs.existsSync(p) && fs.existsSync(node) ? node : p;
+  }
   if (!WASM) {
     return p;
   }

@@ -349,6 +349,7 @@ In the `packages/skia` folder, we have several scripts set up to help you mainta
 - `yarn tsc`: runs the TypeScript compiler to check for typing issues.
 - `yarn test`: executes the unit tests to ensure existing features work as expected after changes.
 - `yarn e2e`: runs end-to-end tests. For these tests to run properly, you need to have the example app running. Use `yarn ios` or `yarn android` in the `apps/example` folder and navigate to the Tests screen within the app.
+- `yarn e2e:web`: runs the same end-to-end tests in Chromium, on the web version of the example app. Run `yarn web` in the `apps/example` folder first, and `yarn playwright install chromium` once; the tests open the page themselves. `E2E_WEB_URL` is the address of the dev server (`http://localhost:8081` by default), and runs with different `E2E_PORT`s, the shards of `--shard`, can share it.
 
 ### Running End-to-End Tests
 

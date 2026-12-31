@@ -14,6 +14,7 @@ import {
   docPath,
   itRunsE2eOnly,
   decodeBase64PNG,
+  itRunsE2eAndWeb,
 } from "../../../__tests__/setup";
 
 const spiral = `
@@ -114,7 +115,7 @@ half4 main(float2 xy) {
     );
     await checkImage(img, "snapshots/runtime-shader/spiral.png");
   });
-  itRunsE2eOnly(
+  itRunsE2eAndWeb(
     "should be the reference result for the next test (1)",
     async () => {
       const { width, height } = surface;
@@ -183,7 +184,7 @@ half4 main(float2 xy) {
       maxPixelDiff: 4,
     });
   });
-  itRunsE2eOnly(
+  itRunsE2eAndWeb(
     "should be the reference result for the next test (2)",
     async () => {
       const raw = await surface.eval(

@@ -1,5 +1,5 @@
 import { resolveFile, surface } from "../setup";
-import { checkImage, itRunsE2eOnly } from "../../../__tests__/setup";
+import { checkImage, itRunsE2eAndWeb } from "../../../__tests__/setup";
 import { PaintStyle } from "../../../skia/types";
 
 const RobotoRegular = Array.from(
@@ -193,8 +193,7 @@ describe("Paragraph height measurement (#3493)", () => {
     expect(result.latinRects[0].height).toBeGreaterThan(24);
   });
 
-  // Font.measureText is only implemented on iOS/Android.
-  itRunsE2eOnly(
+  itRunsE2eAndWeb(
     "Font.measureText returns bounds tight to the glyphs, unlike Paragraph",
     async () => {
       const result = await surface.eval(
