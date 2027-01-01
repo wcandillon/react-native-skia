@@ -74,10 +74,10 @@ bool RNSkMetalCanvasProvider::renderToCanvas(
 
   if ([[NSThread currentThread] isMainThread]) {
     if (appIsBackgrounded()) {
-      // Request a redraw in the next run loop callback
-      _requestRedraw();
-      // and don't draw now since it might cause errors in the metal renderer if
-      // we try to render while in the background. (see above issue)
+      // Don't draw now since it might cause errors in the metal renderer if we
+      // try to render while in the background. (see above issue)
+      // Don't request a redraw either: retrying here can keep the main queue busy
+      // while the app is backgrounded.
       return false;
     }
 
@@ -110,7 +110,6 @@ bool RNSkMetalCanvasProvider::presentRecordings(
     return false;
   }
   if (appIsBackgrounded()) {
-    _requestRedraw();
     return false;
   }
   return static_cast<RNSkia::DawnWindowContext *>(_ctx.get())
