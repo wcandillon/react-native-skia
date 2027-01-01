@@ -5,6 +5,7 @@
     "provenance": true
   },
   "bin": {
+    "react-native-skia": "scripts/cli.js",
     "setup-skia-web": "scripts/setup-canvaskit.js"
   },
   "title": "React Native Skia",
@@ -15,6 +16,7 @@
   "module": "lib/module/index.js",
   "types": "lib/typescript/index.d.ts",
   "files": [
+    "scripts/cli.js",
     "scripts/setup-canvaskit.js",
     "scripts/apple-binaries-utils.sh",
     "scripts/prepare-apple-binaries.sh",
@@ -96,6 +98,7 @@
   "licenseFilename": "LICENSE.md",
   "readmeFilename": "README.md",
   "peerDependencies": {
+    "esbuild": ">=0.25.0",
     "react": ">=19.0",
     "react-native": ">=0.79",
     "react-native-reanimated": ">=4.0.0",
@@ -104,6 +107,9 @@
     "webgpu": "*"
   },
   "peerDependenciesMeta": {
+    "esbuild": {
+      "optional": true
+    },
     "react-native": {
       "optional": true
     },
