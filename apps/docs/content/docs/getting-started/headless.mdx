@@ -67,9 +67,41 @@ npx tsx hello-world.tsx
 
 `encodeToBytes()` encodes a PNG by default, and also JPEG and WebP: `image.encodeToBytes(ImageFormat.JPEG, 80)`.
 
+## Command Line
+
+To look at a drawing, you don't have to write a script. Install [esbuild](https://esbuild.github.io), which compiles the file:
+
+```bash
+npm install --save-dev esbuild
+```
+
+Then give the command a file whose default export is a component, or an element:
+
+```tsx
+// drawing.tsx
+import { Circle, Fill, vec } from "react-native-skia";
+
+export default ({ width, height }: { width: number; height: number }) => (
+  <>
+    <Fill color="white" />
+    <Circle c={vec(width / 2, height / 2)} r={width / 4} color="cyan" />
+  </>
+);
+```
+
+```bash
+npx react-native-skia render drawing.tsx -o drawing.png --width 390 --height 844 --scale 3
+```
+
+The size is in points, and `--scale` is the number of pixels per point: 3 on most phones.
+The extension of the output chooses between PNG, JPEG and WebP. Add `--canvaskit` to draw with [CanvasKit](#canvaskit) on the CPU.
+
+The imports are the ones of your app, so the same file works in both: in the app, render the component inside of a `<Canvas>`.
+In Node, `react-native-skia` offers its components, the `Skia` object, and helpers such as `vec()` and `rect()`. It doesn't have `<Canvas>` nor the hooks, and the file can't import `react-native` or Reanimated.
+
 ## Coding Agents
 
-A coding agent that writes a drawing can look at it right away: a script like the one above draws it with Graphite, the backend of your app on a device, in about a second.
+A coding agent that writes a drawing can look at it right away: the command above draws it with Graphite, the backend of your app on a device, in a second or two.
 There is no app to build, and no simulator or emulator to start.
 The agent opens the image, compares it with what you asked for, and fixes its code.
 
@@ -77,9 +109,10 @@ Tell your agent about it in the instructions of your project, such as `AGENTS.md
 
 ```md
 After you write or change a React Native Skia drawing, look at it:
-render it to a PNG in Node, as described in
-https://wcandillon.github.io/react-native-skia/docs/getting-started/headless/
-and open the image. Use LoadSkiaHeadless(), which draws with Graphite as the app does.
+keep the drawing in a file of its own, without <Canvas>, as the default export,
+run `npx react-native-skia render <file> -o /tmp/drawing.png --width 390 --height 844`,
+and open the image.
+Documentation: https://wcandillon.github.io/react-native-skia/docs/getting-started/headless/
 ```
 
 This shows one frame of the drawing. Gestures, animations and the performance still need the app.

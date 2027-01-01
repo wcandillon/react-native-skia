@@ -20699,6 +20699,7 @@ __metadata:
     webgpu: 0.6.2
     ws: 8.23.4
   peerDependencies:
+    esbuild: ">=0.25.0"
     react: ">=19.0"
     react-native: ">=0.79"
     react-native-reanimated: ">=4.0.0"
@@ -20706,6 +20707,8 @@ __metadata:
     skia-wasm: 0.3.0
     webgpu: ">=0.6.2"
   peerDependenciesMeta:
+    esbuild:
+      optional: true
     react-native:
       optional: true
     react-native-reanimated:
@@ -20717,6 +20720,7 @@ __metadata:
     webgpu:
       optional: true
   bin:
+    react-native-skia: scripts/cli.js
     setup-skia-web: scripts/setup-canvaskit.js
   languageName: unknown
   linkType: soft
