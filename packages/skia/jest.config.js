@@ -1,7 +1,10 @@
 // SKIA_BACKEND=wasm runs the tests on skia-wasm (Skia Graphite compiled to
 // WebAssembly) on Dawn's bindings for Node, instead of CanvasKit. The web
 // does not draw with it yet: see src/skia/wasm.
-const WASM = process.env.SKIA_BACKEND === "wasm";
+// SKIA_BACKEND=cpu runs them on skia-wasm without a GPU, as
+// LoadSkiaCPUHeadless() does.
+const CPU = process.env.SKIA_BACKEND === "cpu";
+const WASM = CPU || process.env.SKIA_BACKEND === "wasm";
 
 // Tests of one backend only.
 const canvasKitOnly = [
@@ -9,12 +12,15 @@ const canvasKitOnly = [
   "<rootDir>/src/web/__tests__/",
   "<rootDir>/src/views/__tests__/",
   "<rootDir>/src/mock/__tests__/",
-  "<rootDir>/src/headless/__tests__/CanvasKit",
+  "<rootDir>/src/headless/__tests__/MissingPackages",
 ];
 const wasmOnly = [
   "<rootDir>/src/skia/wasm/__tests__/",
   "<rootDir>/src/headless/__tests__/Graphite",
 ];
+
+// Tests that need a GPU.
+const gpuOnly = ["<rootDir>/src/headless/__tests__/Graphite"];
 
 module.exports = {
   preset: "ts-jest",
@@ -37,6 +43,7 @@ module.exports = {
     // Helpers of the tests, not tests.
     "/__tests__/(LoadSkiaNode|TestSkia|webPage)\\.ts$",
     ...(WASM ? canvasKitOnly : wasmOnly),
+    ...(CPU ? gpuOnly : []),
   ],
   // The source reads __DEV__, which react-native defines (its jest preset
   // sets it to true as well).

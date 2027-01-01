@@ -9,7 +9,7 @@
 	"dependencies": {
 		"react": "^19.0.0",
 		"react-native-skia": "workspace:*",
-		"skia-wasm": "0.3.0",
+		"skia-wasm": "0.4.1",
 		"typescript": "^5.2.2",
 		"webgpu": "0.6.2"
 	},

@@ -40,6 +40,11 @@ export class WebContext {
     return this.loaded().device;
   }
 
+  /** Whether Skia draws on the CPU: there is no device, nor textures. */
+  get cpu() {
+    return this.loaded().backend === "cpu";
+  }
+
   get scratch() {
     if (this._scratch === null) {
       this._scratch = new Scratch(this.module);

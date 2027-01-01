@@ -1,3 +1,4 @@
+import { CPU } from "../../../__tests__/TestSkia";
 import { setupSkia } from "../../__tests__/setup";
 import {
   AlphaType,
@@ -40,6 +41,9 @@ const makeStripes = (Skia: SkiaApi, size = 256) => {
   )!;
 };
 
+// What is about textures, or their limits.
+const itNeedsGPU = CPU ? it.skip : it;
+
 describe("Images", () => {
   it("samples the mipmaps of makeTextureImage()", async () => {
     const { Skia } = setupSkia();
@@ -78,7 +82,7 @@ describe("Images", () => {
     expect((await reds(mipmapped))[0]).toBeGreaterThanOrEqual(14);
   });
 
-  it("rejects an image over the size limit of a texture", () => {
+  itNeedsGPU("rejects an image over the size limit of a texture", () => {
     const { Skia, canvas } = setupSkia();
     const ctx = Reflect.get(canvas, "ctx") as WebContext;
     const width = ctx.device.limits.maxTextureDimension2D + 1;
@@ -148,7 +152,7 @@ describe("saveLayer flags", () => {
 });
 
 describe("ShapeBlob", () => {
-  it("fits many large shapes in the atlas", async () => {
+  itNeedsGPU("fits many large shapes in the atlas", async () => {
     const { Skia, canvas, surface } = setupSkia();
     const ctx = Reflect.get(canvas, "ctx") as WebContext;
     const setAtlas = jest.spyOn(ctx.module, "_sk_shape_blob_set_atlas");
