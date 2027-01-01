@@ -31,13 +31,22 @@ const importSkiaWasm = async (caller: string) => {
   }
 };
 
+// With older versions, programs draw but never exit. This is checked here: as a
+// range in the package.json, it would fail the install of apps that have an
+// older version, even if they draw nothing in Node.
+const MIN_WEBGPU = "0.6.1";
+
 const importWebGPU = async () => {
   try {
+    const { version } = require("webgpu/package.json") as { version: string };
+    if (version.localeCompare(MIN_WEBGPU, "en", { numeric: true }) < 0) {
+      throw new Error(`Found webgpu ${version}`);
+    }
     return await import("webgpu");
   } catch (e) {
     throw new Error(
-      "[react-native-skia] LoadSkiaHeadless() needs the package webgpu, on Node 22.12 or later: " +
-        `install it with "npm install webgpu". ${cpuHint} (${describe(e)})`
+      `[react-native-skia] LoadSkiaHeadless() needs the package webgpu, ${MIN_WEBGPU} or later, on Node 22.12 or later: ` +
+        `install it with "npm install webgpu@latest". ${cpuHint} (${describe(e)})`
     );
   }
 };
