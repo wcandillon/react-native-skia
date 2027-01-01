@@ -49,7 +49,7 @@ public:
 
   std::shared_ptr<JsiSkPathEffect> MakeDash(std::vector<float> intervals,
                                             JsiOptional<double> phaseValue) {
-    int phase = phaseValue.has_value() ? *phaseValue : 0;
+    double phase = phaseValue.has_value() ? *phaseValue : 0;
     auto i = SkSpan(intervals.data(), intervals.size());
     auto effect = SkDashPathEffect::Make(i, phase);
     if (effect == nullptr) {
@@ -60,7 +60,7 @@ public:
     return std::make_shared<JsiSkPathEffect>(getContext(), std::move(effect));
   }
 
-  std::shared_ptr<JsiSkPathEffect> MakeDiscrete(int segLength, int dec,
+  std::shared_ptr<JsiSkPathEffect> MakeDiscrete(double segLength, double dec,
                                                 int seedAssist) {
     auto effect = SkDiscretePathEffect::Make(segLength, dec, seedAssist);
     if (effect == nullptr) {

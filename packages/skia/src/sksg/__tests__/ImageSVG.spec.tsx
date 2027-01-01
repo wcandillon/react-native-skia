@@ -5,7 +5,7 @@ import { importSkia } from "../../renderer/__tests__/setup";
 import type { SkSVG } from "../../skia/types";
 import { SkiaSGRoot } from "../Reconciler";
 
-// drawSvg() rasterizes through a DOM image on Web, so it is stubbed out here:
+// drawSVG() rasterizes through a DOM image on Web, so it is stubbed out here:
 // these tests only check where the SVG is placed on the canvas.
 const recordTranslations = async (element: ReactElement) => {
   const { Skia } = importSkia();
@@ -14,7 +14,7 @@ const recordTranslations = async (element: ReactElement) => {
   const surface = Skia.Surface.MakeRaster(128, 128)!;
   const canvas = surface.getCanvas();
   const translate = jest.spyOn(canvas, "translate");
-  jest.spyOn(canvas, "drawSvg").mockImplementation(() => {});
+  jest.spyOn(canvas, "drawSVG").mockImplementation(() => {});
   root.drawOnCanvas(canvas);
   root.unmount();
   return translate;

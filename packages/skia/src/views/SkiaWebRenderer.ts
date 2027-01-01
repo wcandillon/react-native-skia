@@ -8,6 +8,8 @@ import { SkiaSurfaceUnavailableError } from "../skia/types/Errors";
 import { getSharedWebGLContext } from "../skia/web/SharedWebGLContext";
 import type { SharedWebGLContext } from "../skia/web/SharedWebGLContext";
 
+import type { CanvasStats } from "./types";
+
 // The renderer behind the web view (SkiaView.web). A view's <canvas> element
 // owns no WebGL context: its frame is drawn on the context the page shares
 // (SharedWebGLContext) and copied onto the element through a 2D context.
@@ -34,6 +36,7 @@ export type WebFrame = SkPicture[];
 
 export interface Renderer {
   onResize(): void;
+  getSurfaceInfo(): CanvasStats["surface"];
   /**
    * Paints the frame. Returns false when there is nothing to paint on yet
    * (the canvas is unmeasured, the context is lost): the caller keeps the
@@ -106,6 +109,20 @@ export class WebGLRenderer implements Renderer {
     // Sizing the element clears it; the view repaints after a resize.
     canvas.width = width;
     canvas.height = height;
+  }
+
+  // Only the element's bitmap belongs to this view. All views draw via
+  // the same WebGL buffer, which may be larger.
+  getSurfaceInfo(): CanvasStats["surface"] {
+    const { width, height } = this;
+    return width && height
+      ? {
+          pixelWidth: width,
+          pixelHeight: height,
+          format: "rgba8unorm",
+          bytesPerBuffer: width * height * 4,
+        }
+      : null;
   }
 
   // Draws the frame on the shared drawing buffer, at the element's size.

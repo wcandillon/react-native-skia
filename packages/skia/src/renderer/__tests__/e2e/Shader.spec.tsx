@@ -133,6 +133,31 @@ half4 main(float2 p) {
     await checkImage(img, "snapshots/shader/bilinear-interpolation.png");
   });
 
+  it("should accept a Float32Array of any size as a uniform", async () => {
+    const { Skia } = importSkia();
+    const source = Skia.RuntimeEffect.Make(`
+uniform float3x3 m;
+
+half4 main(float2 p) {
+  return half4(m[0][0], m[1][1], m[2][2], 1.0);
+}
+`)!;
+    expect(source).toBeTruthy();
+    const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const reference = await surface.draw(<Fill color="white" />);
+    await checkImage(reference, "snapshots/runtime-effects/matrix-uniform.png");
+    for (const m of [identity, new Float32Array(identity)]) {
+      const img = await surface.draw(
+        <>
+          <Fill color="black" />
+          <Fill>
+            <Shader source={source} uniforms={{ m }} />
+          </Fill>
+        </>
+      );
+      await checkImage(img, "snapshots/runtime-effects/matrix-uniform.png");
+    }
+  });
   it("should display a hue wheel", async () => {
     const { width, height } = surface;
     const { Skia } = importSkia();

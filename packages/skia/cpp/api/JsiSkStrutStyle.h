@@ -78,6 +78,7 @@ public:
                           .utf8(runtime)
                           .c_str();
       }
+      retVal.setFontFamilies(std::move(families));
     }
 
     if (hasValue(runtime, object, "fontStyle")) {

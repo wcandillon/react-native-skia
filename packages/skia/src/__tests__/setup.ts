@@ -8,19 +8,32 @@ import { diff } from "jest-diff";
 import type { Skia, SkSurface, SkImage } from "../skia/types";
 import { AlphaType, ColorType } from "../skia/types";
 
+import { WASM } from "./TestSkia";
+
 export const E2E = process.env.E2E === "true";
 export const CI = process.env.CI === "true";
 export const WEB = process.env.WEB === "true";
 export const itFailsE2e = E2E ? it.failing : it;
 export const itSkipsCanvasKit = WEB || !E2E ? it.skip : it;
+// On devices: what the web does not do, or does its own way.
 export const itRunsE2eOnly = E2E && !WEB ? it : it.skip;
+// On devices and in the browser, and not in Node.
+export const itRunsE2eAndWeb = E2E ? it : it.skip;
 export const itRunsNodeOnly = E2E ? it.skip : it;
 export const itRunsCIAndNodeOnly = CI || !E2E ? it : it.skip;
+export { WASM };
+// What skia-wasm does not do yet on the web (decoding images synchronously,
+// encoding them), or what tests CanvasKit itself.
+export const itSkipsWasm = WASM ? it.skip : it;
+export const describeSkipsWasm = WASM ? describe.skip : describe;
 
 // Whether the object behind an object of the web API was freed: CanvasKit's
-// handles report it with isDeleted().
-export const isDeleted = (obj: unknown) =>
-  (obj as { ref: { isDeleted: () => boolean } }).ref.isDeleted();
+// handles report it with isDeleted(), skia-wasm's objects let go of their
+// pointer.
+export const isDeleted = (obj: unknown) => {
+  const host = obj as { ref?: { isDeleted: () => boolean }; pointer?: number };
+  return host.ref !== undefined ? host.ref.isDeleted() : host.pointer === 0;
+};
 
 export const docPath = (relPath: string) =>
   path.resolve(process.cwd(), `../../apps/docs/public/img/${relPath}`);
@@ -103,6 +116,25 @@ const defaultCheckImageOptions = {
   shouldFail: false,
 };
 
+// Graphite (skia-wasm) and CanvasKit can differ by a few pixels, in the
+// sampling of a downscaled image for instance. With SKIA_BACKEND=wasm, a
+// reference foo.wasm.png next to foo.png takes its place.
+//
+// The web runs the same CanvasKit as Node: a reference per platform, foo-web.png,
+// is only there when WebGL draws it differently (the edges of glyphs), and is
+// foo-node.png otherwise.
+const referencePath = (p: string) => {
+  if (WEB && p.endsWith("-web.png")) {
+    const node = p.replace(/-web\.png$/, "-node.png");
+    return !fs.existsSync(p) && fs.existsSync(node) ? node : p;
+  }
+  if (!WASM) {
+    return p;
+  }
+  const wasm = p.replace(/\.png$/, ".wasm.png");
+  return fs.existsSync(wasm) ? wasm : p;
+};
+
 export const checkImage = async (
   image: SkImage,
   relPath: string,
@@ -111,7 +143,7 @@ export const checkImage = async (
   const options = { ...defaultCheckImageOptions, ...opts };
   const { overwrite, threshold, mute, maxPixelDiff, shouldFail } = options;
   const png = await encodePNG(image);
-  const p = path.resolve(__dirname, relPath);
+  const p = referencePath(path.resolve(__dirname, relPath));
   if (fs.existsSync(p) && !overwrite) {
     const ref = fs.readFileSync(p);
     const baseline = PNG.sync.read(ref);

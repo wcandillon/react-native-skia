@@ -39,8 +39,8 @@ export const Screens: Readonly<Record<string, Screen>> = {
   GraphiteViewTransform: shown(GraphiteViewTransform),
   IsOnMainThread: shown(IsOnMainThread),
   OnLayout: shown(OnLayout),
-  ResizeGrow: shown(ResizeGrow),
-  ResizeShrink: shown(ResizeShrink),
+  ResizeGrow: settling(ResizeGrow),
+  ResizeShrink: settling(ResizeShrink),
   SharedImage: shown(SharedImage),
   SharedValueReads: shown(SharedValueReads),
 };

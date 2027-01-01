@@ -337,13 +337,26 @@ public:
   }
 
   /**
-   * Installs dispose() on the prototype (the shared pieces — __typename__ and
-   * the boxing reconstructor — are installed by
-   * NativeObject::installPrototype). Must be called from definePrototype().
+   * Installs dispose() on the prototype, also under the symbol that `using`
+   * looks up (the shared pieces — __typename__ and the boxing reconstructor —
+   * are installed by NativeObject::installPrototype). Must be called from
+   * definePrototype().
    */
   static void installCommon(jsi::Runtime &runtime, jsi::Object &prototype) {
     JsiSkNativeObject<Derived>::installHostMethod(runtime, prototype, "dispose",
                                                   &Derived::dispose);
+    const auto dispose = prototype.getProperty(runtime, "dispose");
+    auto symbolCtor = runtime.global().getPropertyAsObject(runtime, "Symbol");
+    auto symbol = symbolCtor.getProperty(runtime, "dispose");
+    if (symbol.isSymbol()) {
+      Derived::defineSymbolProperty(runtime, prototype, symbol, dispose);
+    }
+    // What the helpers of Babel use when the runtime has no Symbol.dispose
+    Derived::defineSymbolProperty(
+        runtime, prototype,
+        symbolCtor.getPropertyAsFunction(runtime, "for").callWithThis(
+            runtime, symbolCtor, "Symbol.dispose"),
+        dispose);
   }
 
 protected:

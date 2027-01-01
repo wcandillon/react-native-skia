@@ -70,7 +70,7 @@ const drawFrame = (
 
 // A GPU-backed image: drawn into an offscreen surface on the JS thread and
 // sampled by both views.
-export const useGpuImage = () => {
+export const useGPUImage = () => {
   const [image, setImage] = useState<SkImage | null>(null);
   useEffect(() => {
     const size = 256;
@@ -152,7 +152,7 @@ const UIRuntimeView = ({ image }: { image: SkImage | null }) => {
 };
 
 export const Graphite = () => {
-  const image = useGpuImage();
+  const image = useGPUImage();
   return (
     <View style={styles.container}>
       <Text style={styles.label}>Recorded on the JS thread</Text>

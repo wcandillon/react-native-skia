@@ -68,7 +68,10 @@ public:
             .getProperty(runtime, jsi::PropNameID::forAscii(runtime, "buffer"))
             .asObject(runtime)
             .getArrayBuffer(runtime);
-    auto bfrPtr = reinterpret_cast<float *>(buffer.data(runtime));
+    // The view may start further in the buffer (a subarray).
+    auto offset = static_cast<size_t>(
+        object.getProperty(runtime, "byteOffset").asNumber());
+    auto bfrPtr = reinterpret_cast<float *>(buffer.data(runtime) + offset);
     if (bfrPtr[0] > 1 || bfrPtr[1] > 1 || bfrPtr[2] > 1 || bfrPtr[3] > 1) {
       return SK_ColorBLACK;
     }

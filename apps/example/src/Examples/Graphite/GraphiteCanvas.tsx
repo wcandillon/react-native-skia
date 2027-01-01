@@ -20,7 +20,7 @@ import {
   useSharedValue,
 } from "react-native-reanimated";
 
-import { palette, useGpuImage } from "./Graphite";
+import { palette, useGPUImage } from "./Graphite";
 
 // How <Canvas> produces its frames: the scene is recorded once on the JS
 // thread; the Reanimated UI runtime only reads the shared values into it; the
@@ -144,7 +144,7 @@ const StaticCanvas = () => (
 );
 
 export const GraphiteCanvasExample = () => {
-  const image = useGpuImage();
+  const image = useGPUImage();
   const [snapshot, setSnapshot] = useState<string | null>(null);
   return (
     <View style={styles.container}>

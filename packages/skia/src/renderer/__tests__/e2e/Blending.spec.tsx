@@ -84,6 +84,28 @@ describe("Test Blending", () => {
     });
   });
 
+  it("should reject the custom blend modes where Skia has none", async () => {
+    const result = await surface.eval((Skia) => {
+      const plusLighter = 1002;
+      const color = Skia.Color("red");
+      const shader = Skia.Shader.MakeColor(color);
+      const filter = Skia.ImageFilter.MakeOffset(1, 1, null);
+      return [
+        () => Skia.Shader.MakeBlend(plusLighter, shader, shader),
+        () => Skia.ColorFilter.MakeBlend(color, plusLighter),
+        () => Skia.ImageFilter.MakeBlend(plusLighter, filter, filter),
+      ].map((makeBlend) => {
+        try {
+          makeBlend();
+          return "accepted";
+        } catch (e) {
+          return "rejected";
+        }
+      });
+    });
+    expect(result).toEqual(["rejected", "rejected", "rejected"]);
+  });
+
   it("should blend using multiply", async () => {
     const { vec } = importSkia();
     const { width } = surface;

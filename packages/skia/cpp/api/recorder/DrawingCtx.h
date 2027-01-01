@@ -181,12 +181,12 @@ public:
   SkCanvas *canvas;
   /** The animated values of the recording being replayed, when it has any. */
   const ValueBlock *values = nullptr;
-  /** What the commands keep between replays, when this replay has it. */
-  ReplayCache *cache = nullptr;
+  /** Whether this replay can use what the commands keep (see ReplayCache). */
+  bool hasCache = false;
   /**
    * Held by a command while it draws through an object that drawing changes
    * (a paragraph is laid out, an SVG sized, a Skottie animation sought): two
-   * replays of a recording can run at once (a snapshot while the render
+   * replays of a canvas can run at once (a snapshot while the render
    * thread draws), and such an object is not made for two threads. Set by
    * the recording for the time of a replay.
    */

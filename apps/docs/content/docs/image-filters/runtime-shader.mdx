@@ -16,6 +16,7 @@ Because RuntimeShader doesn't take into account the pixel density scaling, we re
 | Name      | Type              |  Description                     |
 |:----------|:------------------|:---------------------------------|
 | source    | `SkRuntimeEffect` | Shader to use as an image filter |
+| uniforms? | `Uniforms`        | Uniform values of the shader |
 | children? | `ImageFilter`   | Optional image filter to be applied first |
 
 
@@ -65,7 +66,7 @@ uniform shader image;
 
 half4 main(float2 xy) {
   if (xy.x < 256 * ${pd}/2) {
-    return color;
+    return image.eval(xy);
   }
   return image.eval(xy).rbga;
 }

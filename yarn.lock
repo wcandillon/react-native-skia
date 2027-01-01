@@ -6230,6 +6230,25 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@retine/react-native@npm:0.8.2":
+  version: 0.8.2
+  resolution: "@retine/react-native@npm:0.8.2"
+  dependencies:
+    "@retine/sdk": 0.8.2
+  peerDependencies:
+    react: ">=18"
+    react-native: ">=0.79"
+  checksum: 36a8211a00e1465a32794bcc79b561997456b262f38dc17b5346d664624d5210c51835e02111eda954de3eebfb81f4eae8a5f3f66c1b1c57f9dc080a45f37228
+  languageName: node
+  linkType: hard
+
+"@retine/sdk@npm:0.8.2":
+  version: 0.8.2
+  resolution: "@retine/sdk@npm:0.8.2"
+  checksum: 4716659d6b40d9578cf756dd395a12742c4bfbac61a6f7a4d809d385bec6084fb56dc895af7f2f6b9bc94ad9448f077fbdf04f4f1f0c2e64718d9a68faa28867
+  languageName: node
+  linkType: hard
+
 "@rnx-kit/metro-config@npm:^2.0.0":
   version: 2.2.6
   resolution: "@rnx-kit/metro-config@npm:2.2.6"
@@ -10187,15 +10206,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cssesc@npm:^3.0.0":
-  version: 3.0.0
-  resolution: "cssesc@npm:3.0.0"
-  bin:
-    cssesc: bin/cssesc
-  checksum: f8c4ababffbc5e2ddf2fa9957dda1ee4af6048e22aeda1869d0d00843223c1b13ad3f5d88b51caa46c994225eacb636b764eb807a8883e2fb6f99b4f4e8c48b2
-  languageName: node
-  linkType: hard
-
 "cssstyle@npm:^4.2.1":
   version: 4.6.0
   resolution: "cssstyle@npm:4.6.0"
@@ -11159,7 +11169,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"esbuild@npm:^0.28.2, esbuild@npm:~0.28.0":
+"esbuild@npm:0.28.2, esbuild@npm:^0.28.2, esbuild@npm:~0.28.0":
   version: 0.28.2
   resolution: "esbuild@npm:0.28.2"
   dependencies:
@@ -11877,6 +11887,8 @@ __metadata:
     "@react-navigation/native": ^7.5.2
     "@react-navigation/native-stack": ^7.21.1
     "@react-navigation/stack": 7.12.2
+    "@retine/react-native": 0.8.2
+    "@retine/sdk": 0.8.2
     "@rnx-kit/metro-config": ^2.0.0
     "@testing-library/react-native": ^13.1.0
     "@types/jest": ^29.5.13
@@ -13617,9 +13629,9 @@ __metadata:
   linkType: hard
 
 "http-cache-semantics@npm:^4.1.1":
-  version: 4.2.0
-  resolution: "http-cache-semantics@npm:4.2.0"
-  checksum: 7a7246ddfce629f96832791176fd643589d954e6f3b49548dadb4290451961237fab8fcea41cd2008fe819d95b41c1e8b97f47d088afc0a1c81705287b4ddbcc
+  version: 4.3.0
+  resolution: "http-cache-semantics@npm:4.3.0"
+  checksum: ca72a39d6a1a45b1cb1ddb37c9bac9ce69737a20e2f37cbf9866198424c370686c0bb19f125813e15da256a2f9d526a0fdfc7236b1f078826f2742ab95c93040
   languageName: node
   linkType: hard
 
@@ -15754,14 +15766,14 @@ __metadata:
   linkType: hard
 
 "js-yaml@npm:^3.13.1, js-yaml@npm:^3.14.1":
-  version: 3.15.2
-  resolution: "js-yaml@npm:3.15.2"
+  version: 3.15.3
+  resolution: "js-yaml@npm:3.15.3"
   dependencies:
     argparse: ^1.0.7
     esprima: ^4.0.0
   bin:
     js-yaml: bin/js-yaml.js
-  checksum: 774d62285fa9aad3883603a7186c58619b582f0257ccf4d7b518dc2dc5c7f88f14b649c1149112b4494da832ba824c35a3e2fda776a12dbe02e99f7adc3a8a47
+  checksum: 0a0b1b2a853163306aa7e6eb6ccd3d61b056cf468995d52aff2add48462aacaa38ecd101d25ce5ef025d48ff94d4294619a3e339405624c51cf5c1c5d70b180a
   languageName: node
   linkType: hard
 
@@ -19975,12 +19987,11 @@ __metadata:
   linkType: hard
 
 "postcss-selector-parser@npm:^7.0.0":
-  version: 7.1.6
-  resolution: "postcss-selector-parser@npm:7.1.6"
+  version: 7.2.1
+  resolution: "postcss-selector-parser@npm:7.2.1"
   dependencies:
-    cssesc: ^3.0.0
     util-deprecate: ^1.0.2
-  checksum: 4588a63d378cc46b85e19bdbcd157431094bfad096d022deadf81569a804ce3d3aa80257b1f4f81206d50f10f952472438243a8e916f5b6f905ba5fbb052e4a1
+  checksum: 96c6bc63202a833f8ba1735faffacafab6e3535b3d5278b54b641b33342f38841d237c4c19ebb1ef38d857034611a056fe1910709c39761d9095036d9405e0d3
   languageName: node
   linkType: hard
 
@@ -20652,7 +20663,9 @@ __metadata:
     "@types/react-dom": ^19.0.0
     "@types/react-reconciler": 0.33.1
     "@types/ws": 8.5.3
+    "@webgpu/types": 0.1.66
     canvaskit-wasm: 0.41.1
+    esbuild: 0.28.2
     eslint: 9.36.0
     eslint-config-react-native-wcandillon: 5.0.1
     eslint-plugin-import: 2.32.0
@@ -20662,6 +20675,7 @@ __metadata:
     jest-diff: 29.7.0
     jest-environment-jsdom: 30.0.0
     merge-dirs: 0.2.1
+    playwright: 1.64.1
     pngjs: 6.0.0
     prettier: 2.8.7
     react: 19.3.0
@@ -20674,11 +20688,13 @@ __metadata:
     rimraf: 3.0.2
     semantic-release: ^24.1.0
     semantic-release-yarn: ^3.0.2
-    tar: ^8.0.2
+    skia-wasm: 0.3.0
+    tar: ^8.2.2
     ts-jest: 29.4.3
     tsx: ^4.21.0
     typescript: ^5.2.2
-    ws: 8.23.0
+    webgpu: 0.6.2
+    ws: 8.23.4
   peerDependencies:
     react: ">=19.0"
     react-native: ">=0.79"
@@ -22347,6 +22363,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"skia-wasm@npm:0.3.0":
+  version: 0.3.0
+  resolution: "skia-wasm@npm:0.3.0"
+  dependencies:
+    "@webgpu/types": ^0.1.69
+  checksum: c35dbbedd56e3dd1279c87fc12ef6199bbcaa08c3f45268fbe9fc52b64dade40ce1d2d0307c67367838e7677d26056a54fbd3365145a55214a109ee3023cf05e
+  languageName: node
+  linkType: hard
+
 "skin-tone@npm:^2.0.0":
   version: 2.0.0
   resolution: "skin-tone@npm:2.0.0"
@@ -23114,10 +23139,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tar@npm:^8.0.2":
-  version: 8.0.2
-  resolution: "tar@npm:8.0.2"
-  checksum: 4c5051e88906e3728ec1fde7d66eb9a1084d27373fda9fb547e8dad2a646187007bb5e34befba155242e90f132406990f6326a7748bfa1b26f809a959df2e69b
+"tar@npm:^8.2.2":
+  version: 8.2.2
+  resolution: "tar@npm:8.2.2"
+  checksum: 3a1d9ad5d40126289521bbd402002ea11b3647b2e15c22531cc74da16442bda7d535a4ae2b8242f28bf2389fa98a43d74038d0ccd109d7946923b3faa4da1b14
   languageName: node
   linkType: hard
 
@@ -23823,11 +23848,11 @@ __metadata:
   linkType: hard
 
 "ua-parser-js@npm:^1.0.35":
-  version: 1.0.41
-  resolution: "ua-parser-js@npm:1.0.41"
+  version: 1.0.42
+  resolution: "ua-parser-js@npm:1.0.42"
   bin:
     ua-parser-js: script/cli.js
-  checksum: a57c258ea3a242ade7601460ddf9a7e990d8d8bffc15df2ca87057a81993ca19f5045432c744d07bf2d9f280665d84aebb08630c5af5bea3922fdbe8f6fe6cb0
+  checksum: 99dade6ad9205fbea14a6b8bdfad49e0f00f0550eda4c88d6097cb5b5973c970a2955d86922ef2b6bc6d4cb70705f6a0e4c1b26e49ab3524cbca765633ad937f
   languageName: node
   linkType: hard
 
@@ -24435,6 +24460,16 @@ __metadata:
   languageName: node
   linkType: hard
 
+"webgpu@npm:0.6.2":
+  version: 0.6.2
+  resolution: "webgpu@npm:0.6.2"
+  dependencies:
+    "@webgpu/types": ^0.1.72
+    debug: ^4.4.0
+  checksum: 2c3ac19f9461103e8442a6c5720de6f08097a31ed99a4627b8d15411619de17e820c6352218c2d0833f5911952f1ab5891704a8bc5c684e0bb571d735517de0c
+  languageName: node
+  linkType: hard
+
 "webidl-conversions@npm:^3.0.0":
   version: 3.0.1
   resolution: "webidl-conversions@npm:3.0.1"
@@ -24704,9 +24739,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ws@npm:8.23.0":
-  version: 8.23.0
-  resolution: "ws@npm:8.23.0"
+"ws@npm:8.23.4":
+  version: 8.23.4
+  resolution: "ws@npm:8.23.4"
   peerDependencies:
     bufferutil: ^4.0.1
     utf-8-validate: ">=5.0.2"
@@ -24715,7 +24750,7 @@ __metadata:
       optional: true
     utf-8-validate:
       optional: true
-  checksum: 7d7d872a7a2a23a5e4e0cff30327c3dc571f04284ee2117455bdd4c3c35432d5851d9472d1a41c999c759eb593f8ea3f5755763100b26ca6d7d00b66324841c2
+  checksum: fc456ecec26b637610eea10e41be946d0f87e756430c41b311064a07f8410f4311f178a0a897b192925235c199bc04a0d9702ed733015b00fdaa9bd7d4cd1ba9
   languageName: node
   linkType: hard
 

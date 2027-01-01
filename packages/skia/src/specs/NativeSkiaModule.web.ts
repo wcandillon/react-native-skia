@@ -5,12 +5,14 @@ import type {
   SkPicture,
   SkRect,
 } from "../skia/types";
-import type { ISkiaViewApi } from "../views/types";
+import type { CanvasStats, ISkiaViewApi } from "../views/types";
+import { WebCanvasStats } from "../views/WebCanvasStats";
 
 /** What the web view registers under its native id. */
 export interface SkiaWebViewHandle {
   /** Shows a picture: the frame of a <Canvas>. */
-  setPicture(picture: SkPicture): void;
+  setPicture(picture: SkPicture, recordingTime?: number): void;
+  getStats(): CanvasStats;
   /** The recording side of the view, see SkiaGraphiteView. */
   getContext(): SkGraphiteContext;
   getSize(): { width: number; height: number };
@@ -34,7 +36,10 @@ export interface SkiaWebViewHandle {
 export type ISkiaViewApiWeb = ISkiaViewApi & {
   nextNativeId: number;
   views: Record<string, SkiaWebViewHandle>;
-  deferedPictures: Record<string, SkPicture>;
+  deferredPictures: Record<
+    string,
+    { picture: SkPicture; recordingTime: number }
+  >;
   unregisteredViews: Set<string>;
   registerView(nativeId: string, view: SkiaWebViewHandle): void;
   unregisterView(nativeId: string): void;
@@ -42,19 +47,20 @@ export type ISkiaViewApiWeb = ISkiaViewApi & {
 
 global.SkiaViewApi = {
   nextNativeId: 1000,
-  allocateNativeId() {
+  allocateNativeID() {
     return this.nextNativeId++;
   },
   views: {},
-  deferedPictures: {},
+  deferredPictures: {},
   unregisteredViews: new Set<string>(),
   web: true,
   registerView(nativeId: string, view: SkiaWebViewHandle) {
     this.unregisteredViews.delete(nativeId);
     // Maybe a picture for this view was already set
-    if (this.deferedPictures[nativeId]) {
-      view.setPicture(this.deferedPictures[nativeId] as SkPicture);
-      delete this.deferedPictures[nativeId];
+    const deferred = this.deferredPictures[nativeId];
+    if (deferred) {
+      view.setPicture(deferred.picture, deferred.recordingTime);
+      delete this.deferredPictures[nativeId];
     }
     this.views[nativeId] = view;
   },
@@ -63,22 +69,32 @@ global.SkiaViewApi = {
     // canvas element, so a stale entry retains the whole detached DOM tree.
     this.unregisteredViews.add(nativeId);
     delete this.views[nativeId];
-    delete this.deferedPictures[nativeId];
+    delete this.deferredPictures[nativeId];
   },
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  setJsiProperty(nativeId: number, name: string, value: any) {
+  setJSIProperty(
+    nativeId: number,
+    name: string,
+    value: unknown,
+    recordingTime = 0
+  ) {
     if (name === "picture") {
+      const picture = value as SkPicture;
       const id = `${nativeId}`;
       const view = this.views[id];
       if (view) {
-        view.setPicture(value);
+        view.setPicture(picture, recordingTime);
       } else if (!this.unregisteredViews.has(id)) {
-        this.deferedPictures[id] = value;
+        this.deferredPictures[id] = { picture, recordingTime };
       }
       // Otherwise the view has unmounted (e.g. a trailing animation frame):
       // drop the picture instead of deferring it for an id that will never
       // register again, which would retain it forever.
     }
+  },
+  getStats(nativeId: number) {
+    return (
+      this.views[nativeId]?.getStats() ?? new WebCanvasStats().snapshot(null)
+    );
   },
   size(nativeId: number) {
     if (this.views[`${nativeId}`]) {

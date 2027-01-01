@@ -134,7 +134,7 @@ export interface PathFactory {
    * Interpolates between two paths.
    * @param start - starting path
    * @param end - ending path
-   * @param weight - interpolation weight (0 = start, 1 = end)
+   * @param weight - interpolation weight (1 = start, 0 = end)
    * @returns interpolated path or null if paths are not interpolatable
    */
   Interpolate(start: SkPath, end: SkPath, weight: number): SkPath | null;

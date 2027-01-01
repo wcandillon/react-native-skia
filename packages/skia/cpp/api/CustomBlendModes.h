@@ -71,9 +71,9 @@ inline void applyBlendMode(SkPaint &paint, int blendModeValue) {
 
 // Converts a JS blend mode value to an SkBlendMode for the Skia entry points
 // that take a plain SkBlendMode rather than a paint (drawPatch, drawVertices,
-// drawAtlas, drawColor). The custom blend modes above only go through a paint
-// (applyBlendMode), so they - and any other out of range value - are rejected
-// instead of being cast blindly.
+// drawAtlas, drawColor, the MakeBlend factories). The custom blend modes above
+// only go through a paint (applyBlendMode), so they - and any other out of
+// range value - are rejected instead of being cast blindly.
 inline SkBlendMode toBlendMode(double blendModeValue) {
   auto value = static_cast<int>(blendModeValue);
   if (value < 0 || value > static_cast<int>(SkBlendMode::kLastMode)) {

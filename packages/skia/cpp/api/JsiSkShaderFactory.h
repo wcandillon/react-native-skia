@@ -6,6 +6,7 @@
 
 #include <jsi/jsi.h>
 
+#include "CustomBlendModes.h"
 #include "JsiSkColor.h"
 #include "JsiSkColorFilter.h"
 #include "JsiSkConverters.h"
@@ -133,7 +134,7 @@ public:
   std::shared_ptr<JsiSkShader> MakeBlend(double blendMode, sk_sp<SkShader> one,
                                          sk_sp<SkShader> two) {
     sk_sp<SkShader> gradient =
-        SkShaders::Blend(static_cast<SkBlendMode>(blendMode), one, two);
+        SkShaders::Blend(toBlendMode(blendMode), one, two);
     return std::make_shared<JsiSkShader>(getContext(), std::move(gradient));
   }
 

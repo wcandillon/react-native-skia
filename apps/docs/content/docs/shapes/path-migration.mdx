@@ -131,7 +131,7 @@ const path = builder.build();
 const path = Skia.PathBuilder.Make()
   .moveTo(0, 0)
   .lineTo(100, 100)
-  .arcTo(50, 50, 0, true, true, 100, 0)
+  .arcToRotated(50, 50, 0, true, true, 100, 0)
   .close()
   .build();
 ```
@@ -185,9 +185,12 @@ const gesture = Gesture.Pan()
   .onStart((e) => {
     pathBuilder.value.reset();
     pathBuilder.value.moveTo(e.x, e.y);
+    notifyChange(pathBuilder);
   })
   .onChange((e) => {
     pathBuilder.value.lineTo(e.x, e.y);
+    // The builder is modified in place: Reanimated needs to be told
+    notifyChange(pathBuilder);
   });
 
 // Convert to path for rendering
@@ -203,7 +206,7 @@ const path = useDerivedValue(() => {
 Construction:
 - `moveTo(x, y)`, `lineTo(x, y)`, `quadTo(...)`, `cubicTo(...)`, `conicTo(...)`
 - `rMoveTo(...)`, `rLineTo(...)`, `rQuadTo(...)`, `rCubicTo(...)`, `rConicTo(...)`
-- `arcTo(...)`, `arcToOval(...)`, `arcToRotated(...)`
+- `arcToOval(...)`, `arcToRotated(...)`, `rArcTo(...)`, `arcToTangent(...)`
 - `addRect(...)`, `addOval(...)`, `addCircle(...)`, `addRRect(...)`, `addArc(...)`, `addPath(...)`
 - `close()`, `reset()`
 - `setFillType(...)`, `setIsVolatile(...)`
@@ -225,7 +228,7 @@ Operations:
 - `Skia.Path.Simplify(path)` → `SkPath | null`
 - `Skia.Path.Dash(path, on, off, phase)` → `SkPath | null`
 - `Skia.Path.AsWinding(path)` → `SkPath | null`
-- `Skia.Path.Interpolate(start, end, weight)` → `SkPath | null`
+- `Skia.Path.Interpolate(start, end, weight)` → `SkPath | null` (a weight of 1 gives `start`, 0 gives `end`)
 
 ### SkPath Instance Methods (Immutable)
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Skia } from "../Skia";
 import type { SkData, DataSourceParam, SkJSIInstance } from "../types";
@@ -41,28 +41,26 @@ export const useLoading = <T extends SkJSIInstance<string>>(
   loader: () => Promise<T | null>,
   onError?: (err: Error) => void
 ) => {
-  const mounted = useRef(false);
   const [data, setData] = useState<T | null>(null);
-  const dataRef = useRef<T | null>(null);
   useEffect(() => {
-    mounted.current = true;
+    // Of this load alone: one that ends after the source has changed is
+    // outdated, and must not replace what the new source gives.
+    let current = true;
     loader().then(
       (value) => {
-        if (mounted.current) {
+        if (current) {
           setData(value);
-          dataRef.current = value;
         }
       },
       (err) => {
-        if (mounted.current) {
+        if (current) {
           setData(null);
-          dataRef.current = null;
         }
         reportError(err, onError);
       }
     );
     return () => {
-      mounted.current = false;
+      current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source]);

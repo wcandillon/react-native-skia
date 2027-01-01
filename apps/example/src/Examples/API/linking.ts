@@ -14,6 +14,7 @@ export const apiScreenPaths: Record<keyof Routes, string> = {
   Paragraphs2: "paragraphs2",
   ParagraphPath: "paragraph-path",
   GlyphBounds: "glyph-bounds",
+  ColorFont: "color-font",
   Clipping: "clipping",
   Touch: "touch",
   PathEffect: "path-effect",

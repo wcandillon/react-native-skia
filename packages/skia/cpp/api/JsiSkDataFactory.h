@@ -64,8 +64,12 @@ public:
             .asObject(runtime)
             .getArrayBuffer(runtime);
 
-    auto data =
-        SkData::MakeWithCopy(buffer.data(runtime), buffer.size(runtime));
+    // The view's own range of the buffer, not all of it.
+    auto offset = static_cast<size_t>(
+        array.getProperty(runtime, "byteOffset").asNumber());
+    auto length = static_cast<size_t>(
+        array.getProperty(runtime, "byteLength").asNumber());
+    auto data = SkData::MakeWithCopy(buffer.data(runtime) + offset, length);
     return makeJsiObject(
         runtime, std::make_shared<JsiSkData>(getContext(), std::move(data)));
   }

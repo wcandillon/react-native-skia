@@ -105,9 +105,9 @@ const bird = useAnimatedImage(
 const image = bird.getCurrentFrame();
 // decode the next frame
 bird.decodeNextFrame();
-// fetch the current frame number
-const currentFrame = bird.currentFrameDuration();
+// fetch the duration of the current frame, in milliseconds
+const frameDuration = bird.currentFrameDuration();
 // fetch the total number of frames
 const frameCount = bird.getFrameCount();
-console.log({ frameCount, currentFrame, image });
+console.log({ frameCount, frameDuration, image });
 ```

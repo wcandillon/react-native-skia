@@ -1,5 +1,12 @@
 import Rea from "../external/reanimated/ReanimatedProxy";
-import type { JsiRecorder, SkCanvas, Skia, SkPicture } from "../skia/types";
+import type {
+  JSICanvasStore,
+  JSIDisplayList,
+  SharedValueReader,
+  SkCanvas,
+  Skia,
+  SkPicture,
+} from "../skia/types";
 import {
   HAS_REANIMATED_3,
   HAS_REANIMATED_4,
@@ -14,6 +21,9 @@ import "../views/api";
 
 // create local reference for `strictGlobal` option in Worklets
 const { SkiaViewApi } = globalThis;
+
+/** The ids the value stores know the shared values by. */
+const sharedValueIDs = new WeakMap<object, number>();
 
 let hasWarnedAboutReanimatedSupport = false;
 
@@ -51,26 +61,38 @@ const reportUnsupportedReanimated = () => {
 };
 
 /**
- * Records the scene graph into the native recorder, on the JS thread, once
+ * Records the scene graph into a native display list, on the JS thread, once
  * per React commit that changes it and once per render() (Reconciler.ts).
  *
- * On screen, the recorder is handed to the view, which owns it and replays it
- * on the render thread pool. The Reanimated mapper only pushes the shared
- * values into that recorder through the view id: no Skia object is captured
- * by a worklet, so nothing on the UI runtime holds native memory. The JS
- * wrapper is disposed right after the handoff, so the view is the sole owner
- * and the resources referenced by the recording (images, pictures) are
- * released when the view replaces it or is torn down, not when a garbage
- * collector gets around to a wrapper. A recording without shared values is
- * turned into a picture by the view.
+ * On screen, the store of the canvas presents the display list on the view,
+ * which owns it and replays it on the render thread pool. The Reanimated
+ * mapper only reads the shared values through the view id: no Skia object is
+ * captured by a worklet, so nothing on the UI runtime holds native memory. The
+ * JS wrappers are disposed right after the handoff, so the resources the
+ * display list references (images, pictures) are released when the view
+ * replaces it or is torn down, not when a garbage collector gets around to a
+ * wrapper. A display list without shared values is turned into a picture by
+ * the view.
  *
  * Recording reads no shared value: on Reanimated 4, a read on the JS thread
  * is a blocking round trip to the UI thread, and reading a picture held by a
  * shared value wraps it for the JS runtime (a wrapper per commit, charged to
- * the garbage collector). The mapper runs once as it starts and reads every
- * shared value on the UI thread, at the same moment; the view draws the
- * recording from that first read on (see RNSkGraphiteProducer) and keeps
- * showing the previous frame until then.
+ * the garbage collector). The mapper reads them on the UI thread, into the
+ * value store of the canvas, which outlives the recordings: a commit that
+ * reads the same shared values changes neither the values nor the mapper,
+ * and the view draws its recording at once.
+ *
+ * The one rule: a mapper is started when present() returns a reader, for a
+ * recording that reads a shared value the store has no value for yet, or
+ * another set of them. It runs once as it
+ * starts, on the next frame of the UI thread, and reads every shared value;
+ * the view draws a recording that needs it from there on, and keeps showing
+ * the previous frame until then (see RNSkGraphiteProducer).
+ *
+ * A commit only records the nodes it changes: React keeps the others as they
+ * are, and the recording shares their native commands with the one before it
+ * (see NodeStore.h). The store holds the last recording for that, so until
+ * the next commit or the unmount.
  *
  * Unmounting does not clear the view: the native view can outlive the React
  * tree (exit animations, screen transitions) and keeps showing its last frame
@@ -82,11 +104,7 @@ const reportUnsupportedReanimated = () => {
 class NativeContainer extends Container {
   private mapperId: number | null = null;
   private picture: SkPicture | null = null;
-  /** The recording the view owns and its shared values, if any. */
-  private installed: {
-    recorderId: number;
-    sharedValues: ReturnType<JsiRecorder["getSharedValues"]>;
-  } | null = null;
+  private store: JSICanvasStore | null = null;
 
   private stopMapper() {
     if (this.mapperId !== null) {
@@ -95,10 +113,28 @@ class NativeContainer extends Container {
     }
   }
 
+  /** Has the mapper read other shared values, on the UI thread, if any. */
+  private restartMapper({ id, sharedValues }: SharedValueReader) {
+    this.stopMapper();
+    if (sharedValues.length === 0) {
+      return;
+    }
+    const { nativeId } = this;
+    // A mapper runs once when it starts: that run reads every shared value on
+    // the UI thread.
+    this.mapperId = Rea.startMapper(() => {
+      "worklet";
+      SkiaViewApi.applyUpdates(nativeId, id, sharedValues);
+    }, sharedValues);
+  }
+
   unmount() {
     super.unmount();
     this.stopMapper();
-    this.installed = null;
+    // The store lets go of the shared values. The recording the view owns
+    // keeps the values it draws with.
+    this.store?.dispose();
+    this.store = null;
     this.picture?.dispose();
     this.picture = null;
   }
@@ -111,65 +147,52 @@ class NativeContainer extends Container {
   }
 
   redraw() {
-    this.stopMapper();
-    this.installed = null;
     if (this.unmounted) {
       // The unmount commit triggers a last redraw: recording it would
       // resurrect a recording for a container that has just let go of it.
       return;
     }
-    const recorder = this.Skia.Recorder();
+    // Should this fail, the view keeps the recording it has, and the mapper
+    // that animates it.
+    if (this.nativeId !== -1 && this.store === null) {
+      this.store = this.Skia.CanvasStore();
+    }
+    const recorder =
+      this.store !== null
+        ? this.Skia.Recorder(this.store, sharedValueIDs)
+        : this.Skia.Recorder();
+    let list: JSIDisplayList | null = null;
     try {
       visit(recorder, this.root);
-      if (this.nativeId === -1) {
+      list = recorder.finish();
+      if (this.store !== null) {
+        this.present(this.store, list);
+      } else {
         // No mapper will update the picture: it is played with the current
         // values of the shared values, which makePicture() reads on this
-        // thread (it needs the recorder to still hold them). The previous
-        // frame stays until the new one is recorded.
-        const picture = recorder.makePicture();
+        // thread. The previous frame stays until the new one is recorded.
+        const picture = list.makePicture();
         this.picture?.dispose();
         this.picture = picture;
-      } else {
-        this.installRecording(recorder);
       }
     } finally {
-      // The wrapper is disposed right away: it would otherwise co-own the
-      // recording until the JS garbage collector finalizes it.
+      // The wrappers are disposed right away: they would otherwise co-own the
+      // recording until the JS garbage collector finalizes them.
+      list?.dispose();
       recorder.dispose();
     }
   }
 
-  /**
-   * Hands the recording to the view, which owns it from here on, and drives
-   * its shared values from the UI thread.
-   */
-  private installRecording(recorder: JsiRecorder) {
-    const { nativeId } = this;
-    const sharedValues = recorder.getSharedValues();
-    // stopMapper() only takes effect on the UI thread later, so the previous
-    // mapper can still fire after the new recording is installed. Tagging the
-    // updates with the recording id lets the view ignore them.
-    const recorderId = recorder.getId();
-    // The view takes ownership of the recorder and draws it (right away for a
-    // static scene, from the first update on otherwise).
-    SkiaViewApi.setJsiProperty(nativeId, "recorder", recorder);
-    if (sharedValues.length === 0) {
-      return;
-    }
-    this.installed = { recorderId, sharedValues };
+  private present(store: JSICanvasStore, list: JSIDisplayList) {
+    const reader = store.present(this.nativeId, list);
     if (!HAS_REANIMATED_4) {
       // No mapper will read the shared values (createContainer() reported
-      // it): read them once, here, so that the view can draw the scene with
-      // their current values.
-      SkiaViewApi.applyUpdates(nativeId, recorderId, sharedValues);
-      return;
+      // it): read them once per recording, here, so that the view can draw the
+      // scene with their current values.
+      this.readSharedValues();
+    } else if (reader !== null) {
+      this.restartMapper(reader);
     }
-    // A mapper runs once when it starts: that run reads every shared value on
-    // the UI thread and draws the first frame of this recording.
-    this.mapperId = Rea.startMapper(() => {
-      "worklet";
-      SkiaViewApi.applyUpdates(nativeId, recorderId, sharedValues);
-    }, sharedValues);
   }
 
   /**
@@ -181,11 +204,12 @@ class NativeContainer extends Container {
    * UI thread are affordable here.
    */
   readSharedValues() {
-    if (this.installed === null) {
+    const reader = this.store?.reader;
+    if (!reader) {
       return;
     }
-    const { recorderId, sharedValues } = this.installed;
-    SkiaViewApi.applyUpdates(this.nativeId, recorderId, sharedValues);
+    const { id, sharedValues } = reader;
+    SkiaViewApi.applyUpdates(this.nativeId, id, sharedValues);
   }
 }
 

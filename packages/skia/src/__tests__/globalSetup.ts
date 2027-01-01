@@ -4,6 +4,8 @@ import { WebSocketServer } from "ws";
 
 import { Channel } from "../renderer/__tests__/e2e/setup/Channel";
 
+import { openWebPage } from "./webPage";
+
 declare global {
   var testServer: WebSocketServer;
   // Each test file keeps a global's first value, so the channel is a property.
@@ -48,7 +50,10 @@ const globalSetup = () => {
       return;
     }
     const port = testPort();
-    reversePort(port);
+    const web = process.env.WEB === "true";
+    if (!web) {
+      reversePort(port);
+    }
     global.testConnection = { channel: null };
     global.testServer = new WebSocketServer({ port });
     console.log(
@@ -77,6 +82,13 @@ const globalSetup = () => {
         resolve();
       });
     });
+    if (web) {
+      openWebPage(port).catch((error) => {
+        clearTimeout(deadline);
+        global.testServer.close();
+        reject(error);
+      });
+    }
   });
 };
 

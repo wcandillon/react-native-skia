@@ -4,6 +4,11 @@ export interface Node<Props = unknown> {
   type: NodeType;
   props: Props;
   children: Node[];
+  /**
+   * What the native recorder knows the node by once it is recorded, 0 when it
+   * has to be recorded again. A changed node is another object, without one.
+   */
+  handle?: number;
 }
 
 export const isColorFilter = (type: NodeType) => {

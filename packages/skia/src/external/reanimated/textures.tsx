@@ -9,7 +9,7 @@ import type {
   SkSize,
 } from "../../skia/types";
 import { drawAsPicture } from "../../renderer/Offscreen";
-import { Skia, useGpu, useImage } from "../../skia";
+import { Skia, useGPU, useImage } from "../../skia";
 import { Platform } from "../../Platform";
 
 import Rea from "./ReanimatedProxy";
@@ -81,7 +81,7 @@ export const usePictureAsTexture = (
   const texture = Rea.useSharedValue<SkImage | null>(null);
   // The texture lives on the GPU device: once a lost device has been
   // replaced, it is made again on the new one.
-  const gpu = useGpu();
+  const gpu = useGPU();
   useEffect(() => {
     if (picture === null) {
       return undefined;
@@ -124,7 +124,7 @@ export const useImageAsTexture = (
 ) => {
   const image = useImage(source, onError);
   const texture = Rea.useSharedValue<SkImage | null>(null);
-  const gpu = useGpu();
+  const gpu = useGPU();
   useEffect(() => {
     if (image !== null) {
       Worklets.scheduleOnUI(createTextureFromImage, texture, image);

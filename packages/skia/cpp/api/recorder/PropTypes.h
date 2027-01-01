@@ -65,6 +65,23 @@ struct StrokeOpts {
 // without allocating a std::string on every replay.
 using Uniforms = std::map<std::string, std::vector<float>, std::less<>>;
 
+// A replacement can pair the previous uniforms with a different effect.
+// Check the layout without building a shader on the recording thread.
+inline const char *uniformError(const sk_sp<SkRuntimeEffect> &effect,
+                                const Uniforms &uniforms) {
+  if (!effect) {
+    return "Missing runtime effect";
+  }
+  for (const auto &uniform : effect->uniforms()) {
+    const auto it = uniforms.find(uniform.name);
+    if (it == uniforms.end() ||
+        it->second.size() * sizeof(float) != uniform.sizeInBytes()) {
+      return "Uniforms do not match the runtime effect";
+    }
+  }
+  return nullptr;
+}
+
 // Function to process uniforms and return SkData for PushShaderCmd
 inline sk_sp<SkData> processUniforms(const sk_sp<SkRuntimeEffect> &effect,
                                      const Uniforms &uniforms) {

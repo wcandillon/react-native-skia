@@ -47,7 +47,7 @@ There is an optional second parameter available to set the default path value: i
 ```tsx twoslash
 import {useSharedValue, withSpring} from "react-native-reanimated";
 import {Gesture, GestureDetector} from "react-native-gesture-handler";
-import {usePathValue, Canvas, Path, processTransform3d, Skia} from "react-native-skia";
+import {usePathValue, Canvas, Path, processTransform3D, Skia} from "react-native-skia";
 
 const rrct = Skia.PathBuilder.Make()
   .addRRect(Skia.RRectXY(Skia.XYWHRect(0, 0, 100, 100), 10, 10))
@@ -64,7 +64,7 @@ export const FrostedCard = () => {
     (builder) => {
       "worklet";
       builder.transform(
-        processTransform3d([
+        processTransform3D([
           { translate: [50, 50] },
           { perspective: 300 },
           { rotateY: rotateY.value },

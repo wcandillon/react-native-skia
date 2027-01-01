@@ -29,7 +29,7 @@ import {
 } from "./web-setup";
 
 // The picture path of the web view, driven the way <Canvas> drives it:
-// through SkiaViewApi.setJsiProperty. The view
+// through SkiaViewApi.setJSIProperty. The view
 // must paint without ever receiving a layout event (#3829): these tests mount
 // it with a mocked CanvasKit and never fire the ResizeObserver unless the
 // test does so explicitly.
@@ -46,7 +46,7 @@ beforeEach(resetWebEnvironment);
 // a microtask, hence the async act.
 const setPicture = (nativeID: number) =>
   act(async () => {
-    (global.SkiaViewApi as ISkiaViewApiWeb).setJsiProperty(
+    (global.SkiaViewApi as ISkiaViewApiWeb).setJSIProperty(
       nativeID,
       "picture",
       fakePicture as unknown as SkPicture
@@ -99,6 +99,79 @@ const mountView = (nativeID: string, options: MountOptions = {}) => {
 };
 
 describe("SkiaView.web", () => {
+  it("counts successful paints and reports the element's buffer in pixels", async () => {
+    const { rawCanvas } = installCanvasKit();
+    const api = global.SkiaViewApi as ISkiaViewApiWeb;
+    let now = 100;
+    const clock = jest.spyOn(performance, "now").mockImplementation(() => now);
+    rawCanvas.drawPicture.mockImplementation(() => {
+      now += 2;
+    });
+    // The first picture can reach the registry before its view does.
+    api.setJSIProperty(20, "picture", fakePicture, 1.5);
+    const view = mountView("20");
+    try {
+      await flushMicrotasks();
+      const waiting = api.getStats(20);
+      expect(waiting.surface).toBeNull();
+      expect(waiting.frames.presented).toBe(0);
+      expect(waiting.frames.timeToFirstFrame).toBeNull();
+      expect(waiting.frames.recordingsCompleted).toBe(1);
+
+      now += 10;
+      display.pixelDensity = 2;
+      canvasSize.width = 100;
+      canvasSize.height = 50;
+      deliverResize();
+      const first = api.getStats(20);
+      expect(first).toEqual({
+        timestamp: 112,
+        frames: {
+          presented: 1,
+          recordingsCompleted: 1,
+          timeToFirstFrame: 12,
+          totalRecordingTime: 1.5,
+          totalSubmissionTime: 2,
+          missedDeadlines: 0,
+          deferredPresents: 0,
+        },
+        surface: {
+          pixelWidth: 200,
+          pixelHeight: 100,
+          format: "rgba8unorm",
+          bytesPerBuffer: 80000,
+        },
+      });
+
+      api.makeImageSnapshot(20);
+      expect(api.getStats(20).frames).toEqual(first.frames);
+      canvasSize.width = 150;
+      deliverResize();
+      const resized = api.getStats(20);
+      expect(resized.surface?.bytesPerBuffer).toBe(120000);
+      expect(resized.frames.presented).toBe(2);
+      expect(resized.frames.recordingsCompleted).toBe(1);
+      expect(resized.frames.totalSubmissionTime).toBe(4);
+      expect(resized.frames.timeToFirstFrame).toBe(12);
+      api.setJSIProperty(20, "picture", fakePicture, 2.5);
+      await flushMicrotasks();
+      expect(api.getStats(20).frames).toMatchObject({
+        presented: 3,
+        recordingsCompleted: 2,
+        totalRecordingTime: 4,
+        totalSubmissionTime: 6,
+        timeToFirstFrame: 12,
+      });
+      expect(first.frames.presented).toBe(1);
+      expect(api.getStats(21).frames.presented).toBe(0);
+    } finally {
+      clock.mockRestore();
+      await view.unmount();
+    }
+    expect(api.getStats(20).surface).toBeNull();
+    expect(api.getStats(20).frames.timeToFirstFrame).toBeNull();
+  });
+
   it("paints a picture without ever receiving a layout event", async () => {
     const { CanvasKitMock, rawCanvas } = installCanvasKit();
     canvasSize.width = 360;
@@ -571,12 +644,14 @@ describe("SkiaView.web", () => {
     rawCanvas.drawPicture.mockClear();
     await setPicture(12);
     expect(rawCanvas.drawPicture).not.toHaveBeenCalled();
+    expect(global.SkiaViewApi.getStats(12).frames.presented).toBe(1);
 
     // The browser brings the context back: it is registered anew, and the
     // view repaints at the size it has by now.
     ctx.restore();
     await flushMicrotasks();
     expect(ctx.lost).toBe(false);
+    expect(global.SkiaViewApi.getStats(12).frames.presented).toBe(2);
     expect(CanvasKitMock.GetWebGLContext).toHaveBeenCalledTimes(2);
     expect(registry.size).toBe(1);
     expect(CanvasKitMock.MakeOnScreenGLSurface).toHaveBeenLastCalledWith(

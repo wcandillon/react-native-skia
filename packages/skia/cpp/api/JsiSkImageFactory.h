@@ -113,7 +113,7 @@ public:
         gpuTextureFromValue(runtime, arguments[0], "MakeFromGPUTexture");
     auto *dawn = DawnContext::tryGetInstance();
     if (dawn == nullptr) {
-      throw SkiaErrors::gpuUnavailable(DawnContext::getGpuInfo().error);
+      throw SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error);
     }
     auto width = static_cast<int>(texture.GetWidth());
     auto height = static_cast<int>(texture.GetHeight());
@@ -154,7 +154,7 @@ public:
     }
     auto *dawn = DawnContext::tryGetInstance();
     if (dawn == nullptr) {
-      throw SkiaErrors::gpuUnavailable(DawnContext::getGpuInfo().error);
+      throw SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error);
     }
     wgpu::Texture texture = dawn->MakeTextureFromImage(image);
     if (!texture) {

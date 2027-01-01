@@ -614,7 +614,7 @@ requestDevice(dawn::native::Adapter &nativeAdapter,
       },
       listener);
   // On whichever thread Dawn detects the error, possibly inside a call on
-  // the device: logged, and kept for JS to read (Skia.getGpuErrors()).
+  // the device: logged, and kept for JS to read (Skia.getGPUErrors()).
   desc.SetUncapturedErrorCallback(
       [](const wgpu::Device &, wgpu::ErrorType type, wgpu::StringView message) {
         RNSkia::RNSkLogger::logToConsole("Device error: " + toString(message));

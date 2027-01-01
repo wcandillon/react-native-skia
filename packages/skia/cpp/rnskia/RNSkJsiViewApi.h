@@ -15,9 +15,11 @@
 #include "RNSkGraphiteTarget.h"
 #include "RNSkPlatformContext.h"
 #include "RNSkView.h"
+#include "api/JsiSkCanvasStats.h"
 #include "api/JsiSkGraphiteContext.h"
 #include "api/JsiSkNativeObjects.h"
 #include "api/SkiaErrors.h"
+#include "rnsurface/FrameClock.h"
 
 #include "jsi/ViewProperty.h"
 #include <jsi/jsi.h>
@@ -86,6 +88,22 @@ public:
     return func(info);
   }
 
+  // Passes a property on to the view, or keeps it until the view registers.
+  void setProperty(size_t id, const std::string &name,
+                   RNJsi::ViewProperty property) {
+    withViewInfo(id, [&](std::shared_ptr<RNSkViewInfo> info) {
+      info->props.insert_or_assign(name, std::move(property));
+      // Now let's see if we have a view that we can update
+      if (info->view != nullptr) {
+        // Update view!
+        info->view->setNativeID(id);
+        info->view->setJSIProperties(info->props);
+        info->props.clear();
+      }
+      return nullptr; // Return type for template deduction
+    });
+  }
+
   // Runs func on an existing entry under the registry's shared lock. Unlike
   // withViewInfo(), this never creates an entry: func is not called for an
   // unknown id. Other readers may hold the entry at the same time, so func
@@ -142,7 +160,7 @@ public:
    Returns the id for a view about to mount, unique for the life of the
    process (see ViewRegistry::allocateId).
    */
-  JSI_HOST_FUNCTION(allocateNativeId) {
+  JSI_HOST_FUNCTION(allocateNativeID) {
     return jsi::Value(
         static_cast<double>(ViewRegistry::getInstance().allocateId()));
   }
@@ -152,22 +170,22 @@ public:
    will be stored in a map alongside the id of the view and propagated to the
    view when needed.
    */
-  JSI_HOST_FUNCTION(setJsiProperty) {
+  JSI_HOST_FUNCTION(setJSIProperty) {
     if (count != 3) {
       _platformContext->raiseError(
-          std::string("setJsiProperty: Expected 3 arguments, got " +
+          std::string("setJSIProperty: Expected 3 arguments, got " +
                       std::to_string(count) + "."));
       return jsi::Value::undefined();
     }
 
     if (!arguments[0].isNumber()) {
       _platformContext->raiseError(
-          "setJsiProperty: First argument must be a number");
+          "setJSIProperty: First argument must be a number");
       return jsi::Value::undefined();
     }
 
     if (!arguments[1].isString()) {
-      _platformContext->raiseError("setJsiProperty: Second argument must be "
+      _platformContext->raiseError("setJSIProperty: Second argument must be "
                                    "the name of the property to set.");
 
       return jsi::Value::undefined();
@@ -175,21 +193,9 @@ public:
 
     auto nativeId = arguments[0].asNumber();
 
-    // Safely execute operations while holding the registry lock
-    ViewRegistry::getInstance().withViewInfo(
-        nativeId, [&](std::shared_ptr<RNSkViewInfo> info) {
-          auto name = arguments[1].asString(runtime).utf8(runtime);
-          info->props.insert_or_assign(
-              name, RNJsi::ViewProperty(runtime, arguments[2]));
-          // Now let's see if we have a view that we can update
-          if (info->view != nullptr) {
-            // Update view!
-            info->view->setNativeId(nativeId);
-            info->view->setJsiProperties(info->props);
-            info->props.clear();
-          }
-          return nullptr; // Return type for template deduction
-        });
+    ViewRegistry::getInstance().setProperty(
+        nativeId, arguments[1].asString(runtime).utf8(runtime),
+        RNJsi::ViewProperty(runtime, arguments[2]));
 
     return jsi::Value::undefined();
   }
@@ -222,23 +228,23 @@ public:
   /**
    Reads the given shared values into the recording held for the view and
    schedules a redraw. Called from the Reanimated mapper on every frame; the
-   only things crossing runtimes are the view id, the recording id and the
-   shared values. The recording is either owned by the view or, until the
-   view registers, queued for it in the registry. Updates for a recording
-   that is neither (a stale mapper, a view that has been torn down) are
-   ignored.
+   only things crossing runtimes are the view id, the reader id (see
+   ValueStore::openReader) and the shared values. The recording is either
+   owned by the view or, until the view registers, queued for it in the
+   registry. Updates from a reader its value store does not know (a stale
+   mapper), or for a view that has been torn down, are ignored.
    */
   JSI_HOST_FUNCTION(applyUpdates) {
     if (count != 3 || !arguments[0].isNumber() || !arguments[1].isNumber() ||
         !arguments[2].isObject() ||
         !arguments[2].asObject(runtime).isArray(runtime)) {
       _platformContext->raiseError(
-          "applyUpdates: expected (nativeId: number, recorderId: number, "
+          "applyUpdates: expected (nativeId: number, readerId: number, "
           "values: SharedValue[])");
       return jsi::Value::undefined();
     }
     int nativeId = arguments[0].asNumber();
-    auto recorderId = arguments[1].asNumber();
+    auto readerId = arguments[1].asNumber();
     auto values = arguments[2].asObject(runtime).asArray(runtime);
     std::shared_ptr<RNSkView> view;
     ViewRegistry::getInstance().withExistingViewInfo(
@@ -254,10 +260,10 @@ public:
           // cannot slip in between; the recording would otherwise wait,
           // unready (it reads no value while recording), until the next
           // change, and the view would show nothing until then.
-          auto it = info->props.find("recorder");
-          if (it != info->props.end() && it->second.isRecorder()) {
-            RNSkGraphiteProducer::applyUpdatesTo(it->second.getRecorder(),
-                                                 runtime, recorderId, values);
+          auto it = info->props.find("recording");
+          if (it != info->props.end() && it->second.isRecording()) {
+            RNSkGraphiteProducer::applyUpdatesTo(it->second.getRecording(),
+                                                 runtime, readerId, values);
           }
         });
     if (view == nullptr) {
@@ -265,7 +271,7 @@ public:
     }
     // Outside the registry lock: the update must not hold up the commits
     // and registrations of other views. The view schedules its own frame.
-    view->applyUpdates(runtime, recorderId, values);
+    view->applyUpdates(runtime, readerId, values);
     return jsi::Value::undefined();
   }
 
@@ -293,7 +299,7 @@ public:
           "makeImageSnapshot: the canvas is not mounted");
     }
     if (DawnContext::tryGetInstance() == nullptr) {
-      throw SkiaErrors::gpuUnavailable(DawnContext::getGpuInfo().error);
+      throw SkiaErrors::gpuUnavailable(DawnContext::getGPUInfo().error);
     }
     std::shared_ptr<SkRect> rect;
     if (count > 1 && !arguments[1].isUndefined() && !arguments[1].isNull()) {
@@ -329,6 +335,18 @@ public:
     }
     return makeJsiObject(runtime,
                          std::make_shared<JsiSkImage>(_platformContext, image));
+  }
+
+  JSI_HOST_FUNCTION(getStats) {
+    if (count != 1 || !arguments[0].isNumber()) {
+      throw jsi::JSError(runtime, "getStats expects a native view id");
+    }
+    auto nativeId = static_cast<size_t>(arguments[0].asNumber());
+    auto view = ViewRegistry::getInstance().getView(nativeId);
+    RNSkGraphiteTargetInfo target;
+    auto stats =
+        view ? view->getStats(target) : rnsurface::FrameScheduler::Stats{};
+    return canvasStatsToJS(runtime, rnsurface::frameClockNow(), stats, target);
   }
 
   JSI_HOST_FUNCTION(size) {
@@ -368,7 +386,7 @@ public:
    Returns the recording side of a view: (nativeId, width, height, opaque,
    highBitDepth, deviceIndependentFonts), the size in points as laid out, the
    props the surface format follows from and the font option of the
-   recordings (set again through setJsiProperty when it changes). The view may
+   recordings (set again through setJSIProperty when it changes). The view may
    not exist yet; the context binds to it by id when it does, and the registry
    owns the target in between, so a frame submitted before then is kept whether
    or not JS keeps the context.
@@ -413,10 +431,10 @@ public:
   }
 
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
-    installHostMethod(runtime, prototype, "allocateNativeId",
-                      &RNSkJsiViewApi::allocateNativeId);
-    installHostMethod(runtime, prototype, "setJsiProperty",
-                      &RNSkJsiViewApi::setJsiProperty);
+    installHostMethod(runtime, prototype, "allocateNativeID",
+                      &RNSkJsiViewApi::allocateNativeID);
+    installHostMethod(runtime, prototype, "setJSIProperty",
+                      &RNSkJsiViewApi::setJSIProperty);
     installHostMethod(runtime, prototype, "requestRedraw",
                       &RNSkJsiViewApi::requestRedraw);
     installHostMethod(runtime, prototype, "applyUpdates",
@@ -425,6 +443,8 @@ public:
     installHostMethod(runtime, prototype, "makeImageSnapshot",
                       &RNSkJsiViewApi::makeImageSnapshot);
     installHostMethod(runtime, prototype, "size", &RNSkJsiViewApi::size);
+    installHostMethod(runtime, prototype, "getStats",
+                      &RNSkJsiViewApi::getStats);
     installHostMethod(runtime, prototype, "makeGraphiteContext",
                       &RNSkJsiViewApi::makeGraphiteContext);
     installHostMethod(runtime, prototype, "destroyGraphiteContext",
@@ -449,9 +469,9 @@ public:
         nativeId,
         [&](std::shared_ptr<RNSkViewInfo> info) {
           info->view = view;
-          info->view->setNativeId(nativeId);
+          info->view->setNativeID(nativeId);
 
-          info->view->setJsiProperties(info->props);
+          info->view->setJSIProperties(info->props);
           info->props.clear();
 
           return nullptr;

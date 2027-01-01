@@ -18,9 +18,9 @@ const { SkiaViewApi } = globalThis;
 
 const drawOnscreen = (Skia: Skia, nativeId: number, recording: Recording) => {
   "worklet";
+  const start = performance.now();
   const rec = Skia.PictureRecorder();
   const canvas = rec.beginRecording();
-  //const start = performance.now();
 
   const ctx = createDrawingContext(Skia, recording.paintPool, canvas);
   let picture;
@@ -34,9 +34,12 @@ const drawOnscreen = (Skia: Skia, nativeId: number, recording: Recording) => {
     ctx.dispose();
     rec.dispose();
   }
-  //const end = performance.now();
-  //console.log("Recording time: ", end - start);
-  SkiaViewApi.setJsiProperty(nativeId, "picture", picture);
+  SkiaViewApi.setJSIProperty(
+    nativeId,
+    "picture",
+    picture,
+    performance.now() - start
+  );
   // The view now references the new picture; the previous one is ours to
   // delete.
   recording.lastPicture?.dispose();

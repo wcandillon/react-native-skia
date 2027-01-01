@@ -30,8 +30,8 @@ const mockSurface = {
 const mockMakeOffscreen = jest.fn((_width: number, _height: number) => {
   return mockSurface;
 });
-// The setters of every mounted useGpu, for replaceGpuDevice.
-const mockGpuSetters = new Set<(gpu: object) => void>();
+// The setters of every mounted useGPU, for replaceGPUDevice.
+const mockGPUSetters = new Set<(gpu: object) => void>();
 
 jest.mock("../ReanimatedProxy", () => ({
   __esModule: true,
@@ -66,14 +66,14 @@ jest.mock("../../../skia", () => ({
   },
   useImage: () => mockLoadedImage.current,
   // Like the real hook: a new value once a lost GPU device has been replaced
-  // (see replaceGpuDevice), the same one otherwise.
-  useGpu: () => {
+  // (see replaceGPUDevice), the same one otherwise.
+  useGPU: () => {
     const { useState, useEffect } = require("react") as typeof React;
-    const [gpu, setGpu] = useState<object>(() => ({}));
+    const [gpu, setGPU] = useState<object>(() => ({}));
     useEffect(() => {
-      mockGpuSetters.add(setGpu);
+      mockGPUSetters.add(setGPU);
       return () => {
-        mockGpuSetters.delete(setGpu);
+        mockGPUSetters.delete(setGPU);
       };
     }, []);
     return gpu;
@@ -92,11 +92,11 @@ const flushUIQueue = () => {
   }
 };
 
-// Skia has replaced a lost GPU device: every useGpu renders again.
-const replaceGpuDevice = () =>
+// Skia has replaced a lost GPU device: every useGPU renders again.
+const replaceGPUDevice = () =>
   act(() => {
-    for (const setGpu of mockGpuSetters) {
-      setGpu({});
+    for (const setGPU of mockGPUSetters) {
+      setGPU({});
     }
   });
 
@@ -175,7 +175,7 @@ beforeEach(() => {
   mockCalls.scheduleOnUI = 0;
   mockCalls.deprecatedRunOnUI = 0;
   mockLoadedImage.current = null;
-  mockGpuSetters.clear();
+  mockGPUSetters.clear();
   mockMakeOffscreen.mockClear();
   mockCanvas.drawPicture.mockClear();
   mockSurface.flush.mockClear();
@@ -286,7 +286,7 @@ describe("usePictureAsTexture", () => {
     expect(mockMakeOffscreen).toHaveBeenCalledTimes(1);
     // The texture made on the lost device draws nothing: a new one is made
     // on the new device.
-    replaceGpuDevice();
+    replaceGPUDevice();
     expect(mockCalls).toEqual({ scheduleOnUI: 2, deprecatedRunOnUI: 0 });
     flushUIQueue();
     expect(mockMakeOffscreen).toHaveBeenCalledTimes(2);
@@ -314,7 +314,7 @@ describe("useImageAsTexture", () => {
     );
     flushUIQueue();
     expect(makeTextureImage).toHaveBeenCalledTimes(1);
-    replaceGpuDevice();
+    replaceGPUDevice();
     flushUIQueue();
     expect(makeTextureImage).toHaveBeenCalledTimes(2);
     expect(texture.value).toBe(makeTextureImage.mock.results[1].value);

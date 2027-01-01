@@ -29,14 +29,19 @@ struct PushShaderProps : TransformProps {
     reader("source", source);
     reader("uniforms", uniforms);
   }
+
+  const char *validationError(const ValueBlock *values) const {
+    return uniformError(source.get(values), uniforms.get(values));
+  }
 };
 
 class PushShaderCmd : public Command {
 private:
-  PushShaderProps props;
   int children;
 
 public:
+  PushShaderProps props;
+
   template <typename Reader>
   PushShaderCmd(Reader &reader, int children)
       : Command(CommandType::PushShader), children(children) {
@@ -233,6 +238,14 @@ struct GradientProps : TransformProps {
     readTransform(reader);
   }
 
+  const char *validationError(const ValueBlock *values) const {
+    const auto &offsets = positions.get(values);
+    if (offsets && offsets->size() != colors.get(values).size()) {
+      return "Positions array must have the same size as colors array";
+    }
+    return nullptr;
+  }
+
   /**
    * Builds the gradient the props describe and hands it, with the local
    * matrix, to `make`, which returns the shader of a gradient geometry.
@@ -241,10 +254,8 @@ struct GradientProps : TransformProps {
   sk_sp<SkShader> makeGradient(const ValueBlock *values, Make &&make) const {
     const auto &stops = colors.get(values);
     const auto &offsets = positions.get(values);
-    // Validate positions array matches colors array in size
-    if (offsets.has_value() && offsets.value().size() != stops.size()) {
-      throw std::invalid_argument(
-          "Positions array must have the same size as colors array");
+    if (auto error = validationError(values)) {
+      throw std::invalid_argument(error);
     }
 
     SkMatrix m3 = localMatrix(values);
@@ -280,10 +291,9 @@ struct LinearGradientProps : GradientProps {
 };
 
 class LinearGradientCmd : public Command {
-private:
+public:
   LinearGradientProps props;
 
-public:
   template <typename Reader>
   explicit LinearGradientCmd(Reader &reader)
       : Command(CommandType::PushShader) {
@@ -314,10 +324,9 @@ struct RadialGradientProps : GradientProps {
 };
 
 class RadialGradientCmd : public Command {
-private:
+public:
   RadialGradientProps props;
 
-public:
   template <typename Reader>
   explicit RadialGradientCmd(Reader &reader)
       : Command(CommandType::PushShader) {
@@ -350,10 +359,9 @@ struct SweepGradientProps : GradientProps {
 };
 
 class SweepGradientCmd : public Command {
-private:
+public:
   SweepGradientProps props;
 
-public:
   template <typename Reader>
   explicit SweepGradientCmd(Reader &reader) : Command(CommandType::PushShader) {
     props.read(reader);
@@ -388,10 +396,9 @@ struct TwoPointConicalGradientProps : GradientProps {
 };
 
 class TwoPointConicalGradientCmd : public Command {
-private:
+public:
   TwoPointConicalGradientProps props;
 
-public:
   template <typename Reader>
   explicit TwoPointConicalGradientCmd(Reader &reader)
       : Command(CommandType::PushShader) {

@@ -70,8 +70,8 @@ export const ElementTracking = () => {
   }));
   // The gesture handler for the ball
   const gesture = Gesture.Pan().onChange((e) => {
-    x.value += e.x;
-    y.value += e.y;
+    x.value += e.changeX;
+    y.value += e.changeY;
   });
   return (
     <View style={{ flex: 1 }}>

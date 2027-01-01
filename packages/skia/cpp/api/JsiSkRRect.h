@@ -36,11 +36,18 @@ public:
     return std::make_shared<JsiSkRect>(getContext(), getObject()->getBounds());
   }
 
+  /** See JsiSkRect::equals. Nothing changes this one in place. */
+  bool equals(std::shared_ptr<JsiSkRRect> other) {
+    return !isDisposed() && !other->isDisposed() &&
+           *getObject() == *other->getObject();
+  }
+
   static void definePrototype(jsi::Runtime &runtime, jsi::Object &prototype) {
     installCommon(runtime, prototype);
     installGetter(runtime, prototype, "rx", &JsiSkRRect::getRx);
     installGetter(runtime, prototype, "ry", &JsiSkRRect::getRy);
     installGetter(runtime, prototype, "rect", &JsiSkRRect::getRect);
+    installMethod(runtime, prototype, "equals", &JsiSkRRect::equals);
   }
 
   JsiSkRRect(std::shared_ptr<RNSkPlatformContext> context, const SkRRect &rect)

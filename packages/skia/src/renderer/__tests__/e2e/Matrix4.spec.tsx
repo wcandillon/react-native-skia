@@ -6,12 +6,12 @@ import { surface } from "../setup";
 import {
   multiply4,
   perspective,
-  processTransform3d,
+  processTransform3D,
   rotateX,
   translate,
   toMatrix3,
   Matrix4,
-  mapPoint3d,
+  mapPoint3D,
   invert4,
   scale,
   rotateZ,
@@ -100,12 +100,12 @@ const concat = (a: number[], b: number[]) => M44.multiply(a, b);
 describe("Matrix4", () => {
   it("should be a row major matix", () => {
     const m4 = M44.identity();
-    expect(processTransform3d([])).toEqual(m4);
+    expect(processTransform3D([])).toEqual(m4);
   });
   it("should match identity matrix", () => {
     const m4 = M44.identity();
     expect(
-      processTransform3d([
+      processTransform3D([
         { translateX: 256 / 2 },
         { translateY: 256 / 2 },
         { translateX: -256 / 2 },
@@ -116,7 +116,7 @@ describe("Matrix4", () => {
   it("Identity should match identity matrix", () => {
     const m4 = M44.identity();
     expect(
-      processTransform3d([
+      processTransform3D([
         { translateX: 256 / 2 },
         { translateY: 256 / 2 },
         { translateX: -256 / 2 },
@@ -130,7 +130,7 @@ describe("Matrix4", () => {
     m4 = concat(m4, ckPerspective(300));
     m4 = concat(m4, M44.translated([-256 / 2, -256 / 2, 0]));
     expect(
-      processTransform3d([
+      processTransform3D([
         { translateX: 256 / 2 },
         { translateY: 256 / 2 },
         { perspective: 300 },
@@ -142,10 +142,10 @@ describe("Matrix4", () => {
   it("should match rotation matrix (1)", () => {
     let m4 = M44.identity();
     m4 = concat(m4, M44.rotated([1, 0, 0], 1));
-    expect(processTransform3d([{ rotateX: 1 }])).toEqual(m4);
+    expect(processTransform3D([{ rotateX: 1 }])).toEqual(m4);
     m4 = M44.identity();
     m4 = concat(m4, M44.rotated([0, 1, 0], Math.PI));
-    expect(processTransform3d([{ rotateY: Math.PI }])).toEqual(m4);
+    expect(processTransform3D([{ rotateY: Math.PI }])).toEqual(m4);
   });
   it("should match rotation matrix (2)", () => {
     let m4 = M44.identity();
@@ -153,7 +153,7 @@ describe("Matrix4", () => {
     m4 = concat(m4, M44.rotated([1, 0, 0], 1));
     m4 = concat(m4, M44.translated([-256 / 2, -256 / 2, 0]));
     expect(
-      processTransform3d([
+      processTransform3D([
         { translateX: 256 / 2 },
         { translateY: 256 / 2 },
         { rotateX: 1 },
@@ -171,7 +171,7 @@ describe("Matrix4", () => {
       width: width - pad * 2,
       height: height - pad * 2,
     };
-    const m3 = processTransform3d([
+    const m3 = processTransform3D([
       { translate: [width / 2, height / 2] },
       { perspective: 300 },
       { rotateX: 1 },
@@ -278,7 +278,7 @@ describe("Matrix4", () => {
     );
     expect(result).toBeApproximatelyEqual(
       toMatrix3(
-        processTransform3d([
+        processTransform3D([
           { translate: [width / 2, height / 2] },
           { perspective: 300 },
           { rotateX: 1 },
@@ -331,14 +331,14 @@ describe("Matrix4", () => {
   it("should correctly transform a point with an identity matrix", () => {
     const identityMatrix = Matrix4();
     const point = [100, -100, 200] as const; // Define some test point
-    const result = mapPoint3d(identityMatrix, point);
+    const result = mapPoint3D(identityMatrix, point);
     expect(result).toEqual(point);
   });
   it("should correctly transform a point with a translation matrix", () => {
     const translationMatrix = translate(100, 100, 100);
     const point = [100, -100, 200] as const; // Define some test point
     const expectedResult = [200, 0, 300] as const;
-    const result = mapPoint3d(translationMatrix, point);
+    const result = mapPoint3D(translationMatrix, point);
     expect(result).toEqual(expectedResult);
   });
 
@@ -395,7 +395,7 @@ describe("Matrix4", () => {
 
   it("multiplying a matrix by its inverse should give the identity matrix", () => {
     // Create a complex transformation matrix
-    const complexMatrix = processTransform3d([
+    const complexMatrix = processTransform3D([
       { scale: 2 },
       { rotateZ: Math.PI / 4 },
       { translate: [100, 100, 50] as const },
@@ -413,7 +413,7 @@ describe("Matrix4", () => {
     const inverse = invert4(transformMatrix);
 
     const point = [200, 0, 300] as const;
-    const transformedPoint = mapPoint3d(inverse, point);
+    const transformedPoint = mapPoint3D(inverse, point);
     const expectedPoint = [100, -100, 200] as const;
 
     // Using almostEqual for floating point comparison
@@ -426,8 +426,8 @@ describe("Matrix4", () => {
     const point = [100, 100, 0] as const;
 
     // Transform point forward then backward should give original point
-    const transformed = mapPoint3d(rotationMatrix, point);
-    const backTransformed = mapPoint3d(inverse, transformed);
+    const transformed = mapPoint3D(rotationMatrix, point);
+    const backTransformed = mapPoint3D(inverse, transformed);
 
     almostEqual(backTransformed, point);
   });

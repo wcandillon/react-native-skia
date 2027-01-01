@@ -8,7 +8,7 @@ import {
   Canvas,
   convertToColumnMajor3,
   ImageFilter,
-  processTransform2d,
+  processTransform2D,
   processUniforms,
   Skia,
   TileMode,
@@ -119,7 +119,7 @@ export const Scene = ({
     };
   });
   const filter = useDerivedValue(() => {
-    const localMatrix = processTransform2d([
+    const localMatrix = processTransform2D([
       { translateX: bounds.x },
       { translateY: bounds.y },
     ]);

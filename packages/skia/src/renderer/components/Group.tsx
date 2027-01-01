@@ -11,7 +11,8 @@ export interface PublicGroupProps extends Omit<GroupProps, "layer"> {
 export const Group = ({ layer, ...props }: SkiaProps<PublicGroupProps>) => {
   if (isValidElement(layer) && typeof layer === "object") {
     return (
-      <skLayer>
+      // The layer is the node its siblings are ordered with.
+      <skLayer zIndex={props.zIndex}>
         {layer}
         <skGroup {...props} />
       </skLayer>

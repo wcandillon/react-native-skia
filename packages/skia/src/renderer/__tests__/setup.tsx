@@ -8,12 +8,11 @@ import type { ReactNode } from "react";
 import type { WebSocketServer } from "ws";
 
 import type * as SkiaExports from "../../index";
-import { JsiSkApi } from "../../skia/web/JsiSkia";
 import { Group } from "../components";
 import type { SkImage, SkFont, Skia, SkCanvas } from "../../skia/types";
 import { AlphaType, ColorType, isPath } from "../../skia/types";
 import { E2E, decodeBase64PNG, decodePNG } from "../../__tests__/setup";
-import { LoadSkiaWeb } from "../../web/LoadSkiaWeb";
+import { loadTestSkia } from "../../__tests__/TestSkia";
 import { SkiaSGRoot } from "../../sksg/Reconciler";
 import type { Node } from "../../sksg/Node";
 
@@ -53,8 +52,7 @@ export let dataAssets: {
 };
 
 beforeAll(async () => {
-  await LoadSkiaWeb();
-  const Skia = JsiSkApi(global.CanvasKit);
+  const Skia = await loadTestSkia();
   global.SkiaApi = Skia;
   surface = E2E ? new RemoteSurface() : new LocalSurface();
   const { fontSize } = surface;

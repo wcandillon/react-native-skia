@@ -1,44 +1,55 @@
 #pragma once
 
-#include <cstdint>
-#include <memory>
-#include <vector>
+#include <atomic>
+#include <mutex>
 
 namespace RNSkia {
 
 /**
- * What the commands of a recording keep from one replay to the next: the
- * Skia objects they derive from their properties (the blob of a text), so
- * that a replay only rebuilds what changed. A command finds its entry by its
- * index in the recording.
+ * What the replays of a canvas share. The commands keep the Skia objects they
+ * derive from their properties (the blob of a text) from one replay to the
+ * next, so that a replay only rebuilds what changed. They keep them for as
+ * long as they are drawn, in however many recordings (see NodeStore).
  *
- * One replay uses a cache at a time (see Recording::play). A replay without
- * one draws the same thing: the commands then build what they need.
+ * One replay uses them at a time, the one that holds the lease. A replay
+ * without it (a snapshot drawn while the render thread replays) draws the
+ * same thing: the commands then build what they need. It never waits.
  */
 class ReplayCache {
 public:
+  /** What a command keeps. */
   struct Entry {
     virtual ~Entry() = default;
   };
 
-  /** Makes room for the entries of `commandCount` commands. */
-  void reserve(uint32_t commandCount) {
-    if (_entries.size() < commandCount) {
-      _entries.resize(commandCount);
+  class Lease {
+  public:
+    explicit Lease(ReplayCache &cache)
+        : _cache(cache),
+          _taken(!cache._taken.test_and_set(std::memory_order_acquire)) {}
+    ~Lease() {
+      if (_taken) {
+        _cache._taken.clear(std::memory_order_release);
+      }
     }
-  }
+    Lease(const Lease &) = delete;
+    Lease &operator=(const Lease &) = delete;
 
-  /** The entry of a command, created empty the first time. */
-  template <typename T> T &entry(uint32_t commandIndex) {
-    auto &entry = _entries[commandIndex];
-    if (entry == nullptr) {
-      entry = std::make_unique<T>();
-    }
-    return static_cast<T &>(*entry);
-  }
+    explicit operator bool() const { return _taken; }
+
+  private:
+    ReplayCache &_cache;
+    const bool _taken;
+  };
+
+  /**
+   * For the commands that draw through an object that drawing changes (see
+   * DrawingCtx::statefulResources): held for the time of that one draw.
+   */
+  std::mutex statefulResources;
 
 private:
-  std::vector<std::unique_ptr<Entry>> _entries;
+  std::atomic_flag _taken;
 };
 
 } // namespace RNSkia

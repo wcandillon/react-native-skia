@@ -12,7 +12,7 @@
 namespace RNSkia {
 
 /**
- * Skia.purgeGpuResources(), which the system also brings about when it is
+ * Skia.purgeGPUResources(), which the system also brings about when it is
  * short of memory and, on Android, when the app goes to the background:
  * gives the GPU memory nothing uses back to the system. Dawn keeps the
  * memory of disposed surfaces and images for reuse otherwise. What is alive
@@ -34,7 +34,7 @@ namespace RNSkia {
 class RNSkGpuPurge {
 public:
   /**
-   Skia.purgeGpuResources(), after the caller purged its own recorders. Any
+   Skia.purgeGPUResources(), after the caller purged its own recorders. Any
    thread. Nothing happens before the GPU is first used.
    */
   static void request() noexcept {

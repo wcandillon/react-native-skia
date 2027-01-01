@@ -95,7 +95,7 @@ const useInterpolator = <T>(
       result.value = interpolator(val, input, output, options, result.value);
       notifyChange(result);
     },
-    [input, output, options]
+    [value, input, output, options]
   );
   return result;
 };

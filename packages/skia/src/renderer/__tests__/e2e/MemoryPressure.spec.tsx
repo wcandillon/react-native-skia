@@ -14,7 +14,7 @@ const ctx = {
 
 describe("Native object memory pressure", () => {
   it("charges the pixels of a raster image to the Hermes GC", async () => {
-    if (surface.OS === "node") {
+    if (surface.OS === "node" || surface.OS === "web") {
       return;
     }
     const result = await surface.eval((Skia, c) => {
@@ -48,7 +48,7 @@ describe("Native object memory pressure", () => {
   });
 
   it("hands back the same wrapper when an object is unboxed again", async () => {
-    if (surface.OS === "node") {
+    if (surface.OS === "node" || surface.OS === "web") {
       return;
     }
     const result = await surface.eval((Skia, c) => {

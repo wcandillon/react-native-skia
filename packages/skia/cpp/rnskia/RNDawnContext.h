@@ -25,6 +25,7 @@
 #include <pthread.h>
 #endif
 
+#include "RNDawnCapabilities.h"
 #include "RNDawnUtils.h"
 #include "RNImageProvider.h"
 #include "RNSkGpuActivity.h"
@@ -121,7 +122,7 @@ public:
   static DawnContext &getInstance() {
     auto *instance = tryGetInstance();
     if (instance == nullptr) {
-      throw std::runtime_error(getGpuInfo().error);
+      throw std::runtime_error(getGPUInfo().error);
     }
     return *instance;
   }
@@ -143,7 +144,7 @@ public:
    is lost (see isDeviceLost), unavailable, with the loss as the error.
    Never throws.
    */
-  static GpuInfo getGpuInfo() noexcept {
+  static GpuInfo getGPUInfo() noexcept {
     GpuInfo info = probe().info;
     if (!info.available) {
       return info;
@@ -477,7 +478,7 @@ public:
    Purges the recorders of the calling thread: frees all they can let go of,
    the pages of their atlases included. For a thread that records nothing
    for now (a render thread once idle, see RNSkGraphiteProducer) and for
-   Skia.purgeGpuResources() (see RNSkGpuPurge). The atlases lose no content
+   Skia.purgeGPUResources() (see RNSkGpuPurge). The atlases lose no content
    by it, as Graphite empties them at every snap when recordings may be
    inserted in any order. Otherwise as trimThreadRecorders().
    */
@@ -825,6 +826,21 @@ public:
   // nothing, and Skia.gpu.lost tells JS to ask again.
   wgpu::Device getWGPUDevice() {
     return _current.load(std::memory_order_acquire)->backendContext.fDevice;
+  }
+
+  // Read only when asked, once per device. Keep the snapshot alive outside
+  // the lock while the caller copies it into its own JS runtime.
+  std::shared_ptr<const GpuCapabilities> getGPUCapabilities() {
+    std::lock_guard<std::mutex> lock(_mutex);
+    auto *current = _current.load(std::memory_order_acquire);
+    if (current->lost.load(std::memory_order_acquire)) {
+      return nullptr;
+    }
+    if (!_capabilities) {
+      _capabilities = GpuCapabilities::read(current->backendContext.fDevice);
+    }
+    return current->lost.load(std::memory_order_acquire) ? nullptr
+                                                         : _capabilities;
   }
 
   // Create a secondary Dawn device from the same adapter, with its own command
@@ -1320,6 +1336,7 @@ private:
       try {
         next = createGeneration(/* validate= */ true);
         _retired.push_back(lost);
+        _capabilities.reset();
         _current.store(next, std::memory_order_release);
         RNSkLogger::logToConsole(
             "React Native Skia replaced its lost GPU device.");
@@ -1371,7 +1388,7 @@ private:
     skgpu::graphite::ContextOptionsPriv contextOptionsPriv;
     ctxOptions.fOptionsPriv = &contextOptionsPriv;
     ctxOptions.fOptionsPriv->fStoreContextRefInRecorder = true;
-    // The budget JS set (Skia.setGpuBudgets), on a replacement device too.
+    // The budget JS set (Skia.setGPUBudgets), on a replacement device too.
     ctxOptions.fGpuBudgetInBytes = RNSkGpuBudgets::context();
     // Records the pipelines the frames compile, for the next launch (see
     // RNSkPipelineWarmup).
@@ -1814,14 +1831,16 @@ private:
     wgpu::InstanceLimits limits{.timedWaitAnyMaxCount = 64};
     instanceDesc.requiredLimits = &limits;
 
-    // Same instance-stage toggles react-native-webgpu sets on its own
-    // instance: when webgpu adopts this instance (rnskia_getWGPUInstance),
-    // its external-texture path expects experimental adapter features to be
-    // visible. These only un-hide features in adapter.features; nothing
-    // becomes active unless a device requests it.
+    // When webgpu adopts this instance (rnskia_getWGPUInstance), its
+    // external-texture path expects experimental adapter features to be
+    // visible. These only un-hide features in adapter.features.
     static const char *const kInstanceToggles[] = {
         "allow_unsafe_apis",
         "expose_wgsl_experimental_features",
+#if defined(__ANDROID__)
+        // Dawn applies this only to ImgTec devices during adapter discovery.
+        "vulkan_relax_max_inter_stage_shader_variables",
+#endif
     };
     wgpu::DawnTogglesDescriptor instanceToggles;
     instanceToggles.enabledToggleCount = std::size(kInstanceToggles);
@@ -1853,6 +1872,7 @@ private:
   // at them (see Generation). Written under _mutex; read on every frame of
   // every view (isDeviceLost, isCurrent), hence atomic.
   std::atomic<Generation *> _current{nullptr};
+  std::shared_ptr<const GpuCapabilities> _capabilities; // Guarded by _mutex.
   std::vector<Generation *> _retired;
   // Held while Dawn is asked to free memory of a device (see
   // reduceMemoryUsage) and while one is destroyed. Taken before _mutex.

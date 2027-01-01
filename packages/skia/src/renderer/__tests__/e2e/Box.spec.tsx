@@ -1,8 +1,9 @@
 import React from "react";
 
-import { checkImage, docPath } from "../../../__tests__/setup";
+import { checkImage, docPath, itRunsNodeOnly } from "../../../__tests__/setup";
 import { Box, BoxShadow, Fill, FitBox } from "../../components";
 import { surface, importSkia, PIXEL_RATIO } from "../setup";
+import { AlphaType, ColorType } from "../../../skia/types";
 
 describe("Box", () => {
   it("should draw a box with inner and outer shadow", async () => {
@@ -101,5 +102,28 @@ describe("Box", () => {
       </>
     );
     await checkImage(img, "snapshots/box/box-shadow-opacity.png");
+  });
+
+  itRunsNodeOnly("should anti-alias the edge of an inner shadow", async () => {
+    const { rect } = importSkia();
+    // The box covers half of the pixels of its first column, the 11th one.
+    const image = await surface.draw(
+      <>
+        <Fill color="white" />
+        <Box box={rect(10.5 / PIXEL_RATIO, 10, 50, 50)} color="white">
+          <BoxShadow dx={0} dy={0} spread={20} blur={1} color="black" inner />
+        </Box>
+      </>
+    );
+    const readGray = async (x: number) =>
+      (await image.readPixels(x, 60, {
+        width: 1,
+        height: 1,
+        colorType: ColorType.RGBA_8888,
+        alphaType: AlphaType.Unpremul,
+      }))![0];
+    expect(await readGray(9)).toBe(255);
+    expect(Math.abs((await readGray(10)) - 128)).toBeLessThan(10);
+    expect(await readGray(11)).toBe(0);
   });
 });

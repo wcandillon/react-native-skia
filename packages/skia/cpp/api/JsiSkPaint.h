@@ -83,7 +83,7 @@ public:
     getObject()->setStrokeJoin(static_cast<SkPaint::Join>(join));
   }
 
-  void setStrokeMiter(int limit) { getObject()->setStrokeMiter(limit); }
+  void setStrokeMiter(double limit) { getObject()->setStrokeMiter(limit); }
 
   void setBlendMode(int blendModeValue) {
     applyBlendMode(*getObject(), blendModeValue);

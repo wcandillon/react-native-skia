@@ -218,8 +218,14 @@ public:
     Nanos slotEnd = 0;
   };
 
-  /** What the scheduler did so far, for the logs and the tests. */
+  /** Cumulative for one canvas, including across window changes. */
   struct Stats {
+    // On the frame clock, from binding the view to its target. The first
+    // frame time is meaningful once presents is nonzero.
+    Nanos startedAt = 0;
+    Nanos timeToFirstFrame = 0;
+    Nanos totalRecordingTime = 0;
+    Nanos totalSubmissionTime = 0;
     // Animation frames heard.
     std::uint64_t animationFrames = 0;
     // Frames that went to the window, and how many presents were deferred.
@@ -308,6 +314,7 @@ public:
     if (produced) {
       _active = true;
       _stats.recordings++;
+      _stats.totalRecordingTime += duration;
       noteRecordingTime(now, duration);
       if (_ready) {
         _waiting = true;
@@ -349,9 +356,12 @@ public:
 
   /**
    The view records for another target from now on: what it recorded for
-   the previous one is not coming through it any more.
+   the previous one is not coming through it any more. This is the start of
+   the new canvas's statistics. Losing just the window calls cancel() instead.
    */
   Actions onRecordingsForgotten(Nanos now) {
+    _stats = {};
+    _stats.startedAt = now;
     _ready = false;
     _waiting = false;
     Actions actions;
@@ -486,7 +496,7 @@ public:
    */
   bool hasPendingAnimationFrame() const { return _animationFrameRequested; }
 
-  // Introspection, for the tests and the logs --------------------------------
+  // Introspection -----------------------------------------------------------
 
   /**
    How many frames the view owns ahead of the window right now: two when a
@@ -684,6 +694,9 @@ private:
     _lastPresent = now;
     _active = true;
     _missedDeadline = false;
+    if (_stats.presents == 0) {
+      _stats.timeToFirstFrame = std::max<Nanos>(0, now - _stats.startedAt);
+    }
     _stats.presents++;
     if (_policy.presentMode == PresentMode::kMailbox) {
       _frameInWindow = true;
@@ -707,6 +720,8 @@ private:
     if (duration <= 0) {
       return;
     }
+    // Count the whole submit, even when the pacing estimate caps it.
+    _stats.totalSubmissionTime += duration;
     if (_interval > 0) {
       duration = std::min(duration, _interval);
     }

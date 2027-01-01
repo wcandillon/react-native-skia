@@ -43,6 +43,10 @@ export const examples = [
     title: "🔠 Glyph Bounds",
   },
   {
+    screen: "ColorFont",
+    title: "🖍 Color Font",
+  },
+  {
     screen: "Clipping",
     title: "✂️ & 🎭 Clipping & Masking",
   },

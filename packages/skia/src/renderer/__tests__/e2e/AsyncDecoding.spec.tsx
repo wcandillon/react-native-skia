@@ -1,3 +1,4 @@
+import { itSkipsWasm } from "../../../__tests__/setup";
 import { BirdGIF, resolveFile, surface } from "../setup";
 
 // The bytes of an image as an array, for surface.eval().
@@ -36,7 +37,9 @@ describe("Async decoding", () => {
     });
   });
 
-  it("decodes an animated image off the JS thread", async () => {
+  // skia-wasm decodes animated images with the browser's ImageDecoder,
+  // which Node does not have.
+  itSkipsWasm("decodes an animated image off the JS thread", async () => {
     const frames = await surface.eval(
       async (Skia, { bird }) => {
         const image = await Skia.AnimatedImage.MakeFromEncodedAsync(
@@ -49,22 +52,25 @@ describe("Async decoding", () => {
     expect(frames).toEqual([4, true]);
   });
 
-  it("rejects bytes that are not an animated image with a SkiaDecodeError", async () => {
-    const error = await surface.eval(async (Skia) => {
-      try {
-        await Skia.AnimatedImage.MakeFromEncodedAsync(
-          Skia.Data.fromBytes(new Uint8Array([1, 2, 3, 4]))
-        );
-        return null;
-      } catch (e) {
-        const { name, message, format } = e as Error & { format?: string };
-        return { name, message, format };
-      }
-    });
-    expect(error).toEqual({
-      name: "SkiaDecodeError",
-      message: "Could not decode the animated image",
-      format: "animated-image",
-    });
-  });
+  itSkipsWasm(
+    "rejects bytes that are not an animated image with a SkiaDecodeError",
+    async () => {
+      const error = await surface.eval(async (Skia) => {
+        try {
+          await Skia.AnimatedImage.MakeFromEncodedAsync(
+            Skia.Data.fromBytes(new Uint8Array([1, 2, 3, 4]))
+          );
+          return null;
+        } catch (e) {
+          const { name, message, format } = e as Error & { format?: string };
+          return { name, message, format };
+        }
+      });
+      expect(error).toEqual({
+        name: "SkiaDecodeError",
+        message: "Could not decode the animated image",
+        format: "animated-image",
+      });
+    }
+  );
 });

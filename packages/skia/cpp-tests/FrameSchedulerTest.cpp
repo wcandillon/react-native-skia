@@ -1132,6 +1132,39 @@ void cancelForgetsTheAnimationFrameAndTheFrameInTheWindow() {
          "cancel: so is the frame the window had");
 }
 
+void statsFollowTheCanvasAcrossWindowChanges() {
+  FrameScheduler scheduler;
+  FrameScheduler::WindowState window;
+  scheduler.onRecordingsForgotten(100);
+  scheduler.onRecordingRequested(110);
+  scheduler.onRecordingFinished(120, 10, false);
+  scheduler.onRecordingRequested(130);
+  scheduler.onRecordingFinished(155, 25, true);
+  scheduler.onReadyFrameTaken(160);
+  scheduler.onFrameSubmitted({SubmitResult::kNoTexture, 5}, 165, window);
+  scheduler.onFrameSubmitted({SubmitResult::kPresentDeferred, 20}, 190, window);
+  const auto before = scheduler.stats();
+  expectEqual(before.recordings, 1, "stats: only completed recordings count");
+  expectEqual(before.totalRecordingTime, 25, "stats: time recording");
+  expectEqual(before.totalSubmissionTime, 20, "stats: time submitting");
+  expectEqual(before.presents, 0, "stats: a deferred frame has not gone yet");
+
+  scheduler.onDeferredFramePresented(220, window);
+  scheduler.cancel();
+  scheduler.onAnimationFrame({230, 100, 320}, 230, window);
+  scheduler.onFrameSubmitted({SubmitResult::kPresented, 140}, 380, window);
+  const auto after = scheduler.stats();
+  expectEqual(after.presents, 2, "stats: both frames went to the window");
+  expectEqual(after.timeToFirstFrame, 120, "stats: first actual present");
+  expectEqual(after.totalSubmissionTime, 160, "stats: uncapped submits");
+
+  scheduler.onRecordingsForgotten(400);
+  expectEqual(scheduler.stats().presents, 0, "stats: a new target starts over");
+  scheduler.onFrameSubmitted({SubmitResult::kPresented, 10}, 410, window);
+  expectEqual(scheduler.stats().timeToFirstFrame, 10,
+              "stats: first frame of the new target");
+}
+
 void aWindowOfAnotherKindHasDrawnNothingYet() {
   FrameScheduler scheduler(latestFrame(WaitForPreviousWork::kNever));
   FrameScheduler::WindowState window;
@@ -1147,6 +1180,7 @@ void aWindowOfAnotherKindHasDrawnNothingYet() {
 } // namespace
 
 int main() {
+  statsFollowTheCanvasAcrossWindowChanges();
   aFrameWithoutAKnownSlotGoesOnTheNextAnimationFrame();
   aFrameReadyBeforeTheDeadlineOfAFreeSlotGoesAtOnce();
   aSlotGetsOneFrame();

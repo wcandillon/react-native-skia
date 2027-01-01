@@ -353,7 +353,7 @@ export class JsiSkCanvas
     );
   }
 
-  drawSvg(svg: SkSVG, _width?: number, _height?: number) {
+  drawSVG(svg: SkSVG, _width?: number, _height?: number) {
     const image = this.CanvasKit.MakeImageFromCanvasImageSource(
       (svg as JsiSkSVG).ref
     );

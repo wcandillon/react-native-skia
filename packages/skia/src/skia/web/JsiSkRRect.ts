@@ -60,6 +60,10 @@ export class JsiSkRRect
     super(CanvasKit, ref, "RRect");
   }
 
+  equals(other: JsiSkRRect): boolean {
+    return this.ref.every((value, i) => value === other.ref[i]);
+  }
+
   get rx() {
     return this.ref[4];
   }

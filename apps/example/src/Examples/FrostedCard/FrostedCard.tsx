@@ -1,7 +1,7 @@
 import {
   Canvas,
   Skia,
-  processTransform3d,
+  processTransform3D,
   useImage,
   Image,
   BackdropFilter,
@@ -61,7 +61,7 @@ export const FrostedCard = () => {
     });
 
   const matrix = useDerivedValue(() => {
-    return processTransform3d([
+    return processTransform3D([
       { translate: [width / 2, height / 2] },
       { perspective: 300 },
       { rotateX: rotateX.value },

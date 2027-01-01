@@ -15,7 +15,7 @@
 namespace RNSkia {
 
 /**
- * Skia.getGpuErrors(): the GPU errors of the process, kept for JS to read.
+ * Skia.getGPUErrors(): the GPU errors of the process, kept for JS to read.
  *
  * An error is what Dawn reports on a device of Skia's outside of an error
  * scope: an uncaptured error, in WebGPU's terms (a validation error, the GPU

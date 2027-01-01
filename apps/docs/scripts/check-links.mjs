@@ -78,6 +78,31 @@ for (const file of walk(outDir)) {
   }
 }
 
+// The same for what agents read: the index, the Markdown pages and the sitemap.
+const origin = "https://wcandillon.github.io";
+for (const name of ["llms.txt", "llms-full.txt", "sitemap.xml"]) {
+  const file = join(outDir, name);
+  if (!existsSync(file)) {
+    errors.push(`/${name} is missing`);
+    continue;
+  }
+  const text = readFileSync(file, "utf8");
+  for (const [, url] of text.matchAll(/(?:\]\(|<loc>|src=")(https:[^)<"\s]+)/g)) {
+    if (!url.startsWith(`${origin}${basePath}/`) || url.includes(`${basePath}/v2/`)) {
+      continue;
+    }
+    checked++;
+    const [path, anchor] = url.slice(origin.length + basePath.length).split("#");
+    const target = join(outDir, decodeURIComponent(path));
+    const html = pageOf(path.replace(/index\.md$/, ""));
+    if (!existsSync(target)) {
+      errors.push(`/${name}: ${url} is not a file of the site`);
+    } else if (anchor && !(html && idsOf(html).has(decodeURIComponent(anchor)))) {
+      errors.push(`/${name}: ${url} has no #${anchor}`);
+    }
+  }
+}
+
 if (errors.length > 0) {
   console.error([...new Set(errors)].join("\n"));
   console.error(`\n${errors.length} broken links`);

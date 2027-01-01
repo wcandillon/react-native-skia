@@ -1,8 +1,8 @@
 #pragma once
 
 #include <memory>
-#include <optional>
 #include <utility>
+#include <variant>
 
 #include "JsiSkContourMeasure.h"
 #include "JsiSkNativeObjects.h"
@@ -34,10 +34,11 @@ public:
             std::move(context), std::make_shared<SkContourMeasureIter>(
                                     path, forceClosed, resScale)) {}
 
-  std::optional<std::shared_ptr<JsiSkContourMeasure>> next() {
+  // null once every contour was returned.
+  std::variant<std::nullptr_t, std::shared_ptr<JsiSkContourMeasure>> next() {
     auto next = getObject()->next();
     if (next == nullptr) {
-      return std::nullopt;
+      return nullptr;
     }
     return std::make_shared<JsiSkContourMeasure>(getContext(),
                                                  std::move(next));
