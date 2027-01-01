@@ -6,7 +6,7 @@ import { pathToFileURL } from "url";
 
 import { PNG } from "pngjs";
 
-const CANVASKIT = process.env.SKIA_BACKEND !== "wasm";
+const CPU = process.env.SKIA_BACKEND !== "wasm";
 const TSX = pathToFileURL(require.resolve("tsx")).href;
 const CLI = `require(${JSON.stringify(path.join(__dirname, "../cli.ts"))}).main(process.argv.slice(1))`;
 
@@ -20,7 +20,7 @@ const render = (source: string, ...args: string[]) => {
     [
       ...["--import", TSX, "-e", CLI, "--"],
       ...["render", "drawing.tsx", ...args],
-      ...(CANVASKIT ? ["--canvaskit"] : []),
+      ...(CPU ? ["--cpu"] : []),
     ],
     { cwd: dir, encoding: "utf8" }
   );

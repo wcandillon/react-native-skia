@@ -94,7 +94,7 @@ npx react-native-skia render drawing.tsx -o drawing.png --width 390 --height 844
 ```
 
 The size is in points, and `--scale` is the number of pixels per point: 3 on most phones.
-The extension of the output chooses between PNG, JPEG and WebP. Add `--canvaskit` to draw with [CanvasKit](#canvaskit) on the CPU.
+The extension of the output chooses between PNG, JPEG and WebP. Add `--cpu` to [draw on the CPU](#drawing-on-the-cpu).
 
 The imports are the ones of your app, so the same file works in both: in the app, render the component inside of a `<Canvas>`.
 In Node, `react-native-skia` offers its components, the `Skia` object, and helpers such as `vec()` and `rect()`. It doesn't have `<Canvas>` nor the hooks, and the file can't import `react-native` or Reanimated.

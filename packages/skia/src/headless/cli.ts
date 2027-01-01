@@ -20,7 +20,7 @@ Options:
   --width <number>     Width of the drawing (default: 256)
   --height <number>    Height of the drawing (default: 256)
   --scale <number>     Pixels per point, such as 3 for a phone (default: 1)
-  --canvaskit          Draw with CanvasKit on the CPU, in place of Graphite
+  --cpu                Draw on the CPU, in place of the GPU with Graphite
   -h, --help           Show this help
 `;
 
@@ -50,7 +50,7 @@ const parse = (args: string[]) => {
       width: { type: "string", default: "256" },
       height: { type: "string", default: "256" },
       scale: { type: "string", default: "1" },
-      canvaskit: { type: "boolean", default: false },
+      cpu: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -73,7 +73,7 @@ const parse = (args: string[]) => {
     width: positive("width", values.width),
     height: positive("height", values.height),
     scale: positive("scale", values.scale),
-    canvasKit: values.canvaskit,
+    cpu: values.cpu,
   };
 };
 
@@ -171,25 +171,25 @@ const logWithoutThrown = () => {
   };
 };
 
-const load = async (canvasKit: boolean) => {
-  if (canvasKit) {
-    return Headless.LoadSkiaViaCanvasKitHeadless();
+const load = async (cpu: boolean) => {
+  if (cpu) {
+    return Headless.LoadSkiaCPUHeadless();
   }
   try {
     return await Headless.LoadSkiaHeadless();
   } catch (e) {
     throw new Error(
-      `${(e as Error).message}\n\nTo draw on the CPU without them, add --canvaskit.`
+      `${(e as Error).message}\n\nTo draw without a GPU nor the webgpu package, add --cpu.`
     );
   }
 };
 
 const render = async (options: NonNullable<ReturnType<typeof parse>>) => {
-  const { file, output, format, width, height, scale, canvasKit } = options;
+  const { file, output, format, width, height, scale, cpu } = options;
   if (!fs.existsSync(file)) {
     throw new Error(`${file} doesn't exist`);
   }
-  await load(canvasKit);
+  await load(cpu);
   const element = toElement(await loadDrawing(file), width, height);
   const size = [Math.ceil(width * scale), Math.ceil(height * scale)] as const;
   const surface = Headless.makeOffscreenSurface(...size);
@@ -207,7 +207,7 @@ const render = async (options: NonNullable<ReturnType<typeof parse>>) => {
   image.dispose();
   surface.dispose();
   console.log(
-    `Wrote ${output} (${size.join("x")}) with ${canvasKit ? "CanvasKit" : "Graphite"}`
+    `Wrote ${output} (${size.join("x")}) ${cpu ? "on the CPU" : "with Graphite"}`
   );
 };
 
