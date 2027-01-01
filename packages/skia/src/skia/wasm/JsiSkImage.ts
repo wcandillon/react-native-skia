@@ -297,9 +297,9 @@ export class JsiSkImage extends HostObject<"Image"> implements SkImage {
     };
   }
 
-  /** Always: images live on the GPU. */
+  /** Images live on the GPU, unless Skia draws on the CPU. */
   isTextureBacked() {
-    return true;
+    return !this.ctx.cpu;
   }
 
   private makeShader(
@@ -401,6 +401,14 @@ export class JsiSkImage extends HostObject<"Image"> implements SkImage {
     const { ctx } = this;
     const { module } = ctx;
     const handle = HostObject.fromValue(this);
+    if (ctx.cpu) {
+      const copy = new JsiSkImage(
+        ctx,
+        ctx.check(module._sk_image_with_mipmaps(handle))
+      );
+      copy.mipmapped = true;
+      return copy;
+    }
     const texture = createImageTexture(ctx, width, height, mipLevelCount);
     const surface = ctx.check(
       module._sk_surface_from_texture(module.WebGPU.importJsTexture(texture))

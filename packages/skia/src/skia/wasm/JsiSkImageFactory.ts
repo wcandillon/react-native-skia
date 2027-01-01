@@ -6,7 +6,11 @@ import type {
   GPUTextureHandle,
 } from "../types";
 import { AlphaType, ColorType } from "../types";
-import { SkiaDecodeError, SkiaValidationError } from "../types/Errors";
+import {
+  SkiaDecodeError,
+  SkiaOutOfMemoryError,
+  SkiaValidationError,
+} from "../types/Errors";
 
 import { decodeWithSkia } from "./Codecs";
 import { canDecodeImages, decodeImage, imageOf } from "./Decode";
@@ -88,19 +92,24 @@ export class JsiSkImageFactory extends Host implements ImageFactory {
         "Image.MakeRaster: the image info is invalid, or bytesPerRow is less than a row of pixels, or the data is shorter than bytesPerRow * height"
       );
     }
-    // Before the pixels are converted: it throws for a size over the limit.
-    const texture = createImageTexture(this.ctx, width, height);
     const opaque =
       alphaType === AlphaType.Opaque || colorType === ColorType.RGB_888x;
-    const rgba = toPremulRGBA(
-      bytes,
-      width,
-      height,
-      bytesPerRow,
-      colorType,
-      // sk_image_from_texture wraps the texture as premultiplied.
-      alphaType === AlphaType.Unpremul && !opaque
-    );
+    const convert = () =>
+      toPremulRGBA(
+        bytes,
+        width,
+        height,
+        bytesPerRow,
+        colorType,
+        // sk_image_from_texture wraps the texture as premultiplied.
+        alphaType === AlphaType.Unpremul && !opaque
+      );
+    if (this.ctx.cpu) {
+      return this.fromPixels(convert(), width, height, opaque);
+    }
+    // Before the pixels are converted: it throws for a size over the limit.
+    const texture = createImageTexture(this.ctx, width, height);
+    const rgba = convert();
     this.ctx.device.queue.writeTexture(
       { texture },
       rgba,
@@ -117,6 +126,32 @@ export class JsiSkImageFactory extends Host implements ImageFactory {
         )
       )
     );
+  }
+
+  // An image in the memory of wasm, for the CPU.
+  private fromPixels(
+    rgba: Uint8Array,
+    width: number,
+    height: number,
+    opaque: boolean
+  ) {
+    const { module } = this.ctx;
+    const pixels = module._malloc(rgba.length);
+    if (pixels === 0) {
+      throw new SkiaOutOfMemoryError(
+        `Image.MakeRaster: no memory for a ${width}x${height} image`
+      );
+    }
+    module.HEAPU8.set(rgba, pixels);
+    // 1 is premultiplied and 2 opaque.
+    const handle = module._sk_image_from_pixels(
+      pixels,
+      width,
+      height,
+      opaque ? 2 : 1
+    );
+    module._free(pixels);
+    return new JsiSkImage(this.ctx, this.ctx.check(handle));
   }
 
   /**

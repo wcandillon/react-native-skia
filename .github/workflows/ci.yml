@@ -1,5 +1,5 @@
 name: Run CI
-# Pushes to main/next only run the cheap ubuntu jobs (lint, test, test-wasm, test-web, e2e-web,
+# Pushes to main/next only run the cheap ubuntu jobs (lint, test, test-wasm, test-cpu, test-web, e2e-web,
 # build-library), the Android build (with its emulator and device runs on main
 # only), the SwiftPM build, the Apple SDK check, and (on main only) the macOS
 # build. The native builds and the emulator/simulator runs happen on pull
@@ -105,7 +105,26 @@ jobs:
         working-directory: apps/headless
         run: |
           yarn start "$RUNNER_TEMP/graphite.png"
-          yarn start "$RUNNER_TEMP/canvaskit.png" --canvaskit
+          yarn start "$RUNNER_TEMP/cpu.png" --cpu
+
+  # The same tests with skia-wasm on the CPU, as LoadSkiaCPUHeadless() draws:
+  # no GPU, nor a Vulkan driver.
+  test-cpu:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
+        with:
+          submodules: recursive
+
+      - name: Setup
+        uses: ./.github/actions/setup
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Test on the CPU
+        working-directory: packages/skia
+        run: yarn test:cpu
 
   test-web:
     runs-on: ubuntu-latest

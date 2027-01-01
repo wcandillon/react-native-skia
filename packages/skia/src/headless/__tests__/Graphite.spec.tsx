@@ -8,7 +8,7 @@ import {
   Fill,
   ImageFormat,
   LoadSkiaHeadless,
-  LoadSkiaViaCanvasKitHeadless,
+  LoadSkiaCPUHeadless,
   drawOffscreen,
   getSkiaExports,
   makeOffscreenSurface,
@@ -61,7 +61,7 @@ describe("Headless on Graphite", () => {
   });
 
   it("refuses another backend once loaded", async () => {
-    await expect(LoadSkiaViaCanvasKitHeadless()).rejects.toThrow(
+    await expect(LoadSkiaCPUHeadless()).rejects.toThrow(
       "already uses Graphite"
     );
   });
