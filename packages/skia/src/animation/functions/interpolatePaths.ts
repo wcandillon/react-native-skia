@@ -20,7 +20,14 @@ const lerp = (
   }
   const t = (value - from) / (to - from);
   // interpolate returns a new path (immutable operation)
-  return p2.interpolate(p1, t)!;
+  const result = p2.interpolate(p1, t);
+  if (result === null) {
+    throw new Error(
+      `Not all paths in the output range are interpolable.
+See: https://wcandillon.github.io/react-native-skia/docs/animations/hooks#usepathinterpolation`
+    );
+  }
+  return result;
 };
 
 /**
