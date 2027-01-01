@@ -240,9 +240,9 @@ public:
         // Try to lock the weak pointer
         if (auto strongThis = weakThis.lock()) {
           // Only proceed if the object still exists
-          if (strongThis->_renderer && strongThis->_redrawRequested) {
+          if (strongThis->_renderer &&
+              strongThis->_redrawRequested.exchange(false)) {
             strongThis->_renderer->renderImmediate(strongThis->_canvasProvider);
-            strongThis->_redrawRequested = false;
           }
         }
       });
@@ -250,8 +250,8 @@ public:
   }
 
   void redraw() {
-    _renderer->renderImmediate(_canvasProvider);
     _redrawRequested = false;
+    _renderer->renderImmediate(_canvasProvider);
   }
 
   /**
