@@ -4,7 +4,7 @@ slug: /getting-started/headless
 ---
 
 React Native Skia runs in Node: you can draw with the same components and the same Skia API as in your app, and save the result as an image.
-This is useful to generate images on a server, to check a drawing in CI, or to let a coding agent look at what it draws without an emulator.
+This is useful to generate images on a server, to check a drawing in CI, or to let a [coding agent](#coding-agents) look at what it draws without an emulator.
 
 Headless drawings run on Skia Graphite, the backend of native platforms.
 There, it is compiled to WebAssembly ([skia-wasm](https://github.com/wcandillon/skia-wasm)) and draws through [Dawn's WebGPU bindings for Node](https://github.com/dawn-gpu/node-webgpu).
@@ -66,6 +66,23 @@ npx tsx hello-world.tsx
 ```
 
 `encodeToBytes()` encodes a PNG by default, and also JPEG and WebP: `image.encodeToBytes(ImageFormat.JPEG, 80)`.
+
+## Coding Agents
+
+A coding agent that writes a drawing can look at it right away: a script like the one above draws it with Graphite, the backend of your app on a device, in about a second.
+There is no app to build, and no simulator or emulator to start.
+The agent opens the image, compares it with what you asked for, and fixes its code.
+
+Tell your agent about it in the instructions of your project, such as `AGENTS.md` or `CLAUDE.md`:
+
+```md
+After you write or change a React Native Skia drawing, look at it:
+render it to a PNG in Node, as described in
+https://wcandillon.github.io/react-native-skia/docs/getting-started/headless/
+and open the image. Use LoadSkiaHeadless(), which draws with Graphite as the app does.
+```
+
+This shows one frame of the drawing. Gestures, animations and the performance still need the app.
 
 ## Images and Fonts
 
