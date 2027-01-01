@@ -100,8 +100,8 @@ describe("Pictures", () => {
   });
   it("throws when drawing on the canvas of a finished recording", async () => {
     // CanvasKit keeps the recorder's canvas around: nothing to observe on
-    // node.
-    if (surface.OS === "node") {
+    // node and on the web.
+    if (surface.OS === "node" || surface.OS === "web") {
       return;
     }
     const result = await surface.eval((Skia) => {

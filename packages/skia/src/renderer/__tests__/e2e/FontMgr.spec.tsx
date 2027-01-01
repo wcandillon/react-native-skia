@@ -1,4 +1,4 @@
-import { itRunsE2eOnly } from "../../../__tests__/setup";
+import { itRunsE2eOnly, itRunsE2eAndWeb } from "../../../__tests__/setup";
 import { surface, testingFonts } from "../setup";
 import { FontStyle } from "../../../skia/types";
 
@@ -6,7 +6,7 @@ import { FontStyle } from "../../../skia/types";
 // We've contributed a patch to CanvasKit to make it work on Web too in the next release:
 // https://github.com/google/skia/blob/main/modules/canvaskit/CHANGELOG.md#unreleased
 describe("FontMgr", () => {
-  itRunsE2eOnly(
+  itRunsE2eAndWeb(
     "Custom font manager should work on every platform",
     async () => {
       const result = await surface.eval(

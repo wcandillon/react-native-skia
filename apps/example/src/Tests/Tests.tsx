@@ -3,7 +3,7 @@ import type { ComponentRef, ReactElement } from "react";
 import { Canvas, Group, Skia, useCanvasRef } from "react-native-skia";
 import type { CanvasRef } from "react-native-skia";
 import React, { useEffect, useRef, useState } from "react";
-import { PixelRatio, Text, View } from "react-native";
+import { PixelRatio, Platform, Text, View } from "react-native";
 
 import { parseNode, parseProps } from "./deserialize";
 import { forceGPUDeviceLoss, getSharedDevice } from "./GpuDevice";
@@ -23,6 +23,20 @@ const noop = () => {};
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const nextFrame = () =>
+  new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+// Until the drawing is on the canvas. The web draws on the frame after React
+// commits, on this thread: waiting for frames tells, however slow they are.
+const drawn = async () => {
+  if (Platform.OS !== "web") {
+    return sleep(timeToDraw);
+  }
+  await sleep(50);
+  await nextFrame();
+  await nextFrame();
+};
 
 // Runs a snippet the host sent, with the app's Skia.
 const evaluate = (
@@ -112,7 +126,7 @@ export const Tests = ({ assets }: TestsProps) => {
       eval: (params) => evaluate(params, assets, ref.current),
       draw: async (tree) => {
         setDrawing(parseNode(tree, assets));
-        await sleep(timeToDraw);
+        await drawn();
         if (ref.current === null) {
           throw new Error("The canvas is not mounted");
         }
