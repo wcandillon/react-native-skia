@@ -3,45 +3,133 @@ title: Headless
 slug: /getting-started/headless
 ---
 
-Thanks to its offscreen capabilities, React Native Skia can run on Node.
-This means that you can use the Skia API to draw things that can be encoded and saved as images.
-By default, drawings will be executed on the CPU but it is possible to also use [GPU Acceleration](#gpu-acceleration).
+React Native Skia runs in Node: you can draw with the same components and the same Skia API as in your app, and save the result as an image.
+This is useful to generate images on a server, to check a drawing in CI, or to let a [coding agent](#coding-agents) look at what it draws without an emulator.
+
+Headless drawings run on Skia Graphite, the backend of native platforms.
+There, it is compiled to WebAssembly ([skia-wasm](https://github.com/wcandillon/skia-wasm)) and draws through [Dawn's WebGPU bindings for Node](https://github.com/dawn-gpu/node-webgpu).
+If you don't want to use a GPU, you can [draw on the CPU](#drawing-on-the-cpu) instead.
+
+## Installation
+
+Graphite needs Node 22.12 or later and two more packages, of which `webgpu` takes about 130 MB:
+
+```bash
+npm install react-native-skia skia-wasm@0.4.1 webgpu
+```
+
+They are optional peer dependencies: your package manager only installs them if you add them.
+`skia-wasm` has to be the version above, and `webgpu` 0.6.1 or later.
+
+Graphite also needs a GPU or a software Vulkan driver. On a Linux machine without a GPU, such as a CI runner or a container, install one:
+
+```bash
+apt-get install -y mesa-vulkan-drivers
+```
 
 ## Hello World
 
-You will notice in the example below that the import URL looks different than the one used in React Native. There are two reasons for it. First, because Node programs don't rely on module bundlers such as Webpack, you will need to use the commonjs build of React Native Skia. Finally, we want to import the Skia APIs we need on Node without importing the one that rely on pure React Native APIs.
+The import below differs from the one used in React Native: Node doesn't use a bundler, so it needs the CommonJS build, and this module leaves out what relies on React Native, such as `<Canvas>`.
 
 ```tsx
-import { LoadSkiaWeb } from "react-native-skia/lib/commonjs/web/LoadSkiaWeb";
-import { Circle, drawOffscreen, getSkiaExports, Group, makeOffscreenSurface } from "react-native-skia/lib/commonjs/headless";
+import { writeFileSync } from "node:fs";
+import React from "react";
+import {
+  Circle,
+  drawOffscreen,
+  Group,
+  LoadSkiaHeadless,
+  makeOffscreenSurface,
+} from "react-native-skia/lib/commonjs/headless";
 
 (async () => {
-  const width = 256;
-  const height = 256;
-  const size = 60;
+  const size = 256;
   const r = size * 0.33;
-  await LoadSkiaWeb();
-  // Once that CanvasKit is loaded, you can access Skia via getSkiaExports()
-  // Alternatively you can do const {Skia} = require("react-native-skia")
-  const {Skia} = getSkiaExports();
-  using surface = makeOffscreenSurface(width, height);
-  using image = await drawOffscreen(surface,
+  await LoadSkiaHeadless();
+  using surface = makeOffscreenSurface(size, size);
+  using image = await drawOffscreen(
+    surface,
     <Group blendMode="multiply">
       <Circle cx={r} cy={r} r={r} color="cyan" />
       <Circle cx={size - r} cy={r} r={r} color="magenta" />
-      <Circle
-        cx={size/2}
-        cy={size - r}
-        r={r}
-        color="yellow"
-      />
-    </Group>);
-  console.log(await image.encodeToBase64());
+      <Circle cx={size / 2} cy={size - r} r={r} color="yellow" />
+    </Group>
+  );
+  writeFileSync("hello-world.png", await image.encodeToBytes());
 })();
 ```
 
-## GPU Acceleration
+Run it with [tsx](https://tsx.is), which compiles the JSX:
 
-React Native Skia relies on the [OffscreenCanvas API](https://developer.mozilla.org/en-US/docs/Web/API/OffscreenCanvas) to support GPU-Accelerated offscreen surfaces.
-This means, that to benefit from the GPU acceleration, you will need to provide a polyfill of the [OffscreenCanvas API](https://developer.mozilla.org/en-US/docs/Web/API/OffscreenCanvas) on Node.
-For example, [here](https://gist.github.com/wcandillon/a46e922910a814139758d6eda9d99ff8) is an OffScreenCanvas polyfill implementation that relies on WebGL using [headless-gl](https://github.com/stackgl/headless-gl).
+```bash
+npx tsx hello-world.tsx
+```
+
+`encodeToBytes()` encodes a PNG by default, and also JPEG and WebP: `image.encodeToBytes(ImageFormat.JPEG, 80)`.
+
+## Coding Agents
+
+A coding agent that writes a drawing can look at it right away: a script like the one above draws it with Graphite, the backend of your app on a device, in about a second.
+There is no app to build, and no simulator or emulator to start.
+The agent opens the image, compares it with what you asked for, and fixes its code.
+
+Tell your agent about it in the instructions of your project, such as `AGENTS.md` or `CLAUDE.md`:
+
+```md
+After you write or change a React Native Skia drawing, look at it:
+render it to a PNG in Node, as described in
+https://wcandillon.github.io/react-native-skia/docs/getting-started/headless/
+and open the image. Use LoadSkiaHeadless(), which draws with Graphite as the app does.
+```
+
+This shows one frame of the drawing. Gestures, animations and the performance still need the app.
+
+## Images and Fonts
+
+Once Skia is loaded, `getSkiaExports()` gives you the `Skia` object.
+There are no hooks to load assets with, and no system fonts: read the files yourself.
+
+```tsx
+import { readFileSync } from "node:fs";
+import { getSkiaExports } from "react-native-skia/lib/commonjs/headless";
+
+const { Skia } = getSkiaExports();
+const load = (path: string) =>
+  Skia.Data.fromBytes(new Uint8Array(readFileSync(path)));
+
+const image = Skia.Image.MakeFromEncoded(load("./photo.jpg"));
+const typeface = Skia.Typeface.MakeFromData(load("./Roboto-Medium.ttf"));
+const font = Skia.Font(typeface, 32);
+```
+
+## Drawing on the CPU
+
+Without a GPU, call `LoadSkiaCPUHeadless()` in place of `LoadSkiaHeadless()`. It only needs `skia-wasm`, not `webgpu`:
+
+```bash
+npm install react-native-skia skia-wasm@0.4.1
+```
+
+The rest of the program stays the same:
+
+```tsx
+import { LoadSkiaCPUHeadless } from "react-native-skia/lib/commonjs/headless";
+
+(async () => {
+  await LoadSkiaCPUHeadless();
+  // ...
+})();
+```
+
+This is the same build of Skia, with its CPU renderer in place of Graphite: edges and blurs differ slightly from what a device draws.
+Prefer Graphite when the result has to look like your app does, for instance in visual regression tests.
+Large areas of runtime shaders are slow on the CPU.
+
+If `webgpu` or the GPU is missing, `LoadSkiaHeadless()` throws. It doesn't switch to the CPU by itself, as the same program would then draw different pixels from one machine to another.
+A program uses one of the two: it can't load the other one afterwards.
+
+## Limitations
+
+- Animated images can't be decoded. `Skia.Image.MakeFromEncoded()` gives you the first frame.
+- WebP images are always encoded with loss, at a quality of 100 too.
+- `SaveLayerFlag.SaveLayerF16ColorType` is not supported.

@@ -1,3 +1,4 @@
+import { CPU } from "../../../__tests__/TestSkia";
 import { setupSkia } from "../../__tests__/setup";
 import {
   AlphaType,
@@ -9,7 +10,7 @@ import {
 import type { Skia as SkiaApi, SkImage, SkSurface } from "../../types";
 import type { WebContext } from "../Host";
 import { textureFrom } from "../Decode";
-import { JsiSkImage } from "../JsiSkImage";
+import { JsiSkApi } from "../JsiSkia";
 
 const pixelAt = async (surface: SkSurface, x: number, y: number) =>
   Array.from(
@@ -39,6 +40,9 @@ const makeStripes = (Skia: SkiaApi, size = 256) => {
     size * 4
   )!;
 };
+
+// What is about textures, or their limits.
+const itNeedsGPU = CPU ? it.skip : it;
 
 describe("Images", () => {
   it("samples the mipmaps of makeTextureImage()", async () => {
@@ -78,7 +82,7 @@ describe("Images", () => {
     expect((await reds(mipmapped))[0]).toBeGreaterThanOrEqual(14);
   });
 
-  it("rejects an image over the size limit of a texture", () => {
+  itNeedsGPU("rejects an image over the size limit of a texture", () => {
     const { Skia, canvas } = setupSkia();
     const ctx = Reflect.get(canvas, "ctx") as WebContext;
     const width = ctx.device.limits.maxTextureDimension2D + 1;
@@ -101,18 +105,14 @@ describe("Images", () => {
   });
 
   it("rejects, rather than throws, when it cannot encode", async () => {
-    // The setup of the tests replaces both methods: the ones of the class.
-    let Original!: typeof JsiSkImage;
-    jest.isolateModules(() => {
-      Original = require("../JsiSkImage").JsiSkImage;
-    });
-    expect(Original).not.toBe(JsiSkImage);
-    const { encodeToBytes, encodeToBase64 } = Original.prototype;
-    const image = {} as JsiSkImage;
+    // As in a browser: without the codecs that Node uses.
+    const image = JsiSkApi(global.SkiaWasm)
+      .Surface.MakeOffscreen(4, 4)
+      .makeImageSnapshot();
     const unsupported = { name: "NotSupportedError" };
-    const bytes = encodeToBytes.call(image);
+    const bytes = image.encodeToBytes();
     await expect(bytes).rejects.toMatchObject(unsupported);
-    const base64 = encodeToBase64.call(image);
+    const base64 = image.encodeToBase64();
     await expect(base64).rejects.toMatchObject(unsupported);
   });
 });
@@ -152,7 +152,7 @@ describe("saveLayer flags", () => {
 });
 
 describe("ShapeBlob", () => {
-  it("fits many large shapes in the atlas", async () => {
+  itNeedsGPU("fits many large shapes in the atlas", async () => {
     const { Skia, canvas, surface } = setupSkia();
     const ctx = Reflect.get(canvas, "ctx") as WebContext;
     const setAtlas = jest.spyOn(ctx.module, "_sk_shape_blob_set_atlas");

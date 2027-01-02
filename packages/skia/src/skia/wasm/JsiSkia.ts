@@ -48,8 +48,14 @@ import { WebContext, throwNotImplementedOnRNWeb } from "./Host";
 import { JsiSkRuntimeShaderBuilder } from "./JsiSkRuntimeShaderBuilder";
 import { JsiSkottieFactory } from "./JsiSkottieFactory";
 
-export const JsiSkApi = (sk: SkiaWasm): Skia => {
-  const ctx = new WebContext(sk);
+export const JsiSkApi = (
+  sk: SkiaWasm,
+  { codecs = false }: { codecs?: boolean } = {}
+): Skia => {
+  const ctx = new WebContext(sk, codecs);
+  // `sk` is missing in a server render.
+  const cpu = sk?.backend === "cpu";
+  const device = cpu ? undefined : sk?.device;
   return {
     Point: (x: number, y: number) => new JsiSkPoint(ctx, x, y),
     RuntimeShaderBuilder: (effect: SkRuntimeEffect) =>
@@ -132,16 +138,16 @@ export const JsiSkApi = (sk: SkiaWasm): Skia => {
       );
     },
     gpu: {
-      isAvailable: true,
-      backend: "WebGPU",
-      vendor: sk?.device?.adapterInfo?.vendor ?? "",
-      architecture: sk?.device?.adapterInfo?.architecture ?? "",
-      device: sk?.device?.adapterInfo?.device ?? "",
-      description: sk?.device?.adapterInfo?.description ?? "",
-      isFallbackAdapter: sk?.device?.adapterInfo?.isFallbackAdapter ?? false,
+      isAvailable: !cpu,
+      backend: cpu ? "" : "WebGPU",
+      vendor: device?.adapterInfo?.vendor ?? "",
+      architecture: device?.adapterInfo?.architecture ?? "",
+      device: device?.adapterInfo?.device ?? "",
+      description: device?.adapterInfo?.description ?? "",
+      isFallbackAdapter: device?.adapterInfo?.isFallbackAdapter ?? false,
       featureLevel: "",
-      error: null,
-      lost: (sk?.device?.lost ?? new Promise<never>(() => {})).then(
+      error: cpu ? "Skia draws on the CPU" : null,
+      lost: (device?.lost ?? new Promise<never>(() => {})).then(
         (info): SkGPULostInfo => ({
           reason: info.reason ?? "unknown",
           message: info.message,

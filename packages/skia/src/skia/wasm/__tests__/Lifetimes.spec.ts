@@ -1,6 +1,7 @@
 import { setFlagsFromString } from "v8";
 import { runInNewContext } from "vm";
 
+import { CPU } from "../../../__tests__/TestSkia";
 import { setupSkia } from "../../__tests__/setup";
 import type { DecodedAnimation } from "../Decode";
 import type { WebContext } from "../Host";
@@ -90,26 +91,30 @@ describe("Lifetimes", () => {
     expect(await first(raster)).toEqual([0, 255, 255, 255]);
   });
 
-  it("frees the frames an animated image never showed", () => {
-    const { canvas } = setupSkia(8, 8);
-    const ctx = Reflect.get(canvas, "ctx") as WebContext;
-    const animation: DecodedAnimation = {
-      frames: [0, 1, 2].map(() => ({
-        texture: createImageTexture(ctx, 4, 4),
-        duration: 10,
-      })),
-      repetitionCount: 0,
-    };
-    const destroyed = animation.frames.map(({ texture }) =>
-      jest.spyOn(texture, "destroy")
-    );
-    const animated = new JsiSkAnimatedImage(ctx, animation);
-    const frame = animated.getCurrentFrame();
-    animated.dispose();
-    animated.dispose();
-    // The first one may still be drawn.
-    expect(destroyed.map((spy) => spy.mock.calls.length)).toEqual([0, 1, 1]);
-    expect(frame.width()).toBe(4);
-    expect(() => animated.getCurrentFrame()).toThrow("was disposed");
-  });
+  // The frames are textures.
+  (CPU ? it.skip : it)(
+    "frees the frames an animated image never showed",
+    () => {
+      const { canvas } = setupSkia(8, 8);
+      const ctx = Reflect.get(canvas, "ctx") as WebContext;
+      const animation: DecodedAnimation = {
+        frames: [0, 1, 2].map(() => ({
+          texture: createImageTexture(ctx, 4, 4),
+          duration: 10,
+        })),
+        repetitionCount: 0,
+      };
+      const destroyed = animation.frames.map(({ texture }) =>
+        jest.spyOn(texture, "destroy")
+      );
+      const animated = new JsiSkAnimatedImage(ctx, animation);
+      const frame = animated.getCurrentFrame();
+      animated.dispose();
+      animated.dispose();
+      // The first one may still be drawn.
+      expect(destroyed.map((spy) => spy.mock.calls.length)).toEqual([0, 1, 1]);
+      expect(frame.width()).toBe(4);
+      expect(() => animated.getCurrentFrame()).toThrow("was disposed");
+    }
+  );
 });

@@ -362,7 +362,9 @@ export class JsiSkShapeBlob
     }
     // Many large sprites stack up to more than a texture can hold: a lower
     // scale for the whole atlas, as for a sprite that is too large.
-    const limit = this.ctx.device.limits.maxTextureDimension2D;
+    const limit = this.ctx.cpu
+      ? Infinity
+      : this.ctx.device.limits.maxTextureDimension2D;
     let size = this.layout(scale);
     for (let i = 0; size.height > limit && i < MAX_LAYOUTS; i++) {
       // The height goes with the square of the scale, more or less.

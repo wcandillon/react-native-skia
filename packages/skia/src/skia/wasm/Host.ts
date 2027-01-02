@@ -15,7 +15,13 @@ export class WebContext {
 
   // `sk` may be missing (a server render imports the API without loading
   // skia-wasm): only a call into wasm needs it.
-  constructor(readonly sk: SkiaWasm) {}
+  //
+  // `codecs` is for Node: whether images encode, and decode, with the codecs of
+  // skia-wasm (see Codecs.ts).
+  constructor(
+    readonly sk: SkiaWasm,
+    readonly codecs = false
+  ) {}
 
   private loaded() {
     if (this.sk === undefined) {
@@ -32,6 +38,11 @@ export class WebContext {
 
   get device(): GPUDevice {
     return this.loaded().device;
+  }
+
+  /** Whether Skia draws on the CPU: there is no device, nor textures. */
+  get cpu() {
+    return this.loaded().backend === "cpu";
   }
 
   get scratch() {

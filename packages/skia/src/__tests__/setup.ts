@@ -8,7 +8,7 @@ import { diff } from "jest-diff";
 import type { Skia, SkSurface, SkImage } from "../skia/types";
 import { AlphaType, ColorType } from "../skia/types";
 
-import { WASM } from "./TestSkia";
+import { CPU, WASM } from "./TestSkia";
 
 export const E2E = process.env.E2E === "true";
 export const CI = process.env.CI === "true";
@@ -118,7 +118,8 @@ const defaultCheckImageOptions = {
 
 // Graphite (skia-wasm) and CanvasKit can differ by a few pixels, in the
 // sampling of a downscaled image for instance. With SKIA_BACKEND=wasm, a
-// reference foo.wasm.png next to foo.png takes its place.
+// reference foo.wasm.png next to foo.png takes its place. On the CPU, it
+// is foo.cpu.png: skia-wasm draws closer to CanvasKit there.
 //
 // The web runs the same CanvasKit as Node: a reference per platform, foo-web.png,
 // is only there when WebGL draws it differently (the edges of glyphs), and is
@@ -131,7 +132,7 @@ const referencePath = (p: string) => {
   if (!WASM) {
     return p;
   }
-  const wasm = p.replace(/\.png$/, ".wasm.png");
+  const wasm = p.replace(/\.png$/, CPU ? ".cpu.png" : ".wasm.png");
   return fs.existsSync(wasm) ? wasm : p;
 };
 
