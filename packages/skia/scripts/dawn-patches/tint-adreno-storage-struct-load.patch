@@ -1,0 +1,498 @@
+[tint] Load storage structs member by member on Adreno 8xx
+
+Adreno 8xx's shader compiler ignores the explicit layout of a struct loaded
+whole from a storage buffer and passed by value to a function: members are read
+from the wrong offsets, and pipeline creation can fail or allocate without
+bound. Copy these structs member by member, by default on Adreno 8xx.
+
+Upstream: https://github.com/google/dawn/pull/114
+(https://dawn-review.googlesource.com/c/dawn/+/374955)
+Tests are left out: our build does not run Dawn's.
+Drop this patch when the pinned Dawn includes this change.
+
+---
+diff --git a/src/dawn/native/Toggles.cpp b/src/dawn/native/Toggles.cpp
+index 6800ec9..8c7792a 100644
+--- a/src/dawn/native/Toggles.cpp
++++ b/src/dawn/native/Toggles.cpp
+@@ -1095,6 +1095,12 @@ static constexpr ToggleEnumAndInfoList kToggleNameAndInfoList = {{
+       "emitting OpCompositeConstruct. Works around a shader compiler bug in Qualcomm's "
+       "proprietary Adreno Vulkan driver.",
+       "https://crbug.com/590811404", ToggleStage::Device}},
++    {Toggle::VulkanPolyfillStorageAggregateLoad,
++     {"vulkan_polyfill_storage_aggregate_load",
++      "Load structs, and arrays that contain structs, from storage buffers by copying them member "
++      "by member to a function-scope variable. Works around a shader compiler bug in Qualcomm's "
++      "proprietary Adreno 8xx driver.",
++      "https://crbug.com/600081564", ToggleStage::Device}},
+     {Toggle::GLLimitMemberKeyLength,
+      {"gl_limit_member_key_length",
+       "Reject shaders with storage buffer or workgroup variable types whose estimated serialized "
+diff --git a/src/dawn/native/Toggles.h b/src/dawn/native/Toggles.h
+index ad79f4b..628bf7a 100644
+--- a/src/dawn/native/Toggles.h
++++ b/src/dawn/native/Toggles.h
+@@ -253,6 +253,7 @@ enum class Toggle {
+     SpirvFloatControls32bit,
+     SpirvFloatControls16bit,
+     VulkanPolyfillNestedAggregateConstruct,
++    VulkanPolyfillStorageAggregateLoad,
+     GLLimitMemberKeyLength,
+     MetalMaximizeConcurrentCompilation,
+     VulkanPassMatrixByPointer,
+diff --git a/src/dawn/native/vulkan/PhysicalDeviceVk.cpp b/src/dawn/native/vulkan/PhysicalDeviceVk.cpp
+index 2843f97..f8edc49 100644
+--- a/src/dawn/native/vulkan/PhysicalDeviceVk.cpp
++++ b/src/dawn/native/vulkan/PhysicalDeviceVk.cpp
+@@ -1126,6 +1126,12 @@ void PhysicalDevice::SetupBackendDeviceToggles(dawn::platform::Platform* platfor
+         // TODO(crbug.com/590811404): Gate this on driver version once a fixed driver is available.
+         deviceToggles->Default(Toggle::VulkanPolyfillNestedAggregateConstruct, true);
+ 
++        // crbug.com/600081564: Adreno 8xx's shader compiler ignores the explicit layout of structs
++        // and arrays that are loaded from a storage buffer and passed to a function. It reads
++        // members from the wrong offsets, fails, or allocates memory without bound.
++        // TODO(crbug.com/600081564): Gate this on driver version once a fixed driver is available.
++        deviceToggles->Default(Toggle::VulkanPolyfillStorageAggregateLoad, IsAdreno8xx());
++
+         // crbug.com/592333142: Qualcomm's shader compiler crashes on some pow() calls.
+         // TODO(crbug.com/593149887): Gate this on driver version once a fixed driver is available.
+         deviceToggles->Default(Toggle::PolyfillPow, true);
+@@ -1711,6 +1717,11 @@ bool PhysicalDevice::IsAdreno7xx() const {
+            gpu_info::IsQualcommACPIAdreno7xx(GetVendorId(), GetDeviceId());
+ }
+ 
++bool PhysicalDevice::IsAdreno8xx() const {
++    return gpu_info::IsQualcommPCIAdreno8xx(GetVendorId(), GetDeviceId()) ||
++           gpu_info::IsQualcommACPIAdreno8xx(GetVendorId(), GetDeviceId());
++}
++
+ bool PhysicalDevice::IsPixel10() const {
+     // Pixel 10 is the only device seen with PowerVR D-Series DXT-48-1536 so far.
+     return IsAndroidImgTec() && GetDeviceId() == 0x71061212;
+diff --git a/src/dawn/native/vulkan/PhysicalDeviceVk.h b/src/dawn/native/vulkan/PhysicalDeviceVk.h
+index 2c5c325..f163822 100644
+--- a/src/dawn/native/vulkan/PhysicalDeviceVk.h
++++ b/src/dawn/native/vulkan/PhysicalDeviceVk.h
+@@ -70,6 +70,7 @@ class PhysicalDevice : public PhysicalDeviceBase {
+     bool IsAndroidHuawei() const;
+     bool IsAdreno6xx() const;
+     bool IsAdreno7xx() const;
++    bool IsAdreno8xx() const;
+     bool IsPixel10() const;
+     bool IsSwiftshader() const;
+     static bool IsWindows();
+diff --git a/src/dawn/native/vulkan/ShaderModuleVk.cpp b/src/dawn/native/vulkan/ShaderModuleVk.cpp
+index d283fc8..2822820 100644
+--- a/src/dawn/native/vulkan/ShaderModuleVk.cpp
++++ b/src/dawn/native/vulkan/ShaderModuleVk.cpp
+@@ -369,6 +369,8 @@ ResultOrUnknownError<ShaderModule::ModuleAndSpirv> ShaderModule::GetHandleAndSpi
+         GetDevice()->IsToggleEnabled(Toggle::PolyfillBoolVecDynamicStore);
+     req.tintOptions.workarounds.polyfill_nested_aggregate_construct =
+         GetDevice()->IsToggleEnabled(Toggle::VulkanPolyfillNestedAggregateConstruct);
++    req.tintOptions.workarounds.polyfill_storage_aggregate_load =
++        GetDevice()->IsToggleEnabled(Toggle::VulkanPolyfillStorageAggregateLoad);
+     req.tintOptions.workarounds.polyfill_pow = GetDevice()->IsToggleEnabled(Toggle::PolyfillPow);
+     req.tintOptions.workarounds.disguise_transpose_matrix_multiply =
+         GetDevice()->IsToggleEnabled(Toggle::VulkanDisguiseTransposeMatrixMultiply);
+diff --git a/src/tint/cmd/tint/main.cc b/src/tint/cmd/tint/main.cc
+index e686592..e1a9fcb 100644
+--- a/src/tint/cmd/tint/main.cc
++++ b/src/tint/cmd/tint/main.cc
+@@ -177,6 +177,7 @@ struct Options {
+     bool use_float_controls_32bit = false;
+     bool use_float_controls_16bit = false;
+     bool polyfill_nested_aggregate_construct = false;
++    bool polyfill_storage_aggregate_load = false;
+     bool polyfill_bool_vec_construct = false;
+     bool disguise_transpose_matrix_multiply = false;
+     bool split_large_blocks = false;
+@@ -546,6 +547,11 @@ subgroup uniformity violations that may be produced)",
+     TINT_DEFER(opts->polyfill_nested_aggregate_construct =
+                    *polyfill_nested_aggregate_construct.value);
+ 
++    auto& polyfill_storage_aggregate_load = options.Add<BoolOption>(
++        "polyfill-storage-aggregate-load",
++        "Load structs from storage buffers member by member (SPIR-V only)", Default{false});
++    TINT_DEFER(opts->polyfill_storage_aggregate_load = *polyfill_storage_aggregate_load.value);
++
+     auto& polyfill_bool_vec_construct = options.Add<BoolOption>(
+         "polyfill-bool-vec-construct",
+         "Build boolean vectors with mixed components from an integer vector (SPIR-V only)",
+@@ -1192,6 +1198,8 @@ std::string Disassemble(const std::vector<uint32_t>& data) {
+     gen_options.workarounds.polyfill_bool_vec_dynamic_load = options.polyfill_bool_vec_dynamic_load;
+     gen_options.workarounds.polyfill_nested_aggregate_construct =
+         options.polyfill_nested_aggregate_construct;
++    gen_options.workarounds.polyfill_storage_aggregate_load =
++        options.polyfill_storage_aggregate_load;
+     gen_options.workarounds.polyfill_bool_vec_construct = options.polyfill_bool_vec_construct;
+     gen_options.workarounds.polyfill_pow = options.polyfill_pow;
+     gen_options.workarounds.disguise_transpose_matrix_multiply =
+diff --git a/src/tint/lang/spirv/writer/common/options.h b/src/tint/lang/spirv/writer/common/options.h
+index ac9e242..0a72224 100644
+--- a/src/tint/lang/spirv/writer/common/options.h
++++ b/src/tint/lang/spirv/writer/common/options.h
+@@ -163,6 +163,12 @@ struct Options {
+         /// time instead of emitting `OpCompositeConstruct`.
+         /// Works around a shader compiler bug in Qualcomm's proprietary Adreno driver.
+         bool polyfill_nested_aggregate_construct = false;
++
++        /// Set to `true` to load structs, and arrays that contain structs, from storage buffers by
++        /// copying them member by member to a function-scope variable.
++        /// Works around a shader compiler bug in Qualcomm's proprietary Adreno 8xx driver.
++        bool polyfill_storage_aggregate_load = false;
++
+         /// Set to `true` to guard dynamic control-flow conditions (`If`, `BreakIf`, `Switch`)
+         /// with a non-constant zero immediate. Works around shader compiler bugs in Mali, PowerVR,
+         /// and Qualcomm drivers.
+@@ -215,6 +221,7 @@ struct Options {
+                      guard_sample_rate_fragment_shaders,
+                      guard_subgroup_fragment_shaders,
+                      polyfill_nested_aggregate_construct,
++                     polyfill_storage_aggregate_load,
+                      polyfill_pow,
+                      fork_explicit_layout_matrix_structs,
+                      guard_control_flow_conditions,
+diff --git a/src/tint/lang/spirv/writer/raise/BUILD.bazel b/src/tint/lang/spirv/writer/raise/BUILD.bazel
+index 822ea00..10e06b7 100644
+--- a/src/tint/lang/spirv/writer/raise/BUILD.bazel
++++ b/src/tint/lang/spirv/writer/raise/BUILD.bazel
+@@ -54,6 +54,7 @@ cc_library(
+     "pass_matrix_by_pointer.cc",
+     "polyfill_bool_vec_construct.cc",
+     "polyfill_nested_aggregate_construct.cc",
++    "polyfill_storage_aggregate_load.cc",
+     "raise.cc",
+     "remove_unreachable_in_loop_continuing.cc",
+     "replace_unsigned_compare_zero.cc",
+@@ -74,6 +75,7 @@ cc_library(
+     "pass_matrix_by_pointer.h",
+     "polyfill_bool_vec_construct.h",
+     "polyfill_nested_aggregate_construct.h",
++    "polyfill_storage_aggregate_load.h",
+     "raise.h",
+     "remove_unreachable_in_loop_continuing.h",
+     "replace_unsigned_compare_zero.h",
+@@ -128,6 +130,7 @@ cc_library(
+     "pass_matrix_by_pointer_test.cc",
+     "polyfill_bool_vec_construct_test.cc",
+     "polyfill_nested_aggregate_construct_test.cc",
++    "polyfill_storage_aggregate_load_test.cc",
+     "remove_unreachable_in_loop_continuing_test.cc",
+     "replace_unsigned_compare_zero_test.cc",
+     "shader_io_test.cc",
+diff --git a/src/tint/lang/spirv/writer/raise/BUILD.cmake b/src/tint/lang/spirv/writer/raise/BUILD.cmake
+index 2de5af4..b718b4c 100644
+--- a/src/tint/lang/spirv/writer/raise/BUILD.cmake
++++ b/src/tint/lang/spirv/writer/raise/BUILD.cmake
+@@ -63,6 +63,8 @@ tint_add_target(tint_lang_spirv_writer_raise lib
+   lang/spirv/writer/raise/polyfill_bool_vec_construct.h
+   lang/spirv/writer/raise/polyfill_nested_aggregate_construct.cc
+   lang/spirv/writer/raise/polyfill_nested_aggregate_construct.h
++  lang/spirv/writer/raise/polyfill_storage_aggregate_load.cc
++  lang/spirv/writer/raise/polyfill_storage_aggregate_load.h
+   lang/spirv/writer/raise/raise.cc
+   lang/spirv/writer/raise/raise.h
+   lang/spirv/writer/raise/remove_unreachable_in_loop_continuing.cc
+@@ -130,6 +132,7 @@ tint_add_target(tint_lang_spirv_writer_raise_test test
+   lang/spirv/writer/raise/pass_matrix_by_pointer_test.cc
+   lang/spirv/writer/raise/polyfill_bool_vec_construct_test.cc
+   lang/spirv/writer/raise/polyfill_nested_aggregate_construct_test.cc
++  lang/spirv/writer/raise/polyfill_storage_aggregate_load_test.cc
+   lang/spirv/writer/raise/remove_unreachable_in_loop_continuing_test.cc
+   lang/spirv/writer/raise/replace_unsigned_compare_zero_test.cc
+   lang/spirv/writer/raise/shader_io_test.cc
+diff --git a/src/tint/lang/spirv/writer/raise/BUILD.gn b/src/tint/lang/spirv/writer/raise/BUILD.gn
+index 0e22bdd..b13550c 100644
+--- a/src/tint/lang/spirv/writer/raise/BUILD.gn
++++ b/src/tint/lang/spirv/writer/raise/BUILD.gn
+@@ -67,6 +67,8 @@ if (tint_build_spv_writer) {
+       "polyfill_bool_vec_construct.h",
+       "polyfill_nested_aggregate_construct.cc",
+       "polyfill_nested_aggregate_construct.h",
++      "polyfill_storage_aggregate_load.cc",
++      "polyfill_storage_aggregate_load.h",
+       "raise.cc",
+       "raise.h",
+       "remove_unreachable_in_loop_continuing.cc",
+@@ -127,6 +129,7 @@ if (tint_build_unittests) {
+         "pass_matrix_by_pointer_test.cc",
+         "polyfill_bool_vec_construct_test.cc",
+         "polyfill_nested_aggregate_construct_test.cc",
++        "polyfill_storage_aggregate_load_test.cc",
+         "remove_unreachable_in_loop_continuing_test.cc",
+         "replace_unsigned_compare_zero_test.cc",
+         "shader_io_test.cc",
+diff --git a/src/tint/lang/spirv/writer/raise/polyfill_storage_aggregate_load.cc b/src/tint/lang/spirv/writer/raise/polyfill_storage_aggregate_load.cc
+new file mode 100644
+index 0000000..21742f7
+--- /dev/null
++++ b/src/tint/lang/spirv/writer/raise/polyfill_storage_aggregate_load.cc
+@@ -0,0 +1,156 @@
++// Copyright 2026 The Dawn & Tint Authors
++//
++// Redistribution and use in source and binary forms, with or without
++// modification, are permitted provided that the following conditions are met:
++//
++// 1. Redistributions of source code must retain the above copyright notice, this
++//    list of conditions and the following disclaimer.
++//
++// 2. Redistributions in binary form must reproduce the above copyright notice,
++//    this list of conditions and the following disclaimer in the documentation
++//    and/or other materials provided with the distribution.
++//
++// 3. Neither the name of the copyright holder nor the names of its
++//    contributors may be used to endorse or promote products derived from
++//    this software without specific prior written permission.
++//
++// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
++// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
++// DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
++// FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++// DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++// SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++// CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++// OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++
++#include "src/tint/lang/spirv/writer/raise/polyfill_storage_aggregate_load.h"
++
++#include "src/tint/lang/core/ir/builder.h"
++#include "src/tint/lang/core/ir/load.h"
++#include "src/tint/lang/core/ir/module.h"
++#include "src/tint/lang/core/ir/validator/validate.h"
++#include "src/tint/lang/core/type/array.h"
++#include "src/tint/lang/core/type/pointer.h"
++#include "src/tint/lang/core/type/struct.h"
++#include "src/tint/utils/containers/vector.h"
++
++using namespace tint::core::fluent_types;     // NOLINT
++using namespace tint::core::number_suffixes;  // NOLINT
++
++namespace tint::spirv::writer::raise {
++
++namespace {
++
++/// PIMPL state for the transform.
++struct State {
++    /// The IR module.
++    core::ir::Module& ir;
++
++    /// The IR builder.
++    core::ir::Builder b{ir};
++
++    /// The type manager.
++    core::type::Manager& ty{ir.Types()};
++
++    /// Process the module.
++    void Process() {
++        Vector<core::ir::Load*, 8> worklist;
++        for (auto* inst : ir.Instructions()) {
++            if (auto* load = inst->As<core::ir::Load>()) {
++                if (ShouldReplace(load)) {
++                    worklist.Push(load);
++                }
++            }
++        }
++
++        for (auto* load : worklist) {
++            Replace(load);
++        }
++    }
++
++    /// @returns true if @p load loads a struct, or an array that contains structs, from a storage
++    /// buffer.
++    bool ShouldReplace(core::ir::Load* load) {
++        auto* ptr = load->From()->Type()->As<core::type::Pointer>();
++        if (!ptr || ptr->AddressSpace() != core::AddressSpace::kStorage) {
++            return false;
++        }
++        if (auto* arr = ptr->StoreType()->As<core::type::Array>()) {
++            return ContainsStruct(arr);
++        }
++        return ptr->StoreType()->Is<core::type::Struct>();
++    }
++
++    /// Replace @p load with a copy to a function-scope var, and a load of that var.
++    void Replace(core::ir::Load* load) {
++        b.InsertBefore(load, [&] {
++            auto* type = load->Result()->Type();
++            auto* var = b.Var(ty.ptr<function>(type));
++            Vector<core::ir::Value*, 4> indices;
++            Copy(var->Result(), load->From(), indices, type);
++            b.LoadWithResult(load->DetachResult(), var);
++        });
++        load->Destroy();
++    }
++
++    /// Copy the value of type @p type found at @p indices from @p src to @p dst, without loading
++    /// any struct as a whole.
++    void Copy(core::ir::Value* dst,
++              core::ir::Value* src,
++              Vector<core::ir::Value*, 4>& indices,
++              const core::type::Type* type) {
++        if (auto* str = type->As<core::type::Struct>()) {
++            for (auto* member : str->Members()) {
++                indices.Push(b.Constant(u32(member->Index())));
++                Copy(dst, src, indices, member->Type());
++                indices.Pop();
++            }
++            return;
++        }
++
++        // The driver only gets the layout of structs wrong, so other arrays are copied whole.
++        if (auto* arr = type->As<core::type::Array>(); arr && ContainsStruct(arr)) {
++            auto count = arr->ConstantCount();
++            TINT_IR_ASSERT(ir, count);
++            b.LoopRange(0_u, u32(*count), 1_u, [&](core::ir::Value* idx) {
++                indices.Push(idx);
++                Copy(dst, src, indices, arr->ElemType());
++                indices.Pop();
++            });
++            return;
++        }
++
++        auto pointer_to = [&](core::ir::Value* object) -> core::ir::Value* {
++            if (indices.IsEmpty()) {
++                return object;
++            }
++            auto* ptr = object->Type()->As<core::type::Pointer>();
++            return b.Access(ty.ptr(ptr->AddressSpace(), type, ptr->Access()), object, indices);
++        };
++        auto* from = pointer_to(src);
++        b.Store(pointer_to(dst), b.Load(from));
++    }
++
++    /// @returns true if the elements of @p arr are structs, at any depth of nested arrays.
++    bool ContainsStruct(const core::type::Array* arr) {
++        auto* elem = arr->ElemType();
++        if (auto* nested = elem->As<core::type::Array>()) {
++            return ContainsStruct(nested);
++        }
++        return elem->Is<core::type::Struct>();
++    }
++};
++
++}  // namespace
++
++Result<SuccessType> PolyfillStorageAggregateLoad(core::ir::Module& ir) {
++    AssertValid(ir, "before spirv.PolyfillStorageAggregateLoad");
++
++    State{ir}.Process();
++
++    return Success;
++}
++
++}  // namespace tint::spirv::writer::raise
+diff --git a/src/tint/lang/spirv/writer/raise/polyfill_storage_aggregate_load.h b/src/tint/lang/spirv/writer/raise/polyfill_storage_aggregate_load.h
+new file mode 100644
+index 0000000..886ce0e
+--- /dev/null
++++ b/src/tint/lang/spirv/writer/raise/polyfill_storage_aggregate_load.h
+@@ -0,0 +1,52 @@
++// Copyright 2026 The Dawn & Tint Authors
++//
++// Redistribution and use in source and binary forms, with or without
++// modification, are permitted provided that the following conditions are met:
++//
++// 1. Redistributions of source code must retain the above copyright notice, this
++//    list of conditions and the following disclaimer.
++//
++// 2. Redistributions in binary form must reproduce the above copyright notice,
++//    this list of conditions and the following disclaimer in the documentation
++//    and/or other materials provided with the distribution.
++//
++// 3. Neither the name of the copyright holder nor the names of its
++//    contributors may be used to endorse or promote products derived from
++//    this software without specific prior written permission.
++//
++// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
++// AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
++// DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
++// FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++// DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++// SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++// CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++// OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++
++#ifndef SRC_TINT_LANG_SPIRV_WRITER_RAISE_POLYFILL_STORAGE_AGGREGATE_LOAD_H_
++#define SRC_TINT_LANG_SPIRV_WRITER_RAISE_POLYFILL_STORAGE_AGGREGATE_LOAD_H_
++
++#include "src/tint/utils/result.h"
++
++// Forward declarations.
++namespace tint::core::ir {
++class Module;
++}
++
++namespace tint::spirv::writer::raise {
++
++/// PolyfillStorageAggregateLoad replaces loads of whole structs, and of arrays that contain
++/// structs, from storage buffers. The members are copied one by one to a function-scope variable,
++/// which is then loaded. Qualcomm's Adreno 8xx Vulkan shader compiler ignores the explicit layout
++/// of such a value when it is passed to a function: members are read from the wrong offsets, and
++/// pipeline creation can fail or allocate memory without bound when a nested struct is extracted
++/// from it.
++/// @param module the module to transform
++/// @returns success or failure
++Result<SuccessType> PolyfillStorageAggregateLoad(core::ir::Module& module);
++
++}  // namespace tint::spirv::writer::raise
++
++#endif  // SRC_TINT_LANG_SPIRV_WRITER_RAISE_POLYFILL_STORAGE_AGGREGATE_LOAD_H_
+diff --git a/src/tint/lang/spirv/writer/raise/raise.cc b/src/tint/lang/spirv/writer/raise/raise.cc
+index ced3818..9e1c906 100644
+--- a/src/tint/lang/spirv/writer/raise/raise.cc
++++ b/src/tint/lang/spirv/writer/raise/raise.cc
+@@ -69,6 +69,7 @@
+ #include "src/tint/lang/spirv/writer/raise/pass_matrix_by_pointer.h"
+ #include "src/tint/lang/spirv/writer/raise/polyfill_bool_vec_construct.h"
+ #include "src/tint/lang/spirv/writer/raise/polyfill_nested_aggregate_construct.h"
++#include "src/tint/lang/spirv/writer/raise/polyfill_storage_aggregate_load.h"
+ #include "src/tint/lang/spirv/writer/raise/remove_unreachable_in_loop_continuing.h"
+ #include "src/tint/lang/spirv/writer/raise/replace_unsigned_compare_zero.h"
+ #include "src/tint/lang/spirv/writer/raise/resource_table_helper.h"
+@@ -342,6 +343,12 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
+     // uniform variables already carry a block struct from the earlier run and are left untouched.
+     TINT_CHECK_RESULT(core::ir::transform::BlockDecoratedStructs(module));
+ 
++    // PolyfillStorageAggregateLoad must come after DecomposeAccess, and before
++    // ForkExplicitLayoutTypes as it introduces function-scope variables.
++    if (options.workarounds.polyfill_storage_aggregate_load) {
++        TINT_CHECK_RESULT(raise::PolyfillStorageAggregateLoad(module));
++    }
++
+     // PolyfillNestedAggregateConstruct must come before ForkExplicitLayoutTypes so any newly
+     // created function-scope variables are considered when deciding whether types need to be
+     // forked without explicit layout decorations.
+diff --git a/src/tint/lang/spirv/writer/writer_fuzz.cc b/src/tint/lang/spirv/writer/writer_fuzz.cc
+index 5dbd64a..b5cc6ee 100644
+--- a/src/tint/lang/spirv/writer/writer_fuzz.cc
++++ b/src/tint/lang/spirv/writer/writer_fuzz.cc
+@@ -96,6 +96,7 @@ struct FuzzedOptions {
+     bool guard_sample_rate_fragment_shaders;
+     bool guard_subgroup_fragment_shaders;
+     bool polyfill_nested_aggregate_construct;
++    bool polyfill_storage_aggregate_load;
+     bool polyfill_pow;
+     bool fork_explicit_layout_matrix_structs;
+     bool guard_control_flow_conditions;
+@@ -145,6 +146,7 @@ struct FuzzedOptions {
+                  guard_sample_rate_fragment_shaders,
+                  guard_subgroup_fragment_shaders,
+                  polyfill_nested_aggregate_construct,
++                 polyfill_storage_aggregate_load,
+                  polyfill_pow,
+                  fork_explicit_layout_matrix_structs,
+                  guard_control_flow_conditions,
+@@ -430,6 +432,8 @@ Result<SuccessType> IRFuzzer(core::ir::Module& module,
+         fuzzed_options.guard_subgroup_fragment_shaders;
+     options.workarounds.polyfill_nested_aggregate_construct =
+         fuzzed_options.polyfill_nested_aggregate_construct;
++    options.workarounds.polyfill_storage_aggregate_load =
++        fuzzed_options.polyfill_storage_aggregate_load;
+     options.workarounds.polyfill_pow = fuzzed_options.polyfill_pow;
+     options.workarounds.fork_explicit_layout_matrix_structs =
+         fuzzed_options.fork_explicit_layout_matrix_structs;

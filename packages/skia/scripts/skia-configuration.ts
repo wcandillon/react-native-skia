@@ -476,6 +476,19 @@ export const copyHeaders = async () => {
     "./cpp/skia/src/core/SkLRUCache.h"
   );
 
+  // Included by SkArenaAlloc.h and SkLRUCache.h since m161. The binaries are
+  // built without PartitionAlloc (skia_use_partition_alloc), so these resolve
+  // to the noop shims.
+  fileOps.mkdir("./cpp/skia/src/partition_alloc/noop");
+  for (const header of ["raw_ptr.h", "raw_ptr_exclusion.h"]) {
+    for (const dir of ["src/partition_alloc", "src/partition_alloc/noop"]) {
+      fileOps.cp(
+        `../../externals/skia/${dir}/${header}`,
+        `./cpp/skia/${dir}/${header}`
+      );
+    }
+  }
+
   console.log("✅ Skia headers copied successfully");
 
   // These used to live in src/base; they were folded into src/core in m152.
@@ -524,9 +537,9 @@ export const copyHeaders = async () => {
   // their full path, so the pairs it ships are fine as long as the wrapper
   // includes them by path too.
   const knownDuplicateHeaders = [
-    // include/cpu/Recorder.h (skcpu::Recorder, included by Graphite's
-    // Recorder.h since m157) and include/gpu/graphite/Recorder.h.
-    "Recorder.h",
+    // src/partition_alloc/ and the src/partition_alloc/noop/ shims it includes.
+    "raw_ptr.h",
+    "raw_ptr_exclusion.h",
   ];
   const duplicateHeaders = $(
     "find ./cpp -name '*.h' -type f | sed 's/.*\\///' | sort | uniq -d"

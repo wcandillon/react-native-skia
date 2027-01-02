@@ -1,0 +1,164 @@
+[native] Guard the texture view cache in CreateView and on last release
+
+With ImplicitDeviceSynchronization, which we enable, a texture's cached views
+could be used on one thread while another reset them: CreateView() against
+Destroy(), or dropping the last reference against Destroy(). Swapchains destroy
+their current texture when they are detached, so releasing or reconfiguring a
+surface on one thread raced with using its current texture on another.
+
+Upstream: https://github.com/google/dawn/pull/119
+(https://dawn-review.googlesource.com/c/dawn/+/376315)
+Tests are left out: our build does not run Dawn's.
+Drop this patch when the pinned Dawn includes this change.
+
+---
+diff --git a/src/dawn/native/Texture.cpp b/src/dawn/native/Texture.cpp
+index ef0182a..268260c 100644
+--- a/src/dawn/native/Texture.cpp
++++ b/src/dawn/native/Texture.cpp
+@@ -1383,11 +1383,7 @@ void TextureBase::DestroyImpl(DestroyReason reason) {
+ 
+     mState.destroyed = true;
+ 
+-    // Drop all the cache references to TextureViews.
+-    mTextureViewCache = nullptr;
+-
+-    // Clear the default view associated with the texture.
+-    mDefaultView = nullptr;
++    ClearCachedViews();
+ 
+     // Destroy all of the views associated with the texture as well.
+     mTextureViews.Destroy(DestroyReason::EarlyDestroy);
+@@ -1419,15 +1415,23 @@ void TextureBase::WillAddFirstExternalRef() {
+     // created for internal uses, such as workarounds, from being kept alive by the views in the
+     // cache.
+     if (!IsError()) {
+-        mTextureViewCache = std::make_unique<TextureViewCache>(kDefaultTextureViewCacheCapacity);
++        mCachedViews->cache = AcquireRef(new TextureViewCache(kDefaultTextureViewCacheCapacity));
+     }
+ }
+ 
+ void TextureBase::WillDropLastExternalRef() {
++    // Dropping the cached references can destroy TextureViews, which needs the device lock.
++    auto deviceGuard = GetDevice()->GetGuard();
++
+     // Drop all the additional references to TextureViews that we were holding as a part of the
+     // cache.
+-    mTextureViewCache = nullptr;
+-    mDefaultView = nullptr;
++    ClearCachedViews();
++}
++
++void TextureBase::ClearCachedViews() {
++    // The references are released when `cachedViews` goes out of scope, after unlocking.
++    CachedViews cachedViews =
++        mCachedViews.Use([](auto views) { return std::exchange(*views, CachedViews{}); });
+ }
+ 
+ std::string TextureBase::GetSizeLabel() const {
+@@ -1760,6 +1764,9 @@ ApiObjectList* TextureBase::GetViewTrackingList() {
+ 
+ TextureViewBase* TextureBase::APICreateView(const TextureViewDescriptor* descriptor) {
+     DeviceBase* device = GetDevice();
++    // Creating the backend view uses the backend texture, so it needs the same synchronization as
++    // destroying it.
++    auto deviceGuard = UseDeviceGuardForDestroy();
+ 
+     Ref<TextureViewBase> result;
+     if (device->ConsumedError(CreateView(descriptor), &result, "calling %s.CreateView(%s).", this,
+@@ -1818,17 +1825,23 @@ uint64_t TextureBase::ComputeEstimatedByteSize() const {
+ }
+ 
+ ResultOrUnknownError<Ref<TextureViewBase>> TextureBase::GetOrCreateDefaultView() {
+-    // Texture view caching is not enabled, so don't cache the default view.
+-    if (!mTextureViewCache) {
+-        return GetDevice()->CreateTextureView(this, nullptr);
++    Ref<TextureViewBase> defaultView = mCachedViews->defaultView;
++    if (defaultView) {
++        return defaultView;
+     }
+ 
+     // Lazily initialize and cache a default view when asked for it.
+-    if (!mDefaultView) {
+-        DAWN_TRY_ASSIGN(mDefaultView, GetDevice()->CreateTextureView(this, nullptr));
+-    }
+-    DAWN_CHECK(mDefaultView);
+-    return mDefaultView;
++    DAWN_TRY_ASSIGN(defaultView, GetDevice()->CreateTextureView(this, nullptr));
++    DAWN_CHECK(defaultView);
++
++    return mCachedViews.Use([&](auto views) {
++        // Don't cache the default view if texture view caching is not enabled, or if another thread
++        // already cached one.
++        if (views->cache && !views->defaultView) {
++            views->defaultView = defaultView;
++        }
++        return views->defaultView ? views->defaultView : defaultView;
++    });
+ }
+ 
+ std::optional<DeviceGuard> TextureBase::UseDeviceGuardForDestroy() {
+diff --git a/src/dawn/native/Texture.h b/src/dawn/native/Texture.h
+index 026e4ab..c0a7b77 100644
+--- a/src/dawn/native/Texture.h
++++ b/src/dawn/native/Texture.h
+@@ -35,6 +35,9 @@
+ #include "absl/container/flat_hash_set.h"
+ #include "partition_alloc/pointers/raw_ref.h"
+ #include "src/dawn/common/LRUCache.h"
++#include "src/dawn/common/MutexProtected.h"
++#include "src/dawn/common/Ref.h"
++#include "src/dawn/common/RefCounted.h"
+ #include "src/dawn/common/RefCountedWithExternalCount.h"
+ #include "src/dawn/common/WeakRef.h"
+ #include "src/dawn/common/ityp_array.h"
+@@ -316,14 +319,30 @@ class TextureBase : public RefCountedWithExternalCount<SharedResource>, public C
+     TextureState mState;
+     wgpu::TextureFormat mFormatEnumForReflection = wgpu::TextureFormat::Undefined;
+ 
+-    Ref<TextureViewBase> mDefaultView;
+     // Textures track texture views created from them so that they can be destroyed when the texture
+     // is destroyed.
+     ApiObjectList mTextureViews;
+ 
+-    using TextureViewCache =
+-        LRUCache<TextureViewQuery, Ref<TextureViewBase>, TextureViewCacheFuncs>;
+-    std::unique_ptr<TextureViewCache> mTextureViewCache;
++    // The cache is ref-counted so that a CreateView() that started using it can finish even if the
++    // texture concurrently stops caching views.
++    class TextureViewCache
++        : public RefCounted,
++          public LRUCache<TextureViewQuery, Ref<TextureViewBase>, TextureViewCacheFuncs> {
++      public:
++        using LRUCache::LRUCache;
++    };
++    struct CachedViews {
++        // Null when view caching is disabled, in which case defaultView is null as well.
++        Ref<TextureViewCache> cache;
++        Ref<TextureViewBase> defaultView;
++    };
++    // Drops all the references to TextureViews held by the caches, and disables caching.
++    void ClearCachedViews();
++
++    // The lock only protects the references themselves and must not be held while creating or
++    // releasing views. The device lock isn't enough because some backends don't acquire it in
++    // APIDestroy(), see UseDeviceGuardForDestroy().
++    MutexProtected<CachedViews> mCachedViews;
+ 
+     absl::flat_hash_set<WeakRef<ResourceTableBase>> mResourceTableUses;
+ 
+@@ -343,11 +362,12 @@ ResultOrUnknownError<Ref<TextureViewBase>> TextureBase::GetOrCreateViewFromCache
+ 
+     // Skip the cache when not present, but also for Vulkan YCbCr textures that don't have all their
+     // info unpacked in the TextureViewQuery.
+-    if (!mTextureViewCache || desc.Has<YCbCrVkDescriptor>()) {
++    Ref<TextureViewCache> cache = mCachedViews->cache;
++    if (!cache || desc.Has<YCbCrVkDescriptor>()) {
+         return createFn(query);
+     }
+ 
+-    return mTextureViewCache->GetOrCreate(query, createFn);
++    return cache->GetOrCreate(query, createFn);
+ }
+ 
+ class TextureViewBase : public ApiObjectBase {
