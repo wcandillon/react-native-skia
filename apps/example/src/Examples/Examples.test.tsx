@@ -18,6 +18,7 @@ import { Hue } from "./Hue";
 import { Glassmorphism } from "./Glassmorphism";
 import { Filters } from "./Filters";
 import { Boxes } from "./Boxes";
+import { StarMap } from "./StarMap";
 
 it("should render the Breathe example correctly", () => {
   const { getByTestId } = render(<Breathe />);
@@ -33,6 +34,11 @@ it("should render the Image Loading example correctly", () => {
 
 it("should render the Gooey example correctly", () => {
   render(<Gooey />);
+});
+
+it("should render the Star Map example correctly", () => {
+  const { getByTestId } = render(<StarMap />);
+  expect(getByTestId("star-map-canvas")).toBeTruthy();
 });
 
 it("should render the Boxes example correctly", () => {

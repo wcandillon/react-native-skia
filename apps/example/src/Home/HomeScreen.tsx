@@ -72,6 +72,11 @@ export const HomeScreen = () => {
         route="Aurora"
       />
       <HomeScreenButton
+        title="🌌 Star Map"
+        description="2,500 stars and plain React state"
+        route="StarMap"
+      />
+      <HomeScreenButton
         title="⭕️ Path Animation"
         description="Path Animation"
         route="SpeedTest"
