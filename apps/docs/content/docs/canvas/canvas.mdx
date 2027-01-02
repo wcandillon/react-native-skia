@@ -17,6 +17,7 @@ Behind the scenes, it is using its own React renderer.
 | highBitDepth? | `boolean` | Render into a surface with more than 8 bits per channel (see [high bit depth](#high-bit-depth)) |
 | colorSpace? | `"srgb" \| "display-p3"` | The color space the canvas renders in, by default the one of the display (see [color space](#color-space)) |
 | deviceIndependentFonts? | `boolean` | Draw text as distance fields, for text that rotates or scales on every frame (see [animated text](/docs/text/text#animated-text)) |
+| renderSync? | `boolean` | Render the children in the commit of the views around the canvas, ignored on web (see [below](#rendering-with-the-views-around-the-canvas)) |
 
 ## Canvas size
 
@@ -131,6 +132,30 @@ It still owns its swap chain, so a screen with many small static canvases, such 
 On the Web, the drawing is recorded into a picture on the JS thread and painted on a WebGL canvas.
 
 If you need to produce the frames yourself, from the thread of your choice, use the [Graphite View](/docs/canvas/graphite).
+
+### Rendering with the views around the canvas
+
+By default, the children of a canvas are rendered right after the commit of the React Native views around it.
+These views can be on screen first: a new canvas is still empty then, and a mounted one shows its previous content.
+With `renderSync`, the children are rendered in that commit, and recorded before these views are on screen.
+
+```tsx twoslash
+import {Text, View} from "react-native";
+import {Canvas, Fill} from "react-native-skia";
+
+const Page = ({ title, color }: { title: string; color: string }) => (
+  <View style={{ flex: 1 }}>
+    <Text>{title}</Text>
+    <Canvas style={{ flex: 1 }} renderSync>
+      <Fill color={color} />
+    </Canvas>
+  </View>
+);
+```
+
+The views wait for the children to render and for their effects, so keep the default for a canvas with a lot of content that can come a moment later.
+The frame is still produced off the JS thread, so it can follow the views by a frame.
+The prop is ignored on web.
 
 ## Frame statistics
 

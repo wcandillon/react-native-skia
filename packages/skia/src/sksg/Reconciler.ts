@@ -101,6 +101,23 @@ export class SkiaSGRoot {
     await this.updateContainer(element);
   }
 
+  /**
+   * Like render(), but the element is committed and recorded when this
+   * returns. render() only schedules the work: called from a layout effect of
+   * the views around the canvas, it lets them be on screen first.
+   */
+  renderSync(element: ReactNode) {
+    this.container.mount();
+    const { recordCount } = this.container;
+    const root = this.getRoot();
+    getReconciler().updateContainerSync(element, root, null, () => {
+      if (this.container.recordCount === recordCount) {
+        this.container.recordAfterCommit();
+      }
+    });
+    getReconciler().flushSyncWork();
+  }
+
   drawOnCanvas(canvas: SkCanvas) {
     this.container.drawOnCanvas(canvas);
   }

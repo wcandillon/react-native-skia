@@ -28,6 +28,7 @@ import type { NativeView } from "../views/measureLayout";
 import type { SkImage, SkRect, SkSize } from "../skia/types";
 import { SkiaSGRoot } from "../sksg/Reconciler";
 import { Skia } from "../skia";
+import { Platform } from "../Platform";
 
 export interface CanvasRef {
   makeImageSnapshot(rect?: SkRect): SkImage;
@@ -100,6 +101,15 @@ export interface CanvasProps extends ViewProps {
    */
   deviceIndependentFonts?: boolean;
   /**
+   * Renders the children in the commit of the views around the canvas. By
+   * default they are rendered right after that commit, so these views can be on
+   * screen first: a new canvas is still empty then, and a mounted one shows its
+   * previous content. With `renderSync` the views wait for the children to
+   * render and for their effects, so it is off by default. Can be changed at
+   * any time. Native only, ignored on web.
+   */
+  renderSync?: boolean;
+  /**
    * Android-only rendering options: the native view behind the canvas and its
    * options, see {@link AndroidCanvasProps}. The view is created when the
    * canvas mounts and kept: a change of `backingView` is ignored, with a
@@ -117,8 +127,12 @@ export interface CanvasProps extends ViewProps {
 const useCanvasRoot = ({
   children,
   deviceIndependentFonts,
+  renderSync,
   ref,
-}: Pick<CanvasProps, "children" | "deviceIndependentFonts" | "ref">) => {
+}: Pick<
+  CanvasProps,
+  "children" | "deviceIndependentFonts" | "renderSync" | "ref"
+>) => {
   const viewRef = useRef<NativeView>(null);
   // Native ID
   const nativeId = useMemo(() => SkiaViewApi.allocateNativeID(), []);
@@ -137,8 +151,14 @@ const useCanvasRoot = ({
 
   // Render effects
   useLayoutEffect(() => {
-    root.render(children);
-  }, [children, root, nativeId]);
+    // Not on web: in Strict Mode, React runs the effects twice, and the web view
+    // would paint the first picture again after it is deleted (#4354).
+    if (renderSync && Platform.OS !== "web") {
+      root.renderSync(children);
+    } else {
+      root.render(children);
+    }
+  }, [children, root, nativeId, renderSync]);
 
   useEffect(() => {
     return () => {
@@ -204,6 +224,7 @@ export const Canvas = ({
   children,
   highBitDepth = false,
   deviceIndependentFonts = false,
+  renderSync = false,
   colorSpace,
   android,
   ref,
@@ -212,6 +233,7 @@ export const Canvas = ({
   const { nativeId, viewRef } = useCanvasRoot({
     children,
     deviceIndependentFonts,
+    renderSync,
     ref,
   });
   useBackingViewWarning({ highBitDepth, android });
