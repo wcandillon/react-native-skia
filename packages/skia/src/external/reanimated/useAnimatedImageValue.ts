@@ -19,27 +19,32 @@ export const useAnimatedImageValue = (
     console.error(err);
     throw new Error(`Could not load animated image - got '${err.message}'`);
   });
-  const frameDuration =
-    animatedImage?.currentFrameDuration() || DEFAULT_FRAME_DURATION;
 
   Rea.useFrameCallback((frameInfo: FrameInfo) => {
     if (!animatedImage) {
       currentFrame.value = null;
       return;
     }
-    if (isPaused.value && lastTimestamp.value !== -1) {
+    // The first frame is decoded with the image: there is nothing to wait for.
+    const isFirstFrame = lastTimestamp.value === -1;
+    if (isPaused.value && !isFirstFrame) {
       return;
     }
     const { timestamp } = frameInfo;
-    const elapsed = timestamp - lastTimestamp.value;
-
-    // Check if it's time to switch frames based on GIF frame duration
-    if (elapsed < frameDuration) {
-      return;
+    if (!isFirstFrame) {
+      // Each frame has its own duration, negative once the animation is over
+      const frameDuration = animatedImage.currentFrameDuration();
+      const elapsed = timestamp - lastTimestamp.value;
+      if (
+        frameDuration < 0 ||
+        elapsed < (frameDuration || DEFAULT_FRAME_DURATION)
+      ) {
+        return;
+      }
+      animatedImage.decodeNextFrame();
     }
 
     // Update the current frame
-    animatedImage.decodeNextFrame();
     const oldFrame = currentFrame.value;
     currentFrame.value = animatedImage.getCurrentFrame();
     if (oldFrame) {
