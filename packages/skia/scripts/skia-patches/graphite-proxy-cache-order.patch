@@ -1,0 +1,315 @@
+[graphite] Share cached proxies only once their content is initialized
+
+Recordings of one Recorder can be inserted in any order unless the client asks
+for ordered Recordings, but only the Recording that first uses a proxy of the
+ProxyCache (a blur table, a large mask) holds the tasks that fill it. Another
+Recording inserted earlier sampled the texture before its upload. Keep a proxy
+private to its Recording until that Recording has been inserted; Recordings
+snapped in the meantime make their own copy, and the cache then keeps one.
+
+Skia tracks this as b/409888039 (see the TODO this removes in ProxyCache.cpp).
+Not submitted upstream yet.
+Drop this patch when the pinned Skia includes an equivalent change.
+
+---
+diff --git a/src/gpu/graphite/ProxyCache.cpp b/src/gpu/graphite/ProxyCache.cpp
+index e673785..6016224 100644
+--- a/src/gpu/graphite/ProxyCache.cpp
++++ b/src/gpu/graphite/ProxyCache.cpp
+@@ -17,6 +17,10 @@
+ #include "src/gpu/graphite/Texture.h"
+ #include "src/gpu/graphite/TextureProxy.h"
+ #include "src/gpu/graphite/TextureUtils.h"
++#include "src/gpu/graphite/task/Task.h"
++
++#include <algorithm>
++#include <atomic>
+ 
+ using namespace skia_private;
+ 
+@@ -62,6 +66,39 @@ sk_sp<SkIDChangeListener> make_unique_key_invalidation_listener(const skgpu::Uni
+ 
+ namespace skgpu::graphite {
+ 
++// Added to a Recording after the tasks that initialize a cached proxy, to track when they have been
++// added to a CommandBuffer. This happens on the Context's thread, while the cache reads the result
++// on the Recorder's thread.
++class ProxyCache::InitTask final : public Task {
++public:
++    enum class State { kPending, kInitialized, kAbandoned };
++
++    State state() const {
++        // Check uniqueness first: the Recording releases the task right after executing it.
++        const bool abandoned = this->unique();
++        if (fInitialized.load(std::memory_order_acquire)) {
++            return State::kInitialized;
++        }
++        return abandoned ? State::kAbandoned : State::kPending;
++    }
++
++    Status prepareResources(ResourceProvider*,
++                            ScratchResourceManager*,
++                            sk_sp<const RuntimeEffectDictionary>) override {
++        return Status::kSuccess;
++    }
++
++    Status addCommands(Context*, CommandBuffer*, ReplayTargetData) override {
++        fInitialized.store(true, std::memory_order_release);
++        return Status::kDiscard;
++    }
++
++    SK_DUMP_TASKS_CODE(const char* getTaskName() const override { return "Proxy Init Task"; })
++
++private:
++    std::atomic<bool> fInitialized = false;
++};
++
+ ProxyCache::ProxyCache(uint32_t recorderID) : fInvalidUniqueKeyInbox(recorderID) {
+     SkASSERT(recorderID != SK_InvalidGenID);
+ }
+@@ -72,24 +109,75 @@ uint32_t ProxyCache::UniqueKeyHash::operator()(const UniqueKey& key) const {
+     return key.hash();
+ }
+ 
++ProxyCache::CacheEntry* ProxyCache::FindUsableEntry(CacheEntries* entries, uint32_t recordingID) {
++    for (int i = 0; i < entries->size(); ++i) {
++        InitTask* initTask = (*entries)[i].fInitTask.get();
++        const InitTask::State state = initTask ? initTask->state() : InitTask::State::kInitialized;
++        if (state == InitTask::State::kInitialized) {
++            // Every later Recording can use this proxy, so the other copies aren't needed.
++            CacheEntry initialized = std::move((*entries)[i]);
++            initialized.fInitTask = nullptr;
++            (*entries)[i].fListener = nullptr;
++            DeregisterListeners(*entries);
++            entries->clear();
++            return &entries->push_back(std::move(initialized));
++        } else if (state == InitTask::State::kAbandoned) {
++            // The Recording was deleted, or failed, without initializing the proxy.
++            if (sk_sp<SkIDChangeListener>& listener = (*entries)[i].fListener) {
++                listener->markShouldDeregister();
++            }
++            entries->removeShuffle(i--);
++        }
++    }
++
++    for (CacheEntry& entry : *entries) {
++        if (entry.fRecordingID == recordingID) {
++            return &entry;
++        }
++    }
++    return nullptr;
++}
++
++void ProxyCache::DeregisterListeners(const CacheEntries& entries) {
++    for (const CacheEntry& entry : entries) {
++        if (entry.fListener) {
++            entry.fListener->markShouldDeregister();
++        }
++    }
++}
++
+ template <typename CreateEntryFn>
+-sk_sp<TextureProxy> ProxyCache::findOrCreateCacheEntry(const UniqueKey& key,
++sk_sp<TextureProxy> ProxyCache::findOrCreateCacheEntry(Recorder* recorder,
++                                                       const UniqueKey& key,
+                                                        std::string_view label,
+                                                        CreateEntryFn fn) {
+     this->processInvalidKeyMsgs();
+ 
+-    if (CacheEntry* cached = fCache.find(key)) {
+-        SkASSERT(cached->fProxy);
+-        if (Resource* resource = cached->fProxy->texture()) {
+-            resource->updateAccessTime();
++    const uint32_t recordingID = recorder->priv().nextRecordingID();
++    if (CacheEntries* entries = fCache.find(key)) {
++        if (CacheEntry* cached = FindUsableEntry(entries, recordingID)) {
++            SkASSERT(cached->fProxy);
++            if (Resource* resource = cached->fProxy->texture()) {
++                resource->updateAccessTime();
++            }
++            return cached->fProxy;
+         }
+-        return cached->fProxy;
+     }
+ 
+     CacheEntry newEntry = fn(label.empty() ? key.tag() : label);
+     if (newEntry.fProxy) {
+         // Success, add it to the cache
+-        fCache.set(key, newEntry);
++        if (!recorder->priv().requireOrderedRecordings()) {
++            newEntry.fInitTask = sk_make_sp<InitTask>();
++            newEntry.fRecordingID = recordingID;
++            recorder->priv().add(newEntry.fInitTask);
++        }
++        // `fn` can add to the cache, so look up the entries again.
++        CacheEntries* entries = fCache.find(key);
++        if (!entries) {
++            entries = fCache.set(key, {});
++        }
++        entries->push_back(newEntry);
+     }
+     return newEntry.fProxy;
+ }
+@@ -111,7 +199,7 @@ sk_sp<TextureProxy> ProxyCache::findOrCreateCachedProxy(Recorder* recorder,
+                                                         GeneratorContext context,
+                                                         BitmapGeneratorFn generator,
+                                                         std::string_view label) {
+-    return this->findOrCreateCacheEntry(key, label, [&](std::string_view finalLabel) {
++    return this->findOrCreateCacheEntry(recorder, key, label, [&](std::string_view finalLabel) {
+         SkBitmap bitmap = generator(context);
+         if (bitmap.empty()) {
+             return CacheEntry{};
+@@ -144,7 +232,7 @@ sk_sp<TextureProxy> ProxyCache::findOrCreateCachedProxy(Recorder* recorder,
+                                                         GeneratorContext context,
+                                                         GPUGeneratorFn fn,
+                                                         std::string_view label) {
+-    return this->findOrCreateCacheEntry(key, label, [&](std::string_view finalLabel) {
++    return this->findOrCreateCacheEntry(recorder, key, label, [&](std::string_view finalLabel) {
+         sk_sp<Image> textureImage = fn(recorder, context);
+         if (!textureImage) {
+             return CacheEntry{};
+@@ -154,10 +242,8 @@ sk_sp<TextureProxy> ProxyCache::findOrCreateCachedProxy(Recorder* recorder,
+         // Recorder as a scratch image that can have a temporary scratch texture assignment.
+         textureImage->textureProxyView().proxy()->instantiate(recorder->priv().resourceProvider());
+         // Flush pending work defining the image's content, which also adds these tasks to the root
+-        // task list.
+-        // TODO(b/409888039): These added tasks need to be preserved so that later Recordings that
+-        // get cache hits in the ProxyCache can also initialize the texture if they are added out
+-        // of order relative to this triggering Recording.
++        // task list. If Recordings can be inserted out of order, findOrCreateCacheEntry() keeps
++        // other Recordings from using the proxy until these tasks have executed.
+         textureImage->notifyInUse(recorder, /*drawContext=*/nullptr);
+ 
+         // GPU created proxys never have SkIDChangeListeners.
+@@ -168,10 +254,8 @@ sk_sp<TextureProxy> ProxyCache::findOrCreateCachedProxy(Recorder* recorder,
+ 
+ void ProxyCache::purgeAll() {
+     // removeEntriesAndListeners() without having to copy out all of the keys
+-    fCache.foreach([](const skgpu::UniqueKey&, const CacheEntry* entry) {
+-        if (entry->fListener) {
+-            entry->fListener->markShouldDeregister();
+-        }
++    fCache.foreach([](const skgpu::UniqueKey&, const CacheEntries* entries) {
++        DeregisterListeners(*entries);
+     });
+     fCache.reset();
+ }
+@@ -209,10 +293,7 @@ void ProxyCache::removeEntriesAndListeners(
+     };
+ 
+     for (const UniqueKey& k : toRemove) {
+-        CacheEntry* e = fCache.find(k);
+-        if (e->fListener) {
+-            e->fListener->markShouldDeregister();
+-        }
++        DeregisterListeners(*fCache.find(k));
+         fCache.remove(k);
+         if (!time_remains_before_stop_time()) {
+             return;
+@@ -225,9 +306,11 @@ void ProxyCache::freeUniquelyHeld() {
+ 
+     skia_private::TArray<skgpu::UniqueKey> toRemove;
+ 
+-    fCache.foreach([&](const skgpu::UniqueKey& key, const CacheEntry* entry) {
+-        SkASSERT(entry->fProxy);
+-        if (entry->fProxy->unique()) {
++    fCache.foreach([&](const skgpu::UniqueKey& key, const CacheEntries* entries) {
++        if (std::all_of(entries->begin(), entries->end(), [](const CacheEntry& entry) {
++                SkASSERT(entry.fProxy);
++                return entry.fProxy->unique();
++            })) {
+             toRemove.push_back(key);
+         }
+     });
+@@ -242,11 +325,12 @@ void ProxyCache::purgeProxiesNotUsedSince(
+ 
+     skia_private::TArray<skgpu::UniqueKey> toRemove;
+ 
+-    fCache.foreach([&](const skgpu::UniqueKey& key, const CacheEntry* entry) {
+-        SkASSERT(entry->fProxy);
+-        if (Resource* resource = entry->fProxy->texture();
+-            resource &&
+-            (!purgeTime || resource->lastAccessTime() < *purgeTime)) {
++    fCache.foreach([&](const skgpu::UniqueKey& key, const CacheEntries* entries) {
++        if (std::all_of(entries->begin(), entries->end(), [&](const CacheEntry& entry) {
++                SkASSERT(entry.fProxy);
++                Resource* resource = entry.fProxy->texture();
++                return resource && (!purgeTime || resource->lastAccessTime() < *purgeTime);
++            })) {
+             toRemove.push_back(key);
+         }
+     });
+@@ -265,9 +349,9 @@ sk_sp<TextureProxy> ProxyCache::find(const SkBitmap& bitmap) {
+ 
+     make_bitmap_key(&key, bitmap);
+ 
+-    if (CacheEntry* cached = fCache.find(key)) {
+-        SkASSERT(cached->fProxy);
+-        return cached->fProxy;
++    if (CacheEntries* entries = fCache.find(key); entries && !entries->empty()) {
++        SkASSERT(entries->back().fProxy);
++        return entries->back().fProxy;
+     }
+ 
+     return nullptr;
+diff --git a/src/gpu/graphite/ProxyCache.h b/src/gpu/graphite/ProxyCache.h
+index 4acca53..c81ba23 100644
+--- a/src/gpu/graphite/ProxyCache.h
++++ b/src/gpu/graphite/ProxyCache.h
+@@ -9,6 +9,7 @@
+ #define skgpu_graphite_ProxyCache_DEFINED
+ 
+ #include "include/core/SkRefCnt.h"
++#include "include/private/SkTArray.h"
+ #include "src/core/SkMessageBus.h"
+ #include "src/core/SkTHash.h"
+ #include "src/gpu/GpuTypesPriv.h"
+@@ -91,17 +92,31 @@ private:
+     struct UniqueKeyHash {
+         uint32_t operator()(const UniqueKey& key) const;
+     };
++    class InitTask;
+     struct CacheEntry {
+         sk_sp<TextureProxy> fProxy;
+         sk_sp<SkIDChangeListener> fListener; // null if source bitmap won't change
++
++        // Executes with the tasks that initialize fProxy. Null if the Recorder's Recordings must be
++        // inserted in order, in which case every later Recording can rely on fProxy's content.
++        sk_sp<InitTask> fInitTask = nullptr;
++        uint32_t fRecordingID = 0; // The Recording that holds fInitTask
+     };
++    // When Recordings can be inserted in any order, a proxy is only usable by the Recording that
++    // initializes it until that Recording has been inserted. Other Recordings snapped before then
++    // create their own copy, and all but one are dropped once any of them has been initialized.
++    using CacheEntries = skia_private::STArray<1, CacheEntry>;
++
++    static CacheEntry* FindUsableEntry(CacheEntries*, uint32_t recordingID);
++    static void DeregisterListeners(const CacheEntries&);
+ 
+     template <typename CreateEntryFn> // = CacheEntry (*) (std::string_view)
+-    sk_sp<TextureProxy> findOrCreateCacheEntry(const UniqueKey& key,
++    sk_sp<TextureProxy> findOrCreateCacheEntry(Recorder*,
++                                               const UniqueKey& key,
+                                                std::string_view label,
+                                                CreateEntryFn);
+ 
+-    skia_private::THashMap<UniqueKey, CacheEntry, UniqueKeyHash> fCache;
++    skia_private::THashMap<UniqueKey, CacheEntries, UniqueKeyHash> fCache;
+     SkMessageBus<UniqueKeyInvalidatedMsg_Graphite, uint32_t>::Inbox fInvalidUniqueKeyInbox;
+ };
+ 
+diff --git a/src/gpu/graphite/RecorderPriv.h b/src/gpu/graphite/RecorderPriv.h
+index a84fd35..fb8dca7 100644
+--- a/src/gpu/graphite/RecorderPriv.h
++++ b/src/gpu/graphite/RecorderPriv.h
+@@ -110,9 +110,8 @@ public:
+ 
+     uint32_t uniqueID() const { return fRecorder->fUniqueID; }
+ 
+-#if defined(SK_DEBUG)
+     uint32_t nextRecordingID() const { return fRecorder->fNextRecordingID; }
+-#endif
++    bool requireOrderedRecordings() const { return fRecorder->fRequireOrderedRecordings; }
+ 
+     size_t getResourceCacheLimit() const;
+ 
