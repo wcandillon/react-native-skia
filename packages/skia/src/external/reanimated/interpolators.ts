@@ -3,6 +3,7 @@ import type {
   FrameInfo,
   SharedValue,
 } from "react-native-reanimated";
+import type { WorkletFunction } from "react-native-worklets";
 import { useCallback, useMemo } from "react";
 
 import type { SkPath, SkPathBuilder, SkPoint } from "../../skia/types";
@@ -21,6 +22,38 @@ export const notifyChange = <T>(value: SharedValue<T>) => {
 };
 
 /**
+ * Lists the shared values that a worklet reads: the ones it captures, and the
+ * ones captured by the worklets it calls. Reanimated looks for the former only.
+ */
+const getSharedValues = (
+  value: unknown,
+  result: SharedValue<unknown>[] = [],
+  visited = new Set<unknown>()
+) => {
+  if (
+    value === null ||
+    (typeof value !== "object" && typeof value !== "function") ||
+    visited.has(value)
+  ) {
+    return result;
+  }
+  visited.add(value);
+  if (typeof value === "function") {
+    getSharedValues((value as WorkletFunction).__closure, result, visited);
+  } else if (Rea.isSharedValue(value)) {
+    result.push(value);
+  } else if (
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    for (const element of Object.values(value)) {
+      getSharedValues(element, result, visited);
+    }
+  }
+  return result;
+};
+
+/**
  * Hook for creating animated paths using PathBuilder.
  * The callback receives a mutable PathBuilder that can be used to construct the path.
  * The resulting immutable SkPath is stored in a shared value.
@@ -35,23 +68,24 @@ export const usePathValue = (
   transform?: (path: SkPath) => SkPath
 ) => {
   const builderInit = useMemo(() => Skia.PathBuilder.Make(), []);
-  const pathInit = useMemo(() => Skia.Path.Make(), []);
   const builder = Rea.useSharedValue(builderInit);
-  const path = Rea.useSharedValue(pathInit);
-  Rea.useDerivedValue(() => {
+  const inputs = useMemo(
+    () => getSharedValues([cb, transform]),
+    [cb, transform]
+  );
+  // The path is the result of the worklet rather than a shared value it writes:
+  // the latter would be one of its inputs, and make it run on every frame.
+  return Rea.useDerivedValue(() => {
+    // Captured for Reanimated to run this again when one of them changes.
+    void inputs;
     builder.value.reset();
     if (init !== undefined) {
       builder.value.addPath(init);
     }
     cb(builder.value);
-    let result = builder.value.build();
-    if (transform !== undefined) {
-      result = transform(result);
-    }
-    path.value = result;
-    notifyChange(path);
-  });
-  return path;
+    const result = builder.value.build();
+    return transform !== undefined ? transform(result) : result;
+  }) as SharedValue<SkPath>;
 };
 
 export const useClock = () => {
