@@ -61,7 +61,8 @@ enum CommandType {
   DrawImageSVG,
   DrawParagraph,
   DrawAtlas,
-  DrawSkottie
+  DrawSkottie,
+  DrawArc
 };
 
 inline bool isDrawingCommand(CommandType type) {

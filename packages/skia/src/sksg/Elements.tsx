@@ -7,6 +7,7 @@ import type {
   PathProps,
   LineProps,
   OvalProps,
+  ArcProps,
   DiffRectProps,
   PointsProps,
   RectProps,
@@ -70,6 +71,7 @@ declare module "react" {
       skPath: SkiaProps<PathProps>;
       skLine: SkiaProps<LineProps>;
       skOval: SkiaProps<OvalProps>;
+      skArc: SkiaProps<ArcProps>;
       skPatch: SkiaProps<PatchProps>;
       skPoints: SkiaProps<PointsProps>;
       skRect: SkiaProps<RectProps>;

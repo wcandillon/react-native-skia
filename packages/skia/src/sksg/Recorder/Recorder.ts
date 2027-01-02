@@ -12,6 +12,7 @@ import type {
   RectProps,
   RoundedRectProps,
   OvalProps,
+  ArcProps,
   LineProps,
   PatchProps,
   VerticesProps,
@@ -285,6 +286,10 @@ export class Recorder implements BaseRecorder {
 
   drawOval(props: AnimatedProps<OvalProps>) {
     this.add({ type: CommandType.DrawOval, props });
+  }
+
+  drawArc(props: AnimatedProps<ArcProps>) {
+    this.add({ type: CommandType.DrawArc, props });
   }
 
   drawLine(props: AnimatedProps<LineProps>) {

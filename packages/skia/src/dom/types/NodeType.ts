@@ -57,6 +57,7 @@ export const enum NodeType {
   Rect = "skRect",
   RRect = "skRRect",
   Oval = "skOval",
+  Arc = "skArc",
   Line = "skLine",
   Patch = "skPatch",
   Vertices = "skVertices",

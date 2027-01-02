@@ -41,6 +41,7 @@ export const convertProps = (
       return convertCTM(Skia, props, animatedProps, disposables);
     case CommandType.DrawRect:
     case CommandType.DrawOval:
+    case CommandType.DrawArc:
     case CommandType.DrawImage:
       return convertRect(Skia, props, animatedProps);
     case CommandType.DrawRRect:

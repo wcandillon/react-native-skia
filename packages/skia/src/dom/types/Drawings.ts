@@ -60,6 +60,15 @@ export interface LineProps extends DrawingNodeProps {
 
 export type OvalProps = RectDef & DrawingNodeProps;
 
+export type ArcProps = OvalProps & {
+  /** In degrees, with zero pointing to the right. */
+  startAngle: number;
+  /** In degrees, clockwise for positive values. */
+  sweepAngle: number;
+  /** Connect both ends to the center to draw a wedge. Defaults to false. */
+  useCenter?: boolean;
+};
+
 export type RectProps = RectDef & DrawingNodeProps;
 
 export type RoundedRectProps = RRectDef & DrawingNodeProps;

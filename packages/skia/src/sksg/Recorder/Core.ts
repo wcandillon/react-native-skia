@@ -8,6 +8,7 @@ import type {
   RectProps,
   RoundedRectProps,
   OvalProps,
+  ArcProps,
   LineProps,
   PatchProps,
   VerticesProps,
@@ -67,6 +68,7 @@ export enum CommandType {
   DrawParagraph,
   DrawAtlas,
   DrawSkottie,
+  DrawArc,
 }
 
 export type Command<T extends CommandType = CommandType> = {
@@ -130,6 +132,7 @@ interface Props {
   [CommandType.DrawRect]: RectProps;
   [CommandType.DrawRRect]: RoundedRectProps;
   [CommandType.DrawOval]: OvalProps;
+  [CommandType.DrawArc]: ArcProps;
   [CommandType.DrawLine]: LineProps;
   [CommandType.DrawPatch]: PatchProps;
   [CommandType.DrawVertices]: VerticesProps;

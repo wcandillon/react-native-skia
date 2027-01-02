@@ -55,3 +55,39 @@ const OvalDemo = () => {
 ```
 
 ![Oval](assets/ellipses/oval.png)
+
+## Arc
+
+Draws part of an oval. Pass the same bounds as `Oval`, either as a `rect` or as `x`, `y`, `width` and `height`.
+
+| Name       | Type      | Description |
+|:-----------|:----------|:------------|
+| startAngle | `number`  | Starting angle in degrees. 0° points to the right. |
+| sweepAngle | `number`  | Degrees to sweep clockwise. Use a negative value to draw counterclockwise. |
+| useCenter  | `boolean` | Connects both ends to the center to form a wedge. Defaults to `false`. |
+
+Use `style="stroke"` for an open arc. With a fill, the two endpoints are joined by a straight line unless you set `useCenter`.
+
+```tsx twoslash
+import {Arc, Canvas} from "react-native-skia";
+
+const ArcDemo = () => (
+  <Canvas style={{ width: 256, height: 128 }}>
+    <Arc
+      x={12} y={12} width={104} height={104}
+      startAngle={135} sweepAngle={270}
+      style="stroke" strokeWidth={12} strokeCap="round"
+      color="royalblue"
+    />
+    <Arc
+      rect={{ x: 140, y: 12, width: 104, height: 104 }}
+      startAngle={135} sweepAngle={270}
+      useCenter color="lightblue"
+    />
+  </Canvas>
+);
+```
+
+![A stroked arc and a filled wedge](assets/ellipses/arc.png)
+
+To animate a gauge or progress ring, pass a Reanimated shared value directly to `sweepAngle`.

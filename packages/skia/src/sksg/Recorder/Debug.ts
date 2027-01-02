@@ -28,6 +28,7 @@ const CommandTypeNames: Record<CommandType, string> = {
   [CommandType.DrawRect]: "DrawRect",
   [CommandType.DrawRRect]: "DrawRRect",
   [CommandType.DrawOval]: "DrawOval",
+  [CommandType.DrawArc]: "DrawArc",
   [CommandType.DrawLine]: "DrawLine",
   [CommandType.DrawPatch]: "DrawPatch",
   [CommandType.DrawVertices]: "DrawVertices",

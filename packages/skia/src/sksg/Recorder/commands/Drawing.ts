@@ -8,6 +8,7 @@ import {
   processRRect,
 } from "../../../dom/nodes";
 import type {
+  ArcProps,
   AtlasProps,
   CircleProps,
   DiffRectProps,
@@ -52,6 +53,13 @@ export const drawOval = (ctx: DrawingContext, props: OvalProps) => {
   "worklet";
   const rect = processRect(ctx.Skia, props);
   ctx.canvas.drawOval(rect, ctx.paint);
+};
+
+export const drawArc = (ctx: DrawingContext, props: ArcProps) => {
+  "worklet";
+  const { startAngle, sweepAngle, useCenter = false } = props;
+  const rect = processRect(ctx.Skia, props);
+  ctx.canvas.drawArc(rect, startAngle, sweepAngle, useCenter, ctx.paint);
 };
 
 export const drawImage = (ctx: DrawingContext, props: ImageProps) => {

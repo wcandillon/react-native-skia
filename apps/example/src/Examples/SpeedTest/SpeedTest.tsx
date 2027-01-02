@@ -5,6 +5,7 @@ import {
   Canvas,
   Skia,
   Group,
+  Arc,
   Circle,
   vec,
   Path,
@@ -85,116 +86,64 @@ export const SpeedTest = () => {
     );
   };
 
+  const arcBounds = (radius: number) => ({
+    x: cx - radius,
+    y: cy - radius,
+    width: radius * 2,
+    height: radius * 2,
+  });
+
   const BackgroundArc = () => {
-    const backgroundArcPath = usePathValue((path) => {
-      "worklet";
-      const r = _r;
-
-      path.addArc(
-        {
-          x: cx - r,
-          y: cy - r,
-          width: r * 2,
-          height: r * 2,
-        },
-        endAngle,
-        -(arcAnglesDiff - sweepAngle.value)
-      );
-      return path;
-    });
-
-    const color = Skia.Color("rgb(26,33,61)");
+    const sweep = useDerivedValue(() => sweepAngle.value - arcAnglesDiff);
 
     return (
-      <Path
-        path={backgroundArcPath}
+      <Arc
+        rect={arcBounds(_r)}
+        startAngle={endAngle}
+        sweepAngle={sweep}
         style="stroke"
         strokeWidth={strokeWidth}
-        color={color}
+        color="rgb(26,33,61)"
       />
     );
   };
 
-  const ActiveArc = () => {
-    const activePath = usePathValue((path) => {
-      "worklet";
-      const r = _r;
-      path.addArc(
-        {
-          x: cx - r,
-          y: cy - r,
-          width: r * 2,
-          height: r * 2,
-        },
-        startAngle,
-        sweepAngle.value
-      );
+  const ActiveArc = () => (
+    <Group>
+      <Arc
+        rect={arcBounds(_r)}
+        startAngle={startAngle}
+        sweepAngle={sweepAngle}
+        style="stroke"
+        strokeWidth={strokeWidth}
+      />
+      <Arc
+        rect={arcBounds(_r - strokeWidth / 2)}
+        startAngle={startAngle}
+        sweepAngle={sweepAngle}
+        style="stroke"
+        strokeWidth={strokeWidth * 1.5}
+        opacity={0.3}
+      >
+        <BlurMask blur={50} respectCTM={false} />
+      </Arc>
+      <ArcGradient />
+    </Group>
+  );
 
-      return path;
-    });
-
-    const shadowPath = usePathValue((path) => {
-      "worklet";
-      const r = _r - strokeWidth / 2;
-      path.addArc(
-        {
-          x: cx - r,
-          y: cy - r,
-          width: r * 2,
-          height: r * 2,
-        },
-        startAngle,
-        sweepAngle.value
-      );
-
-      return path;
-    });
-
-    return (
-      <Group>
-        <Path path={activePath} style="stroke" strokeWidth={strokeWidth} />
-        <Path
-          path={shadowPath}
-          style="stroke"
-          strokeWidth={strokeWidth * 1.5}
-          opacity={0.3}
-        >
-          <BlurMask blur={50} respectCTM={false} />
-        </Path>
-        <ArcGradient />
-      </Group>
-    );
-  };
-
-  const NegativePath = () => {
-    const color = backgroundColor;
-
-    const negativeArcPath = usePathValue((path) => {
-      "worklet";
-      const r = _r - strokeWidth;
-      path.addArc(
-        {
-          x: cx - r,
-          y: cy - r,
-          width: r * 2,
-          height: r * 2,
-        },
-        startAngle,
-        -(360 - sweepAngle.value)
-      );
-
-      return path;
-    });
-
+  const NegativeArc = () => {
+    const sweep = useDerivedValue(() => sweepAngle.value - 360);
     const circleR = _r + strokeWidth / 2;
 
     return (
       <Group>
-        <Path
-          path={negativeArcPath}
+        <Arc
+          rect={arcBounds(_r - strokeWidth)}
+          startAngle={startAngle}
+          sweepAngle={sweep}
           style="stroke"
           strokeWidth={strokeWidth * 5}
-          color={color}
+          color={backgroundColor}
         />
         <Circle c={vec(cx, cy)} r={circleR * 1.5} color="transparent">
           <Paint style="stroke" strokeWidth={circleR} color={backgroundColor} />
@@ -325,7 +274,7 @@ export const SpeedTest = () => {
       <Header />
       <Canvas style={{ flex: 3 }}>
         <ActiveArc />
-        <NegativePath />
+        <NegativeArc />
         <BackgroundArc />
         <Needle />
         <SpeedLabel />

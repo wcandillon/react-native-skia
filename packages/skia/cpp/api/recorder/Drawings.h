@@ -714,8 +714,8 @@ public:
 
 struct OvalCmdProps {
   Prop<std::optional<SkRect>> rect;
-  Prop<float> x;
-  Prop<float> y;
+  Prop<std::optional<float>> x;
+  Prop<std::optional<float>> y;
   Prop<std::optional<float>> width;
   Prop<std::optional<float>> height;
 
@@ -730,9 +730,21 @@ struct OvalCmdProps {
   const char *validationError(const ValueBlock *values) const {
     if (!rect.get(values).has_value() &&
         (!width.get(values).has_value() || !height.get(values).has_value())) {
-      return "Invalid properties received for Oval";
+      return "Expected rect or both width and height for the bounding oval";
     }
     return nullptr;
+  }
+
+  SkRect getRect(const ValueBlock *values) const {
+    if (auto error = validationError(values)) {
+      throw std::runtime_error(error);
+    }
+    if (const auto bounds = rect.get(values)) {
+      return bounds.value();
+    }
+    return SkRect::MakeXYWH(
+        x.get(values).value_or(0), y.get(values).value_or(0),
+        width.get(values).value(), height.get(values).value());
   }
 };
 
@@ -746,19 +758,38 @@ public:
   }
 
   void play(DrawingCtx *ctx) const override {
+    ctx->canvas->drawOval(props.getRect(ctx->values), ctx->getPaint());
+  }
+};
+
+struct ArcCmdProps : OvalCmdProps {
+  Prop<float> startAngle;
+  Prop<float> sweepAngle;
+  Prop<std::optional<bool>> useCenter;
+
+  template <typename Reader> void read(Reader &reader) {
+    OvalCmdProps::read(reader);
+    reader("startAngle", startAngle);
+    reader("sweepAngle", sweepAngle);
+    reader("useCenter", useCenter);
+  }
+};
+
+class ArcCmd : public Command {
+public:
+  ArcCmdProps props;
+
+  template <typename Reader>
+  explicit ArcCmd(Reader &reader) : Command(CommandType::DrawArc) {
+    props.read(reader);
+  }
+
+  void play(DrawingCtx *ctx) const override {
     const auto *values = ctx->values;
-    if (auto error = props.validationError(values)) {
-      throw std::runtime_error(error);
-    }
-    if (const auto rect = props.rect.get(values)) {
-      ctx->canvas->drawOval(rect.value(), ctx->getPaint());
-    } else {
-      const auto width = props.width.get(values);
-      const auto height = props.height.get(values);
-      auto rct = SkRect::MakeXYWH(props.x.get(values), props.y.get(values),
-                                  width.value(), height.value());
-      ctx->canvas->drawOval(rct, ctx->getPaint());
-    }
+    ctx->canvas->drawArc(props.getRect(values), props.startAngle.get(values),
+                         props.sweepAngle.get(values),
+                         props.useCenter.get(values).value_or(false),
+                         ctx->getPaint());
   }
 };
 
