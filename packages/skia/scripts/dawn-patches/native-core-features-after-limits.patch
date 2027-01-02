@@ -1,0 +1,41 @@
+[native] Don't advertise core-features-and-limits on compat-only devices
+
+The Vulkan backend only finds out while gathering its limits that a device
+misses a core limit, after CoreFeaturesAndLimits was enabled. The compatibility
+adapter then advertised core features, and requiring them gave a device with
+limits above what the GPU supports. Enable the feature after the limits.
+
+Upstream: https://github.com/google/dawn/pull/111
+(https://dawn-review.googlesource.com/c/dawn/+/374095)
+Tests are left out: our build does not run Dawn's.
+Drop this patch when the pinned Dawn includes this change.
+
+---
+diff --git a/src/dawn/native/PhysicalDevice.cpp b/src/dawn/native/PhysicalDevice.cpp
+index c8196f2..f9174c4 100644
+--- a/src/dawn/native/PhysicalDevice.cpp
++++ b/src/dawn/native/PhysicalDevice.cpp
+@@ -53,10 +53,6 @@ MaybeError PhysicalDeviceBase::Initialize() {
+     DAWN_TRY_CONTEXT(InitializeImpl(), "initializing adapter (backend=%s)", mBackend);
+     InitializeVendorArchitectureImpl();
+ 
+-    if (SupportsFeatureLevel(wgpu::FeatureLevel::Core)) {
+-        EnableFeature(Feature::CoreFeaturesAndLimits);
+-    }
+-
+     EnableFeature(Feature::DawnNative);
+     EnableFeature(Feature::DawnInternalUsages);
+     EnableFeature(Feature::ImplicitDeviceSynchronization);
+@@ -72,6 +68,12 @@ MaybeError PhysicalDeviceBase::Initialize() {
+ 
+     NormalizeLimits(&mLimits);
+ 
++    // This must be done after gathering the limits because backends can find out while doing so
++    // that they don't support the core feature level.
++    if (SupportsFeatureLevel(wgpu::FeatureLevel::Core)) {
++        EnableFeature(Feature::CoreFeaturesAndLimits);
++    }
++
+     return {};
+ }
+ 

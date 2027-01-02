@@ -149,6 +149,11 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
+      # emsdk needs Python 3.10 or later; the python3 of Xcode is 3.9.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
       - name: Update depot_tools
         working-directory: externals/depot_tools
         run: ./update_depot_tools

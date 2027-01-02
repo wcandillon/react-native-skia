@@ -1,0 +1,30 @@
+[native] Clamp maxInterStageShaderVariables to the relaxed adapter limit
+
+vulkan_relax_max_inter_stage_shader_variables, which RNDawnContext enables,
+accepts ImgTec GPUs that support 14 inter-stage variables, but their devices
+still got the default limit of 16 (15 in compatibility mode). Pipelines over the
+GPU's limit passed validation and reached the driver. Clamp the device limit.
+
+Upstream: https://github.com/google/dawn/pull/112
+(https://dawn-review.googlesource.com/c/dawn/+/374115)
+Tests are left out: our build does not run Dawn's.
+Drop this patch when the pinned Dawn includes this change.
+
+---
+diff --git a/src/dawn/native/Device.cpp b/src/dawn/native/Device.cpp
+index ebfb55a..62ba359 100644
+--- a/src/dawn/native/Device.cpp
++++ b/src/dawn/native/Device.cpp
+@@ -347,6 +347,12 @@ DeviceBase::DeviceBase(AdapterBase* adapter,
+     if (IsToggleEnabled(Toggle::GLLimitTextureImageUnitsTo13)) {
+         LimitGLTextureImageUnits(&mLimits);
+     }
++    if (IsToggleEnabled(Toggle::VulkanRelaxMaxInterStageShaderVariables)) {
++        // The adapter may support fewer inter-stage shader variables than the default limit.
++        mLimits.v1.maxInterStageShaderVariables =
++            std::min(mLimits.v1.maxInterStageShaderVariables,
++                     adapter->GetLimits().v1.maxInterStageShaderVariables);
++    }
+ 
+     // Get texelCopyBufferRowAlignmentLimits from physical device
+     mLimits.texelCopyBufferRowAlignmentLimits =
